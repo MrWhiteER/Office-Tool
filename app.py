@@ -1296,6 +1296,7 @@ def record_invoice_in_ledger(data, xlsx_path, brand, inv_folder):
         "date": data.get("date", ""), "project": data.get("project", ""),
         "subtotal": round(totals["subtotal"], 2), "vat": round(totals["vat_amount"], 2),
         "discount": round(totals["discount_amount"], 2), "total": round(totals["total"], 2),
+        "currency": html_engine.doc_currency(data),
         "updated": now,
     })
     save_ledger(brand, entries)
@@ -4836,7 +4837,7 @@ def _html_desc_to_plain(html):
     return "\n".join(ln.strip() for ln in text.split("\n") if ln.strip())
 
 def _generate_do_and_inv(sub_id, brand, company, project, qtn_number, items,
-                          do_number=None, inv_number=None):
+                          do_number=None, inv_number=None, currency="AED"):
     """Generates (or, when numbers are passed in, re-generates in place —
     same filename, so it overwrites rather than creating a new numbered
     document) the DO and INV together from one shared items list, so they
@@ -4861,7 +4862,8 @@ def _generate_do_and_inv(sub_id, brand, company, project, qtn_number, items,
     inv_data = {"number": inv_number, "date": datetime.date.today().isoformat(),
                 "qtn_number": qtn_number, "lpo_number": "", "project": project, "type": "",
                 "company": company, "items": inv_items, "discount": {},
-                "vat": {"enabled": True, "mode": "percent", "value": 5}}
+                "vat": {"enabled": True, "mode": "percent", "value": 5},
+                "currency": currency or "AED"}
     try:
         do_res = engine.generate("DO", do_data, do_folder, brand=brand, make_pdf=True)
         inv_res = engine.generate("INV", inv_data, inv_folder, brand=brand, make_pdf=True)
@@ -4899,7 +4901,8 @@ def api_submissions_create():
     brand = current_brand()
     project = (data.get("project") or "").strip()
     qtn_number = data.get("qtn_number", "")
-    result, err = _generate_do_and_inv(None, brand, company, project, qtn_number, items)
+    currency = html_engine.doc_currency(data)
+    result, err = _generate_do_and_inv(None, brand, company, project, qtn_number, items, currency=currency)
     if err:
         return jsonify({"error": err}), 400
 
@@ -4907,7 +4910,7 @@ def api_submissions_create():
     now = datetime.datetime.now().isoformat()
     sub = {"id": sub_id, "brand": brand, "created": now, "updated": now,
            "qtn_rel": data.get("qtn_rel", ""), "qtn_number": qtn_number,
-           "company": company, "project": project, "items": items,
+           "company": company, "project": project, "items": items, "currency": currency,
            "lpo_number": "", "lpo_filename": "", "lpo_saved_name": "",
            "scanned_do_rel": "", "submittal_rel": "", "stage": "in_progress", **result}
     subs = load_submissions(brand)
@@ -4971,7 +4974,8 @@ def api_submissions_build_submittal():
                   for it, old in zip(items, sub.get("items", [])))
     if changed or len(items) != len(sub.get("items", [])):
         result, err = _generate_do_and_inv(sub["id"], brand, sub["company"], sub["project"], sub["qtn_number"],
-                                            items, do_number=sub["do_number"], inv_number=sub["inv_number"])
+                                            items, do_number=sub["do_number"], inv_number=sub["inv_number"],
+                                            currency=sub.get("currency") or "AED")
         if err:
             return jsonify({"error": err}), 400
         sub.update(result)
@@ -7741,7 +7745,20 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
        </div>
       </div>
 
-      <div class=card id=discvat-card><div class=ch>Discount &amp; VAT</div><div class="cb dvcb">
+      <div class=card id=discvat-card><div class=ch>Currency, Discount &amp; VAT</div><div class="cb dvcb">
+        <div class=dvrow>
+          <label class=dvcheck for=doc-currency style="cursor:default">Currency</label>
+          <select id=doc-currency onchange=schedulePreview() style="flex:1;min-width:110px">
+            <option value=AED>AED · UAE Dirham</option>
+            <option value=USD>USD · US Dollar</option>
+            <option value=EUR>EUR · Euro</option>
+            <option value=GBP>GBP · British Pound</option>
+            <option value=SAR>SAR · Saudi Riyal</option>
+            <option value=QAR>QAR · Qatari Riyal</option>
+            <option value=INR>INR · Indian Rupee</option>
+            <option value=CNY>CNY · Chinese Yuan</option>
+          </select>
+        </div>
         <div class=dvrow>
           <label class=dvcheck><input type=checkbox id=disc-on onchange="onDiscVatChange()"> Discount</label>
           <div class="seg dvseg" id=disc-modeseg>
@@ -10781,7 +10798,16 @@ function onDiscVatChange(){
   document.querySelectorAll('#disc-modeseg button').forEach(b=>b.disabled=!discOn);
   $('vat-value').disabled=!$('vat-on').checked;
   schedulePreview()}
+// Per-document currency (AED default). Unknown codes from an older/edited
+// file are added to the list so they survive a re-save.
+function setDocCurrency(code){
+  code=String(code||'AED').trim().toUpperCase()||'AED';
+  const sel=$('doc-currency');if(!sel)return;
+  if(![...sel.options].some(o=>o.value===code))sel.add(new Option(code,code));
+  sel.value=code}
+function docCurrency(){const sel=$('doc-currency');return (sel&&sel.value)||'AED'}
 function resetDiscVat(){
+  setDocCurrency('AED');
   $('disc-on').checked=false;$('disc-value').value='';
   $('vat-on').checked=true;$('vat-value').value='5%';
   discMode='amount';setDiscMode('amount');onDiscVatChange()}
@@ -10797,7 +10823,7 @@ function collectDiscVat(){
     else{const p=parsePctOrFixed($('disc-value').value);discount={enabled:true,mode:p.mode,value:p.value}}
   }
   if($('vat-on').checked){const p=parsePctOrFixed($('vat-value').value);vat={enabled:true,mode:p.mode,value:p.value}}
-  return{discount,vat}}
+  return{discount,vat,currency:docCurrency()}}
 let qtn2Status='Draft';
 // Each Quotation-like type has its own status set; the one segmented
 // control (#qtn2-statusseg-top) is re-rendered for whichever is showing.
@@ -16461,7 +16487,8 @@ async function deleteDraftFromResume(id){
   if(!RESUME_DRAFTS.length){closeResumeDrafts();return}
   renderResumeDraftsList()}
 function closeResumeDrafts(){$('resumedraftsmodal').classList.add('hide')}
-function restoreDiscVat(discount,vat){
+function restoreDiscVat(discount,vat,currency){
+  setDocCurrency(currency);
   discount=discount||{enabled:false};vat=vat||{enabled:false};
   $('disc-on').checked=!!discount.enabled;
   if(discount.enabled&&discount.mode==='target'){discMode='target';$('disc-value').value=discount.value||''}
@@ -16577,7 +16604,7 @@ function populateGenericDocForm(doc_type,data){
     $('customer_address').innerHTML=escHtml(block).replace(/\n/g,'<br>');
     $('customer_pobox').value='';$('customer_city').value='';setCountryValue('customer','');
   }
-  if(doc_type!=='DO')restoreDiscVat(data.discount,data.vat)}
+  if(doc_type!=='DO')restoreDiscVat(data.discount,data.vat,data.currency)}
 // ---------------------------------------------------------------- multi-document Build tabs
 // One shared restore step (data blob -> live form) reused by every path
 // below — exactly the 3-way branch loadDraft() used to do inline.
@@ -16818,7 +16845,7 @@ async function autoGenerateDoInv(genResult){
   const d=genResult.data||{};
   toast('Generating Delivery Order and Invoice…');
   const body={qtn_rel:rel,qtn_number:d.number||'',company:d.company||'',project:d.project||'',
-    items:(d.items||[]).map(it=>({...it}))};
+    currency:d.currency||'AED',items:(d.items||[]).map(it=>({...it}))};
   const res=await fetch('/api/submissions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
   if(res.error){alert(res.error);return}
   toast('Delivery Order '+res.submission.do_number+' and Invoice '+res.submission.inv_number+' generated — marked In Progress')}
@@ -17960,7 +17987,7 @@ function renderNewSubStep2(){
     '</div>'}
 async function createSubmission(){
   const r=NEWSUB_QTN;
-  const body={qtn_rel:r.original||'',qtn_number:r.number||'',company:r.company||'',project:r.project||'',items:NEWSUB_ITEMS};
+  const body={qtn_rel:r.original||'',qtn_number:r.number||'',company:r.company||'',project:r.project||'',currency:r.currency||'AED',items:NEWSUB_ITEMS};
   toast('Generating Delivery Order and Invoice…');
   const res=await fetch('/api/submissions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
   if(res.error){alert(res.error);return}
@@ -18085,7 +18112,7 @@ async function runRowGenerate(kind){
     // should carry is the ORIGINAL quotation the PI itself was generated
     // from (r.qtn_number) — not the PI's own number.
     const qtnNumber=docType==='PI'?(r.qtn_number||''):(r.number||'');
-    const body={qtn_rel:docType==='PI'?(r.qtn_rel||''):(r.original||rel),qtn_number:qtnNumber,company:r.company||'',project:r.project||'',items};
+    const body={qtn_rel:docType==='PI'?(r.qtn_rel||''):(r.original||rel),qtn_number:qtnNumber,company:r.company||'',project:r.project||'',currency:r.currency||'AED',items};
     const res=await fetch('/api/submissions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
     if(res.error){alert(res.error);return}
     await loadIndex();
@@ -18098,7 +18125,7 @@ async function runRowGenerate(kind){
     const validUntil=new Date(today.getTime()+14*86400000);
     const data={doc_type:'PI',number:String(nextR.next).padStart(4,'0'),date:iso(today),
       qtn_number:r.number||'',qtn_rel:r.original||rel,valid_until:iso(validUntil),company:r.company||'',project:r.project||'',
-      customer_block:customerBlock,items,vat:r.vat||{enabled:true,mode:'percent',value:5}};
+      customer_block:customerBlock,items,vat:r.vat||{enabled:true,mode:'percent',value:5},currency:r.currency||'AED'};
     const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json());
     if(res.error){alert(res.error);return}
     await loadIndex();
@@ -18112,7 +18139,7 @@ async function runRowGenerate(kind){
       qty:it.delivered||it.lpo_qty||it.qty||'',price:it.price||''}));
     const data={doc_type:'INV',number:String(nextR.next).padStart(4,'0'),date:iso(today),
       lpo_number:r.lpo_number||'',project:r.project||'',company:r.company||'',customer_block:customerBlock,
-      items:invItems,discount:{},vat:{enabled:true,mode:'percent',value:5}};
+      items:invItems,discount:{},vat:{enabled:true,mode:'percent',value:5},currency:r.currency||'AED'};
     const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json());
     if(res.error){alert(res.error);return}
     await loadIndex();
@@ -18124,7 +18151,7 @@ async function runRowGenerate(kind){
     const nextR=await fetch('/api/next-number?type=RV').then(r=>r.json());
     const data={doc_type:'RV',number:String(nextR.next).padStart(4,'0'),date:iso(today),
       payment_method:'',reference:'',company:r.company||'',project:r.project||'',customer_block:customerBlock,
-      items,vat:{enabled:true,mode:'percent',value:5},invoice_number:r.number||'',invoice_date:r.date||''};
+      items,vat:{enabled:true,mode:'percent',value:5},currency:r.currency||'AED',invoice_number:r.number||'',invoice_date:r.date||''};
     const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json());
     if(res.error){alert(res.error);return}
     await loadIndex();
@@ -18136,7 +18163,7 @@ async function runRowGenerate(kind){
     const nextR=await fetch('/api/next-number?type=CN').then(r=>r.json());
     const data={doc_type:'CN',number:String(nextR.next).padStart(4,'0'),date:iso(today),
       against_invoice:r.number||'',invoice_date:r.date||'',company:r.company||'',project:r.project||'',
-      customer_block:customerBlock,items,vat:{enabled:true,mode:'percent',value:5},reason:cnReason};
+      customer_block:customerBlock,items,vat:{enabled:true,mode:'percent',value:5},currency:r.currency||'AED',reason:cnReason};
     const res=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json());
     if(res.error){alert(res.error);return}
     await loadIndex();

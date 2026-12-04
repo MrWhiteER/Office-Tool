@@ -258,7 +258,22 @@ def _int_to_words(n):
         parts.append(_three_digit_words(n))
     return " ".join(parts)
 
-def number_to_words(amount, currency="AED", subunit="Fils"):
+# Document currencies (Edy 2026-12-04: "currency change availability").
+# Picked per document in Build (Discount & VAT card) and saved as
+# data["currency"]; anything missing/unknown prints as AED like before.
+# Only 2-decimal currencies, since money() always prints 2dp.
+CURRENCY_SUBUNITS = {
+    "AED": "Fils", "USD": "Cents", "EUR": "Cents", "GBP": "Pence",
+    "SAR": "Halalas", "QAR": "Dirhams", "INR": "Paise", "CNY": "Fen",
+}
+
+def doc_currency(data):
+    code = str((data or {}).get("currency") or "AED").strip().upper()
+    return code or "AED"
+
+def number_to_words(amount, currency="AED", subunit=None):
+    if subunit is None:
+        subunit = CURRENCY_SUBUNITS.get(currency, "Cents")
     # Same 2-decimal rounding money() prints, so the words always match the
     # Total figure (round() and float math disagreed on some .xx5 values).
     amt = Decimal(str(_f(amount))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -760,6 +775,7 @@ def render_quotation_pdf(data, out_path, brand=None):
     customer_attn, customer_address, status, items[{type,description,unit,
     qty,price,photo}], discount{enabled,mode,value}, vat{enabled,mode,value},
     terms{delivery,payment,warranty}"""
+    cur = doc_currency(data)
     items_in = data.get("items", []) or []
     totals = compute_totals(items_in, data.get("discount"), data.get("vat"))
     vat_pct = totals["vat_pct"]
@@ -812,8 +828,9 @@ def render_quotation_pdf(data, out_path, brand=None):
         "vat_visible": totals["vat_enabled"],
         "vat_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
         "vat_amount": money(totals["vat_amount"]),
-        "total": f"AED {money(totals['total'])}",
-        "amount_words": number_to_words(totals["total"]),
+        "total": f"{cur} {money(totals['total'])}",
+        "amount_words": number_to_words(totals["total"], currency=cur),
+        "currency": cur,
         "terms": {
             "delivery": terms.get("delivery") or "10-12 weeks",
             "payment": terms.get("payment") or "50% advance, 50% upon delivery",
@@ -831,6 +848,7 @@ def render_invoice_pdf(data, out_path, brand=None):
     vat{enabled,mode,value}. Row/totals math mirrors render_quotation_pdf
     exactly (invoice.html visually matches quotation.html — see that
     template's own comments for the design tokens both share)."""
+    cur = doc_currency(data)
     items_in = data.get("items", []) or []
     totals = compute_totals(items_in, data.get("discount"), data.get("vat"))
     vat_pct = totals["vat_pct"]
@@ -874,11 +892,12 @@ def render_invoice_pdf(data, out_path, brand=None):
         "vat_visible": totals["vat_enabled"],
         "vat_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
         "vat_amount": money(totals["vat_amount"]),
-        "total": f"AED {money(totals['total'])}",
+        "total": f"{cur} {money(totals['total'])}",
         # Was left blank (copied from the old xlsx template's handwritten
         # cell), so a Tax Invoice never showed Amount in Words. Edy
         # 2026-12-04: it should always be filled, like the Quotation.
-        "amount_words": number_to_words(totals["total"]),
+        "amount_words": number_to_words(totals["total"], currency=cur),
+        "currency": cur,
     }
     return render_pdf("invoice.html", context, out_path)
 
@@ -944,6 +963,7 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
     qty,price,photo}], vat{enabled,mode,value} (defaults to UAE's
     standard 5% if omitted), optional status (Draft/Sent/Accepted/None,
     defaults to "Sent" per the design)."""
+    cur = doc_currency(data)
     items_in = data.get("items", []) or []
     vat_cfg = data.get("vat") or {"enabled": True, "mode": "percent", "value": 5}
     totals = compute_totals(items_in, None, vat_cfg)
@@ -981,8 +1001,9 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
         "items": rows,
         "subtotal": money(totals["subtotal"]),
         "vat_total": money(totals["vat_amount"]),
-        "total": f"AED {money(totals['total'])}",
-        "amount_words": number_to_words(totals["total"]),
+        "total": f"{cur} {money(totals['total'])}",
+        "amount_words": number_to_words(totals["total"], currency=cur),
+        "currency": cur,
         "show_status": status.lower() != "none",
         "status": status,
     }
@@ -1005,9 +1026,10 @@ def render_payment_receipt_pdf(data, out_path, brand=None):
     status pill green regardless of which of those four values is chosen
     (a receipt reads as inherently positive-toned) — ported faithfully,
     not invented."""
+    cur = doc_currency(data)
     items_in = data.get("items", []) or []
     totals = compute_totals(items_in, None, data.get("vat") or {"enabled": True, "mode": "percent", "value": 5})
-    total_str = f"AED {money(totals['total'])}"
+    total_str = f"{cur} {money(totals['total'])}"
 
     allocations = [{
         "inv": data.get("invoice_number", ""),
@@ -1028,9 +1050,10 @@ def render_payment_receipt_pdf(data, out_path, brand=None):
         "payment_method": data.get("payment_method", ""),
         "reference": data.get("reference", ""),
         "total": total_str,
-        "amount_words": number_to_words(totals["total"]),
+        "amount_words": number_to_words(totals["total"], currency=cur),
+        "currency": cur,
         "allocations": allocations,
-        "outstanding_balance": "AED 0.00",
+        "outstanding_balance": f"{cur} 0.00",
         "show_status": status.lower() != "none",
         "status": status,
         "status_color": "#1f7a54",
@@ -1051,6 +1074,7 @@ def render_credit_note_pdf(data, out_path, brand=None):
     description,unit,qty,price,photo}], vat{enabled,mode,value}, reason
     (free text), optional status (Draft/Issued/Applied/None, defaults to
     "Issued")."""
+    cur = doc_currency(data)
     items_in = data.get("items", []) or []
     totals = compute_totals(items_in, None, data.get("vat") or {"enabled": True, "mode": "percent", "value": 5})
     vat_pct = totals["vat_pct"] if totals["vat_pct"] is not None else 5
@@ -1086,8 +1110,9 @@ def render_credit_note_pdf(data, out_path, brand=None):
         "items": rows,
         "subtotal": money(totals["subtotal"]),
         "vat_total": money(totals["vat_amount"]),
-        "total": f"AED {money(totals['total'])}",
-        "amount_words": number_to_words(totals["total"]),
+        "total": f"{cur} {money(totals['total'])}",
+        "amount_words": number_to_words(totals["total"], currency=cur),
+        "currency": cur,
         "reason": data.get("reason", ""),
         "show_status": status.lower() != "none",
         "status": status,
@@ -1952,9 +1977,8 @@ def render_expense_pdf(data, out_path, brand=None):
         "rows": rows,
         "total": f"{currency} {money(total)}",
         # Reuses the same converter Quotation's own "Amount in Words" already
-        # uses — Fils is AED-specific, so anything else falls back to the
-        # generic "Cents" subunit name.
-        "amount_words": number_to_words(total, currency=currency, subunit="Fils" if currency == "AED" else "Cents"),
+        # uses; the subunit (Fils/Cents/Pence...) comes from CURRENCY_SUBUNITS.
+        "amount_words": number_to_words(total, currency=currency),
     }
     context.setdefault("logo_src", _brand_logo_data_uri(brand))
     template_name = EXPENSE_TEMPLATES.get(brand, EXPENSE_TEMPLATES["ARTEMIS"])
@@ -1971,6 +1995,7 @@ def render_purchase_order_pdf(data, out_path, brand=None):
     data keys: number, date, required_by, project, company(supplier name),
     customer_attn, customer_address, status, items[{description,unit,qty,
     price}], discount, vat, po_terms{delivery,payment,note}"""
+    cur = doc_currency(data)
     items_in = data.get("items", []) or []
     totals = compute_totals(items_in, data.get("discount"), data.get("vat"))
     vat_pct = totals["vat_pct"]
@@ -2017,8 +2042,9 @@ def render_purchase_order_pdf(data, out_path, brand=None):
         "vat_visible": totals["vat_enabled"],
         "vat_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
         "vat_amount": money(totals["vat_amount"]),
-        "total": f"AED {money(totals['total'])}",
-        "amount_words": number_to_words(totals["total"]),
+        "total": f"{cur} {money(totals['total'])}",
+        "amount_words": number_to_words(totals["total"], currency=cur),
+        "currency": cur,
         # Plain-text inputs in the form, and this Jinja env has autoescape
         # off (rich-text fields carry real HTML), so escape these here.
         "terms": {k: _html.escape(str(terms.get(k) if k in terms else PO_TERMS_DEFAULT[k]))

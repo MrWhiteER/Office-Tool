@@ -2340,3 +2340,24 @@ Terms & Conditions builder.
   (debounced 450ms). Results live in `PRICE_SUGG` (WeakMap by item
   object), so re-renders and drags keep them and nothing is saved into
   the document.
+## Currency per document (2026-12-04)
+
+- Build's "Currency, Discount & VAT" card has a Currency dropdown (AED
+  default, plus USD, EUR, GBP, SAR, QAR, INR, CNY), saved as
+  `data["currency"]` via `collectDiscVat()` and restored by
+  `restoreDiscVat(discount, vat, currency)`. An unknown code from an older
+  file is added to the list so it survives a re-save. No conversion: the
+  prices typed are taken as already in that currency.
+- `html_engine.doc_currency(data)` (default AED) feeds every priced PDF
+  (Quotation, Tax Invoice, Proforma, Payment Receipt, Credit Note, Purchase
+  Order): the Total, "All amounts in X", and Amount in Words. Subunits come
+  from `CURRENCY_SUBUNITS` (Fils, Cents, Pence, Halalas, Dirhams, Paise,
+  Fen). Only 2-decimal currencies, since `money()` prints 2dp.
+- Tax Invoice xlsx: a non-AED invoice labels its total row
+  "TOTAL AMOUNT (USD)"; `read_summary_block` reads the code back, so Edit
+  keeps it. AED stays "TOTAL AMOUNT" exactly as before.
+- The currency carries over to DO+INV from an Approved quotation
+  (`_generate_do_and_inv(currency=...)`, stored on the submission) and to
+  PI/RV/CN/INV made from the All Docs "Generate" menu. The finance ledger
+  stores each invoice's `currency`, but Statement of Account still sums
+  everything as AED.

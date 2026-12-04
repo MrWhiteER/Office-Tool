@@ -376,7 +376,7 @@ def build_markdown(doc_type, data, brand=None, badge_library=None):
                         [[it.get("type", ""), it.get("description", ""), it.get("unit", "PCS"),
                           it.get("qty", ""), it.get("price", "")] for it in items]), ""]
         disc, vat = data.get("discount") or {}, data.get("vat") or {}
-        L += [f"- Discount: {_md_money_rule(disc)}", f"- VAT: {_md_money_rule(vat)}", ""]
+        L += [f"- Currency: {data.get('currency') or 'AED'}", f"- Discount: {_md_money_rule(disc)}", f"- VAT: {_md_money_rule(vat)}", ""]
         terms = data.get("terms") or {}
         if terms:
             L += ["## Terms", "",
@@ -405,7 +405,7 @@ def build_markdown(doc_type, data, brand=None, badge_library=None):
                             [[it.get("description", ""), it.get("unit", "PCS"),
                               it.get("qty", ""), it.get("price", "")] for it in items]), ""]
             disc, vat = data.get("discount") or {}, data.get("vat") or {}
-            L += [f"- Discount: {_md_money_rule(disc)}", f"- VAT: {_md_money_rule(vat)}", ""]
+            L += [f"- Currency: {data.get('currency') or 'AED'}", f"- Discount: {_md_money_rule(disc)}", f"- VAT: {_md_money_rule(vat)}", ""]
         else:
             L += ["## Items", "",
                   _md_table(["Description", "Unit", "LPO Qty", "Prev. Delivery", "Delivered"],
@@ -1207,12 +1207,14 @@ def read_summary_block(path, doc_type):
                 vat = {"enabled": True, "mode": "percent", "value": float(m.group(1))}
             elif f:
                 vat = {"enabled": True, "mode": "fixed", "value": float(f.group(1))}
-        elif low == "total amount":
+        elif low.startswith("total amount"):
             found_total = True
+            m = re.search(r"\(([A-Za-z]{3})\)", label)
+            currency = m.group(1).upper() if m else "AED"
             break
     if not found_total:
         return {}
-    return {"discount": discount, "vat": vat}
+    return {"discount": discount, "vat": vat, "currency": currency}
 
 _ITEM_COL_LABELS = {
     "unit": "unit", "units": "unit", "uom": "unit",
@@ -1780,7 +1782,7 @@ def _norm_vat(d):
         value = 0.0
     return {"enabled": bool(d.get("enabled")), "mode": mode, "value": value}
 
-def _write_summary_block(ws, doc_type, sub_row, discount, vat):
+def _write_summary_block(ws, doc_type, sub_row, discount, vat, currency="AED"):
     """Writes Discount / Price-After-Discount / Vat / Total below an
     already-written Subtotal row, growing/shrinking the block (the template
     ships with exactly 3 rows: Subtotal/Vat/Total) to fit whichever of
@@ -1841,7 +1843,10 @@ def _write_summary_block(ws, doc_type, sub_row, discount, vat):
         ws.cell(r, 3, label)
 
     total_r = row_of["total"]
-    ws.cell(total_r, 3, "TOTAL AMOUNT")
+    # A non-AED document says so on its Total row ("TOTAL AMOUNT (USD)");
+    # read_summary_block reads it back so Edit keeps the currency.
+    cur = str(currency or "AED").strip().upper() or "AED"
+    ws.cell(total_r, 3, "TOTAL AMOUNT" if cur == "AED" else f"TOTAL AMOUNT ({cur})")
     if "vat" in row_of:
         ws.cell(total_r, value_col, f"={vcol}{pre_vat_row}+{vcol}{row_of['vat']}")
     else:
@@ -1890,7 +1895,7 @@ def fill_invoice(data, out_path, brand=None):
     shift = max(len(items), n_template) - n_template
     sub = 19 + shift
     ws.cell(sub, 10, f"=SUM(J{first}:J{last})")
-    _write_summary_block(ws, "INV", sub, discount, vat)
+    _write_summary_block(ws, "INV", sub, discount, vat, data.get("currency"))
     wb.save(out_path)
     return out_path
 
