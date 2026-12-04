@@ -1208,7 +1208,7 @@
       </div>
       {% endfor %}
       {% for row in ordering_table.rows %}
-      {% set row_bg = '#f7f5f2' if loop.index0 is even else '#ffffff' %}
+      {% set row_bg = '#f7f5f2' if (ordering_table.row_groups[loop.index0] if ordering_table.span_style == 'band' else loop.index0) is even else '#ffffff' %}{% set g_end = ordering_table.span_style == 'band' and ordering_table.group_end[loop.index0] %}
       {% set row_last = loop.last %}
       {% for cell in row %}{% if not cell.skip %}
       <!-- min-height (data cells only, never the header row above) is the
@@ -1225,7 +1225,7 @@
            build_ordering_table), so "last item in this shortened list"
            and "last column in the table" are no longer always the same
            cell. -->
-      {% set c_last = cell.ends_last if cell.span else row_last %}<div style="background:{{ row_bg }};font-size:9px;padding:3px 6.2px;min-width:0;{% if cell.span %}grid-row:span {{ cell.span }};display:flex;flex-direction:column;justify-content:center;{% if ordering_table.span_style == 'accent' %}box-shadow:inset 2px 0 0 #ec6b2f;{% elif ordering_table.span_style == 'frame' %}box-shadow:inset 0 0 0 1px #e3ddd4;{% endif %}{% endif %}{% if ordering_table.row_min_height_pt %}min-height:{{ '%.2f'|format(ordering_table.row_min_height_pt) }}pt;{% endif %}{% if not c_last %}border-bottom:1px solid #f0ece6;{% elif ordering_table.merged %}border-bottom:1px solid #e3ddd4;{% endif %}{% if cell.col_index < ordering_table.labels|length - 1 %}border-right:1px solid #f0ece6;{% endif %}">
+      {% set c_last = cell.ends_last if cell.span else row_last %}<div style="background:{{ row_bg }};font-size:9px;padding:3px 6.2px;min-width:0;{% if cell.span %}grid-row:span {{ cell.span }};display:flex;flex-direction:column;justify-content:center;{% if ordering_table.span_style == 'accent' %}box-shadow:inset 2px 0 0 #ec6b2f;{% elif ordering_table.span_style == 'frame' %}box-shadow:inset 0 0 0 1px #e3ddd4;{% endif %}{% endif %}{% if ordering_table.row_min_height_pt %}min-height:{{ '%.2f'|format(ordering_table.row_min_height_pt) }}pt;{% endif %}{% if not c_last %}border-bottom:1px solid {{ '#e3ddd4' if (g_end or (cell.span and ordering_table.span_style == 'band')) else '#f0ece6' }};{% elif ordering_table.merged %}border-bottom:1px solid #e3ddd4;{% endif %}{% if cell.col_index < ordering_table.labels|length - 1 %}border-right:1px solid #f0ece6;{% endif %}">
         <!-- A column like Cut Out/Lumen has no bold code of its own (see
              build_ordering_table's bold_flags) — its one value used to sit
              on the cell's FIRST line, one line higher than the grey value

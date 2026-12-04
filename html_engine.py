@@ -1391,6 +1391,19 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
                     rows[r][pos]["span"] = n
                     rows[r][pos]["ends_last"] = (r + n == len(rows))
                 r += n
+    # Rows tied together by a spanning cell form one group (e.g. 18W in two
+    # sizes, one of which is also 24W); groups alternate the row shading.
+    row_group = list(range(len(rows)))
+    for r, row in enumerate(rows):
+        for c in row:
+            for k in range(1, c.get("span", 1)):
+                row_group[r + k] = row_group[r]
+    g, row_groups = -1, []
+    for r in range(len(rows)):
+        if r == 0 or row_group[r] != row_group[r - 1]:
+            g += 1
+        row_groups.append(g)
+    group_end = [r == len(rows) - 1 or row_groups[r + 1] != row_groups[r] for r in range(len(rows))]
     # The merged cell itself: one shared cell per merged column, spanning
     # every data row (grid-row in the template) — its own DISTINCT values
     # only (first-seen order, never repeated), since the whole point is
@@ -1579,7 +1592,9 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
     # deliberately-bounded character-count estimate). The SUM of every
     col_template = " ".join(f"{w / total_weight * 100:.4f}%" for w in col_weights)
     row_min_height_pt = _ord_row_min_height_pt(rows) if align_rows else None
-    return {"span_style": span_style, "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
+    if not rows:
+        row_groups, group_end = [], []
+    return {"span_style": span_style, "row_groups": row_groups if merge_repeats and rows else list(range(len(rows))), "group_end": group_end if merge_repeats and rows else [True] * len(rows), "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
             "row_min_height_pt": row_min_height_pt, "merged": merged}
 
 def _norm_spec_label(label):
