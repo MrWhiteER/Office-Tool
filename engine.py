@@ -1905,9 +1905,15 @@ def _num(v):
         return None
     try:
         f = float(v)
-        return int(f) if f == int(f) else f
     except (TypeError, ValueError):
+        # "1,250.00" / "1 250" typed into a price box: still a number.
+        try:
+            f = float(str(v).replace(",", "").replace(" ", ""))
+        except (TypeError, ValueError):
+            return v
+    if f != f or f in (float("inf"), float("-inf")):
         return v
+    return int(f) if f == int(f) else f
 
 FILLERS = {"INV": fill_invoice, "DO": fill_delivery_order}
 

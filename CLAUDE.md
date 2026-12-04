@@ -2236,3 +2236,21 @@ Terms & Conditions builder.
   the Jinja env has autoescape off.
 - All Docs status pills now take a class with spaces replaced by `-`
   (`.statuspill.Pending-Approval`).
+## Line item drag, pinned tab strip, Amount in Words fixes (2026-12-04)
+
+- **Drag to reorder line items**: each item card has a ⠿ grip (shown when
+  there are 2+ items). Only the grip is `draggable`, so selecting text in a
+  description never drags the card; the card is the drop target and uses the
+  shared `.dragrow` amber insert line. `itemDragStart`/`itemDrop`/`moveItem`
+  in app.py; a move clears the multi-select and re-renders the preview.
+- **Doc tab strip stays at the top**: `#v-build` is now a flex column
+  (strip + `.wrap` filling the rest). The `.wrap` used to be 100vh-56px tall
+  *under* the strip, so the page was one strip too tall and scrolling the form
+  past its end scrolled the whole page and hid the tabs. The strip is also
+  `position:sticky;top:56px` for the <980px stacked layout.
+- **Amount in Words**: `html_engine._f` now reads "1,250.00", "AED 400",
+  "1 250" (prices are free text; these used to count as 0, so totals and
+  words said zero). `engine._num` strips commas/spaces the same way for the
+  xlsx. `number_to_words` handles negatives, trillions, and rounds with
+  ROUND_HALF_UP like `money()` so words always match the Total. The Tax
+  Invoice PDF's Amount in Words was hard-coded blank; it's filled now.

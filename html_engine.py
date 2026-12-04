@@ -14,6 +14,7 @@ files and swap the <link> tags in templates_html/*.html for a local
 """
 import os, re, math, base64, datetime, json, threading, atexit
 import html as _html
+from decimal import Decimal, ROUND_HALF_UP
 
 # Must happen before `import playwright...` (below) ever runs, and before
 # any PyInstaller-frozen build's own bundled playwright driver gets a
@@ -107,11 +108,38 @@ def bank_info(brand):
 # path (engine._write_summary_block), reimplemented here in plain Python
 # since there's no spreadsheet formula engine in this pipeline.
 # ----------------------------------------------------------------------------
+_NUM_JUNK_RE = re.compile(r"[^0-9.\-]")
+
 def _f(v, default=0.0):
-    try:
+    """Number from a form value. Prices/qty are free-text boxes, so people
+    type "1,250.00", "AED 400" or "1 250" — float() rejects all of those and
+    the line used to count as 0 (Amount in Words then said "Zero AED Only").
+    Commas, spaces and currency text are dropped before converting."""
+    if isinstance(v, bool):
         return float(v)
-    except (TypeError, ValueError):
+    if isinstance(v, (int, float)):
+        f = float(v)
+        return f if math.isfinite(f) else default
+    if v is None:
         return default
+    s = str(v).strip()
+    try:
+        f = float(s)
+    except ValueError:
+        s = _NUM_JUNK_RE.sub("", s)
+        # Keep a leading minus only; a stray "-" elsewhere (e.g. "AED-400")
+        # isn't a sign.
+        neg = s.startswith("-")
+        s = s.replace("-", "")
+        if s.count(".") > 1 or s in ("", "."):
+            return default
+        try:
+            f = float(s)
+        except ValueError:
+            return default
+        if neg:
+            f = -f
+    return f if math.isfinite(f) else default
 
 def compute_totals(items, discount=None, vat=None):
     discount = discount or {}
@@ -157,7 +185,8 @@ def compute_totals(items, discount=None, vat=None):
     }
 
 def money(v):
-    return f"{v:,.2f}"
+    d = Decimal(str(_f(v))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{d:,.2f}"
 
 def _fmt_date(date_iso):
     """DD.MM.YYYY, matching the xlsx pipeline's engine._fmt_date — falls
@@ -200,24 +229,32 @@ def _three_digit_words(n):
 def _int_to_words(n):
     if n == 0:
         return "Zero"
-    scales = [(1_000_000_000, "Billion"), (1_000_000, "Million"), (1_000, "Thousand"), (1, "")]
+    scales = [(10**12, "Trillion"), (10**9, "Billion"), (10**6, "Million"), (1_000, "Thousand")]
     parts = []
     for scale, name in scales:
         if n >= scale:
             count = n // scale
             n %= scale
-            chunk = _three_digit_words(count)
-            parts.append(f"{chunk} {name}".strip() if name else chunk)
+            # count can exceed 999 only past the biggest scale; recurse so it
+            # still reads properly instead of "Ten Hundred Trillion".
+            chunk = _int_to_words(count) if count > 999 else _three_digit_words(count)
+            parts.append(f"{chunk} {name}")
+    if n:
+        parts.append(_three_digit_words(n))
     return " ".join(parts)
 
 def number_to_words(amount, currency="AED", subunit="Fils"):
-    amount = round(_f(amount), 2)
-    whole = int(amount)
-    fils = round((amount - whole) * 100)
+    # Same 2-decimal rounding money() prints, so the words always match the
+    # Total figure (round() and float math disagreed on some .xx5 values).
+    amt = Decimal(str(_f(amount))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    neg = amt < 0
+    amt = abs(amt)
+    whole = int(amt)
+    fils = int((amt - whole) * 100)
     words = _int_to_words(whole) + f" {currency}"
     if fils:
         words += f" and {_int_to_words(fils)} {subunit}"
-    return words + " Only"
+    return ("Minus " if neg else "") + words + " Only"
 
 def _logo_data_uri():
     path = os.path.join(DOC_HTML_STATIC, "artemis-logo.png")
@@ -823,11 +860,10 @@ def render_invoice_pdf(data, out_path, brand=None):
         "vat_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
         "vat_amount": money(totals["vat_amount"]),
         "total": f"AED {money(totals['total'])}",
-        # Left blank exactly like the old xlsx template's "Amount in
-        # words:" cell — manual/handwritten entry, never auto-computed
-        # there — so this restyle doesn't change what the document says,
-        # only how it looks.
-        "amount_words": "",
+        # Was left blank (copied from the old xlsx template's handwritten
+        # cell), so a Tax Invoice never showed Amount in Words. Edy
+        # 2026-12-04: it should always be filled, like the Quotation.
+        "amount_words": number_to_words(totals["total"]),
     }
     return render_pdf("invoice.html", context, out_path)
 

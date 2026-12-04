@@ -6383,6 +6383,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .itemcardmeta{display:flex;gap:8px;flex-wrap:wrap}
 /* Expense item that just re-sorted to a new date position (expFlushSort) —
    a short amber glow so the eye can find where it landed. */
+.itemgrip{font-size:16px;padding:2px 3px;margin-left:-3px;user-select:none;touch-action:none}.itemgrip:hover{color:var(--amber2)}.itemgrip:active{cursor:grabbing}
 .itemcard.expmoved{animation:expMoved 1.6s ease-out}
 @keyframes expMoved{0%,35%{border-color:var(--amber);box-shadow:0 0 0 3px var(--tint)}100%{box-shadow:0 0 0 0 transparent}}
 .itcardfield{flex:1;min-width:88px}
@@ -6462,7 +6463,17 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    as each tab narrows, and the tab's own title="" attribute (a native
    tooltip) plus .doctabclose's own flex-shrink:0 keep the close target
    reachable even at the narrowest. */
-.doctabstrip{display:flex;align-items:flex-start;gap:2px;padding:0 14px 10px;border-top:1px solid var(--line);background:var(--panel-bg);flex-shrink:0}
+.doctabstrip{display:flex;align-items:flex-start;gap:2px;padding:0 14px 10px;border-top:1px solid var(--line);background:var(--panel-bg);flex-shrink:0;position:sticky;top:56px;z-index:4}
+/* The tab strip stays visible at the top while you scroll (Edy, 2026-12-04).
+   #v-build is a column: tab strip, then the Build .wrap filling the rest of
+   the window. The .wrap used to be a fixed 100vh-56px tall UNDER the strip,
+   so the page was one strip-height too tall and scrolling the form past its
+   end scrolled the whole page, pushing the tabs off the top. Below the
+   980px breakpoint the page scrolls normally and position:sticky above is
+   what keeps the strip pinned under the title bar. */
+#v-build:not(.hide){display:flex;flex-direction:column;height:calc(100vh - 56px)}
+#v-build>.wrap{flex:1 1 0;min-height:0;height:auto}
+@media(max-width:980px){#v-build:not(.hide){display:block;height:auto}}
 /* Per explicit request: hover/open/close all animated. Hover is a plain
    CSS transition (lift + shadow, listed alongside the existing background/
    color transition below). Open/close use real @keyframes instead, since
@@ -10831,8 +10842,9 @@ function itemCardHtml(it,i,cols,hasType){
     '<div class=itcardfield><label>'+escHtml(c[1])+'</label><input data-i='+i+' data-k='+c[0]+' value="'+escHtml(it[c[0]]??(c[2]||''))+'" oninput="upd('+i+',\''+c[0]+'\',this.value)"></div>').join('');
   const unitHtml=cols.some(c=>c[0]==='unit')?itemUnitFieldHtml(i,it,cols.find(c=>c[0]==='unit')[2]):'';
 
-  return '<div class="itemcard'+(SELECTED_ITEMS.has(i)?' selected':'')+'" data-i='+i+' oncontextmenu="openItemCtxMenu('+i+',event)">'+
+  return '<div class="itemcard dragrow'+(SELECTED_ITEMS.has(i)?' selected':'')+'" data-i='+i+' oncontextmenu="openItemCtxMenu('+i+',event)" ondragover="dragRowOver(event)" ondragleave="dragRowLeave(event)" ondrop="itemDrop(event,'+i+')">'+
     '<div class=itemcardtop>'+
+      (items.length>1?'<span class="draghandle itemgrip" draggable=true title="Drag to move this line" ondragstart="itemDragStart(event,'+i+')" ondragend="itemDragEnd(event)">⠿</span>':'')+
       '<input type=checkbox class=itemcardsel data-i='+i+(SELECTED_ITEMS.has(i)?' checked':'')+' onchange="toggleItemSelect('+i+',this.checked)" title="Select this line">'+
       '<div class="photobox'+(sug&&!p?' sugg':'')+'">'+photoInner+'</div>'+
       typeHtml+
@@ -15243,6 +15255,34 @@ async function removeUnit(u){
   renderUnitManager();renderItems()}
 function upd(i,k,v){items[i][k]=v;schedulePreview()}
 function addRow(){items.push({});renderItems();schedulePreview()}
+// ---------------------------------------------------------------- drag to reorder line items (Edy, 2026-12-04)
+// Only the ⠿ grip is draggable, so selecting text in the description or a
+// field never picks the whole card up. The card itself is the drop target
+// and uses the shared .dragrow feedback (amber line above/below).
+function itemDragStart(e,i){
+  const card=e.currentTarget.closest('.itemcard');
+  DRAG_KEY={kind:'item',i};
+  e.dataTransfer.effectAllowed='move';
+  try{e.dataTransfer.setData('text/plain','');if(card)e.dataTransfer.setDragImage(card,24,20)}catch(_){}
+  if(card)card.classList.add('dragging')}
+function itemDragEnd(e){
+  document.querySelectorAll('.itemcard.dragging').forEach(c=>c.classList.remove('dragging'));
+  dragRowEnd(e);DRAG_KEY=null}
+function moveItem(from,to){
+  if(from===to||from<0||to<0||from>=items.length||to>=items.length)return;
+  const [it]=items.splice(from,1);items.splice(to,0,it);
+  SELECTED_ITEMS.clear();renderItems();schedulePreview();
+  const card=document.querySelector('.itemcard[data-i="'+to+'"]');
+  if(card){card.classList.add('expmoved');setTimeout(()=>card.classList.remove('expmoved'),1700)}}
+function itemDrop(e,target){
+  e.preventDefault();
+  const card=e.currentTarget,before=card.classList.contains('dragover-top');
+  card.classList.remove('dragover-top','dragover-bottom');
+  if(!DRAG_KEY||DRAG_KEY.kind!=='item')return;
+  const from=DRAG_KEY.i;DRAG_KEY=null;
+  let to=before?target:target+1;
+  if(from<to)to--;
+  moveItem(from,to)}
 function delRow(i){items.splice(i,1);if(!items.length)items.push({});SELECTED_ITEMS.clear();renderItems();schedulePreview()}
 
 // ---------------------------------------------------------------- Expense Report line items
