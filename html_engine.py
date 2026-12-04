@@ -1406,6 +1406,27 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
                         c["first"], c["rest"] = "\u3003", []
                 if n:
                     c["repeat_head"] = True
+        # SAME tag says what the row shares it with: a repeated size names
+        # the wattage of the row it first appeared on, and a repeated
+        # wattage names that row's size code ("SAME AS 5W" / "SAME AS D2").
+        if span_style == "tag" and rows:
+            def _col(key):
+                for pos, c in enumerate(rows[0]):
+                    n = _norm_spec_label(labels[c["col_index"]])
+                    if n == key or (key == "size" and n.startswith("size")):
+                        return pos
+                return None
+            p_pos, s_pos = _col("power"), _col("size")
+            for pos, other in ((s_pos, p_pos), (p_pos, s_pos)):
+                if pos is None or other is None:
+                    continue
+                head = 0
+                for r, row in enumerate(rows):
+                    c = row[pos]
+                    if not c.get("repeat"):
+                        head = r
+                    elif rows[head][other]["first"]:
+                        c["same_as"] = re.sub(r"<[^>]+>", "", rows[head][other]["first"]).strip()
         # numbered marks: every cell of the k-th repeated run in a column gets k
         if span_style == "sup":
             for pos in range(len(rows[0]) if rows else 0):
