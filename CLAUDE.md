@@ -2387,3 +2387,13 @@ saved as `data.po_mode='list'` in the sidecar, restored on Edit.
   IP Rating, Control, Beam Angle.
 - All Docs shows "ITEM LIST" for these rows (`/api/index` reads the sidecar
   for PO xlsx records too) and Edit goes through the sidecar, not the xlsx.
+- **Short Input Voltage code** (Edy, 2026-12-04): the code half of an
+  Input Voltage cell and its CODE/Ordering Code segment use
+  `voltageOrderCode` (JS) / `html_engine.voltage_order_code`: mains keeps
+  the first two digits of its top value (220-240V → `24`, 230V → `23`,
+  380-415V → `41`, 110-120V → `12`), a wide universal range adds U
+  (100-240V → `U24`), DC adds DC (24V DC → `24DC`, so it can't clash with
+  mains `24`). `voltageShortCode` is still the unit-stripping compare key.
+  Older datasheets are rewritten at render time by
+  `html_engine._shorten_voltage_codes` (cells + Ordering Code Example, one
+  regex pass). `CAT_LAYOUT_VERSION` 12.

@@ -1654,6 +1654,53 @@ def _compact_multivalue_spec_line(value):
     unit = unit_match.group().strip() if unit_match else ""
     return f"{min(nums):g}-{max(nums):g}{unit}"
 
+def voltage_order_code(full):
+    """Short Input Voltage ordering code (Edy, 2026-12-04), mirrors app.py's
+    voltageOrderCode: mains keeps the first two digits of its top value
+    ("220-240V" -> "24", "380-415V" -> "41"), a wide universal range adds U
+    ("100-240V" -> "U24"), low-voltage DC adds DC ("24V DC" -> "24DC")."""
+    s = str(full or "").strip()
+    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", s)]
+    if not nums:
+        return s
+    top, low = max(nums), min(nums)
+    fmt = lambda n: str(int(n)) if n == int(n) else str(n)
+    if re.search(r"dc", s, re.I) or top < 100:
+        return "-".join(fmt(n) for n in nums) + ("AC" if re.search(r"ac", s, re.I) else "DC")
+    two = str(int(round(top)))[:2]
+    return ("U" if len(nums) > 1 and low < 200 and top >= 200 else "") + two
+
+
+def _shorten_voltage_codes(cols, code_example):
+    """Datasheets saved before the short voltage code still carry the long
+    one ("220-240") in the Input Voltage cells and the Ordering Code
+    Example; rewrite both at render time so the bulk refresh updates them."""
+    swaps = {}
+    out = []
+    for c in cols or []:
+        if _norm_spec_label(c.get("label", "")) != "inputvoltage":
+            out.append(c)
+            continue
+        vals = []
+        for v in c.get("values") or []:
+            v = v or ""
+            first, _, full = v.partition("\n")
+            full = (full or first).strip()
+            new = voltage_order_code(full) if full else ""
+            if new and first.strip() != new:
+                swaps[first.strip()] = new
+                v = new + "\n" + full if "\n" in v else v
+            vals.append(v)
+        out.append(dict(c, values=vals))
+    if swaps and code_example:
+        # one pass, longest first, so "220-240" -> "24" can't then be hit by
+        # an old DC "24" -> "24DC" swap
+        alt = "|".join(re.escape(k) for k in sorted(swaps, key=len, reverse=True))
+        code_example = re.sub(r"(^|-)(" + alt + r")(?=-|$)",
+                              lambda m: m.group(1) + swaps[m.group(2)], code_example)
+    return out, code_example
+
+
 def render_datasheet_pdf(data, out_path, brand=None):
     """data keys: product_name, series, description, main_photo, lifestyle_photo,
     dimension_diagram (data-URI strings, any may be blank) each paired with
@@ -1681,8 +1728,10 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # renderer, specifically so it never gets baked into a saved draft/
     # sidecar JSON (which would freeze a stale copy of a setting that's
     # meant to keep reflecting whatever the CURRENT standard is).
+    ord_cols, ord_code = _shorten_voltage_codes(
+        data.get("ordering_columns") or [], data.get("ordering_code_example", ""))
     ordering_table = build_ordering_table(
-        data.get("ordering_columns") or [],
+        ord_cols,
         default_weights=data.get("cat_ordering_default_widths"),
         align_rows=bool(data.get("ordering_align_rows")))
 
@@ -1702,7 +1751,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
         "finish_colors": [dict({"hex": c.get("hex", "#ffffff"), "label": c.get("label", "")},
                                **_finish_label_layout(c.get("label", "")))
                           for c in (data.get("finish_colors") or [])],
-        "ordering_code_example": data.get("ordering_code_example", ""),
+        "ordering_code_example": ord_code,
         "ordering_table": ordering_table,
         # The 3 free zones of the 2x2 "Dimension Diagram" grid (bottom-right
         # stays fixed as the diagram itself, via _photo_ctx below) — each a

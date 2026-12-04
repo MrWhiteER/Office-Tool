@@ -13612,6 +13612,7 @@ function catOrdCodeSegment(label,firstValue){
   const key=normSpecLabel(label);
   if(key==='power')return code.replace(/\s+/g,'');
   if(key==='beamangle')return code.replace(/°/g,'').replace(/\s+/g,'');
+  if(key==='inputvoltage')return voltageOrderCode(voltageFullSpecOf(firstValue||'').trim());
   return code}
 // These categories default ON (matches the real catalogue's own code
 // convention — Cut Out/Options/Lumen/a fresh custom field don't normally
@@ -14034,6 +14035,19 @@ function voltageFullSpecOf(val){
 // needed.
 function voltageShortCode(full){
   return (full||'').replace(/\s*(V\s*DC|V\s*AC|VDC|VAC|DC|AC|V)\s*$/i,'').trim()||'?'}
+// Short ordering-code form (Edy, 2026-12-04): mains voltage keeps the first
+// two digits of its top value ("220-240V" -> "24", "230V" -> "23",
+// "380-415V" -> "41"); a wide universal range adds U ("100-240V" -> "U24");
+// low-voltage DC adds DC so it can't clash with mains ("24V DC" -> "24DC").
+// Mirrored by html_engine.voltage_order_code for existing datasheets.
+function voltageOrderCode(full){
+  const s=String(full||'').trim();
+  const nums=(s.match(/\d+(?:\.\d+)?/g)||[]).map(Number);
+  if(!nums.length)return voltageShortCode(s);
+  const top=Math.max(...nums),low=Math.min(...nums);
+  if(/dc/i.test(s)||top<100)return nums.join('-')+(/ac/i.test(s)?'AC':'DC');
+  const two=String(Math.round(top)).slice(0,2);
+  return (nums.length>1&&low<200&&top>=200?'U':'')+two}
 function catOrdVoltageCellHtml(ci,vi,val,canRemove,total){
   const HV=catHistView('voltage',CAT_ORD_VOLTAGE_OPTIONS);
   const full=voltageFullSpecOf(val).trim();
@@ -14071,7 +14085,7 @@ function onCatOrdVoltageChange(ci,vi,sel){
     return}
   CAT_ORD_VOLTAGE_CUSTOM.delete(key);
   const fullSpec=sel.value;
-  CAT_ORD_COLS[ci].values[vi]=voltageShortCode(fullSpec)+'\n'+fullSpec;
+  CAT_ORD_COLS[ci].values[vi]=voltageOrderCode(fullSpec)+'\n'+fullSpec;
   renderCatOrdTable();
   recomputeOrderingCodeExample();
   schedulePreview()}
@@ -14084,7 +14098,7 @@ function onCatOrdVoltageCustomBlur(ci,vi,el){
   if(!raw){CAT_ORD_VOLTAGE_CUSTOM.delete(key);CAT_ORD_COLS[ci].values[vi]='';renderCatOrdTable();onCatOrdValueBlur();return}
   const finish=()=>{
     CAT_ORD_VOLTAGE_CUSTOM.delete(key);
-    CAT_ORD_COLS[ci].values[vi]=voltageShortCode(raw)+'\n'+raw;
+    CAT_ORD_COLS[ci].values[vi]=voltageOrderCode(raw)+'\n'+raw;
     renderCatOrdTable();
     onCatOrdValueBlur()};
   rememberCatVoltageOption(raw).then(finish)}
@@ -14481,7 +14495,7 @@ const CAT_STANDARD_FILL_DEFS={
   controls:{label:'Controls',match:c=>isCatOrdControlsColumn(c.label),options:()=>CAT_ORD_CONTROLS_OPTIONS,
     toValue:o=>controlsShortCode(o)+'\n'+o},
   voltage:{label:'Input Voltage',match:c=>isCatOrdVoltageColumn(c.label),options:()=>CAT_ORD_VOLTAGE_OPTIONS,
-    toValue:o=>voltageShortCode(o)+'\n'+o},
+    toValue:o=>voltageOrderCode(o)+'\n'+o},
   power:{label:'Power',match:c=>isCatOrdPowerColumn(c.label),options:()=>catPowerOptionsOrdered(),
     toValue:o=>o},
   beamangle:{label:'Beam Angle',match:c=>isCatOrdBeamAngleColumn(c.label),options:()=>CAT_ORD_BEAMANGLE_OPTIONS,
@@ -17317,7 +17331,7 @@ function gpbChosen(st){
 //   2700K | 38° | IP65 | 220-240V | Non-Dimmable
 //   **SIZE: 90*70 mm | CUTOUT: 85**
 //   **BRAND: SOLOLUCE**
-//   **CODE:SLAQU-5W-D1-27-38-220-240-ND-BK**
+//   **CODE:SLAQU-5W-D1-27-38-24-ND-BK**
 // Lines come back as [{t, b}] (b = bold); pbLinesText/pbLinesHtml turn them
 // into the textarea text or the Quotation/PO richbox HTML.
 function pbDim(s){return String(s||'').replace(/[Øø⌀]/g,'').replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1*').replace(/\s*mm\b/ig,' mm').replace(/\s+/g,' ').trim()}
@@ -19381,7 +19395,7 @@ threading.Thread(target=_accounts_sync_loop, daemon=True).start()
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 11  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04)
+CAT_LAYOUT_VERSION = 12  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
