@@ -654,6 +654,23 @@ inside the app.
     reopen via the picker → every field including a `target`-mode discount
     came back exactly as saved; delete removes it from `drafts/ARTEMIS.json`
     immediately.
+  - **Finished documents no longer come back as drafts** (2026-12-04).
+    Generate deleted the draft, then the 5s autosave saw a filled form with
+    no draft id and saved the whole document again as a new draft (Edy had
+    19 datasheet drafts, 15 of them exact copies of generated datasheets).
+    Opening a document via Edit did the same. `CLEAN_SIG` (JS) holds the
+    form as last generated/opened (`docSig()`, per tab as `tab.cleanSig`);
+    `autosaveDraft`/the beacon/`closeDocTab` skip while the form matches it.
+    `GENERATING` pauses autosave during Generate, `GEN_SEQ` deletes a save
+    that was in flight when Generate finished, and the server ignores saves
+    to an id Generate already removed (`_GRADUATED_DRAFT_IDS`).
+  - **Clear finished drafts**: `GET /api/drafts-finished` /
+    `POST /api/drafts-clear-finished` (`_draft_finished_doc`). A draft is
+    finished when a generated doc of the same type + name (+ number outside
+    CAT) holds exactly its content (sidecar, ignoring `replace` and
+    `input_history`) or was saved after the draft's last change. The Drafts
+    picker and the launch "Unfinished Drafts" box show "N drafts are already
+    saved as documents. Clear them", which moves them to the Recycle Bin.
 
 ## Product Builder — compose an item description from its datasheet's own option tables
 

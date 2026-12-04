@@ -3772,6 +3772,8 @@ def api_delete_client():
 # current user's own drafts. Drafts saved before this change have no owner
 # — they stay visible to everyone (so nothing silently disappears) and the
 # first user who saves one again (autosave included) claims it.
+_GRADUATED_DRAFT_IDS = set()   # draft ids Generate already turned into documents (this run)
+
 def _draft_owner():
     return (session.get("user") or "").strip()
 
@@ -3824,6 +3826,10 @@ def api_save_draft():
         "owner": _draft_owner(),
         "updated": datetime.datetime.now().isoformat(timespec="seconds"),
     }
+    if did and did in _GRADUATED_DRAFT_IDS:
+        # A late autosave for a draft that Generate already turned into a
+        # real document; saving it would bring the finished draft back.
+        return jsonify({"draft": None, "skipped": "generated"})
     existing = next((d for d in drafts if d["id"] == record["id"]), None)
     if existing and not _draft_visible(existing):
         # Someone else's draft under the same id — never overwrite it; this
@@ -3894,9 +3900,114 @@ def api_delete_draft():
             if sfound:
                 found, found_brand = sfound, "SOLOLUCE"
                 save_drafts("SOLOLUCE", [d for d in sololuce_drafts if d is not sfound])
+    if skip_trash and did:
+        # This draft just became a real document (generate()'s cleanup). An
+        # autosave already on its way must not bring it back.
+        _GRADUATED_DRAFT_IDS.add(did)
     if found and not skip_trash:
         _trash_draft(found, found_brand, session.get("user"))
     return jsonify({"drafts": _visible_drafts(brand)})
+
+# Drafts that are already finished documents. Edy (2026-12-04) had 19
+# datasheet drafts, 15 of them exact copies of datasheets already generated:
+# Generate deleted the draft, then the 5s autosave saved the same form again
+# as a new draft (fixed in autosaveDraft). This finds those leftovers so they
+# can be cleared in one go. A draft counts as finished when a generated
+# document of the same type and name (and number, outside datasheets) exists
+# and either holds exactly the draft's content, or was saved after the
+# draft's last change. A draft with newer, different content is kept.
+_DRAFT_CMP_IGNORE = {"replace", "input_history"}
+_SIDECAR_CACHE = {}   # path -> (mtime, comparable json string)
+
+def _draft_cmp(data):
+    return json.dumps({k: v for k, v in (data or {}).items() if k not in _DRAFT_CMP_IGNORE},
+                      sort_keys=True)
+
+def _sidecar_cmp(path):
+    try:
+        m = os.path.getmtime(path)
+    except OSError:
+        return None
+    hit = _SIDECAR_CACHE.get(path)
+    if hit and hit[0] == m:
+        return hit[1]
+    data = engine.read_sidecar(path)
+    val = _draft_cmp(data) if data else None
+    _SIDECAR_CACHE[path] = (m, val)
+    return val
+
+def _num_eq(a, b):
+    a, b = str(a or "").strip(), str(b or "").strip()
+    if a.isdigit() and b.isdigit():
+        return int(a) == int(b)
+    return a.lower() == b.lower()
+
+def _draft_finished_doc(d):
+    """The generated document this draft is already saved as, or None."""
+    dtype = (d.get("doc_type") or "").upper()
+    data = d.get("data") or {}
+    company = (data.get("company") or d.get("company") or "").strip()
+    if dtype not in FOLDER_KEYS or not company:
+        return None
+    brand = "SOLOLUCE" if dtype == "CAT" else current_brand()
+    folder = folder_for(dtype, brand=brand)
+    try:
+        recs = engine.previous_for_company(folder, company, dtype, limit=50)
+    except Exception:
+        return None
+    try:
+        updated = datetime.datetime.fromisoformat(d.get("updated") or "").timestamp()
+    except ValueError:
+        updated = None
+    mine = _draft_cmp(data)
+    for r in recs:
+        if dtype != "CAT" and not _num_eq(r.get("number"), data.get("number")):
+            continue
+        path = r["path"]
+        side = engine.sidecar_path(path) if dtype in engine.HTML_DOC_TYPES else None
+        if side and os.path.exists(side) and _sidecar_cmp(side) == mine:
+            return path
+        # Sidecars/xlsx keep their generate time (a datasheet re-render only
+        # rewrites the PDF), so this is "generated after the draft's last edit".
+        stamp_path = side if side and os.path.exists(side) else path
+        try:
+            if updated is not None and os.path.getmtime(stamp_path) >= updated:
+                return path
+        except OSError:
+            pass
+    return None
+
+def _finished_drafts(brand):
+    out = []
+    for d in _visible_drafts(brand):
+        doc = _draft_finished_doc(d)
+        if doc:
+            out.append((d, doc))
+    return out
+
+@app.get("/api/drafts-finished")
+def api_drafts_finished():
+    found = _finished_drafts(current_brand())
+    return jsonify({"finished": [{"id": d["id"], "label": d.get("label") or d.get("company") or "",
+                                  "doc": os.path.basename(doc)} for d, doc in found]})
+
+@app.post("/api/drafts-clear-finished")
+def api_drafts_clear_finished():
+    """Move every finished draft (see above) to the Recycle Bin."""
+    brand = current_brand()
+    found = _finished_drafts(brand)
+    ids = {d["id"] for d, _doc in found}
+    user = session.get("user")
+    for b in {brand, "SOLOLUCE"}:
+        drafts = load_drafts(b)
+        keep, gone = [], []
+        for d in drafts:
+            (gone if d["id"] in ids and _draft_visible(d) else keep).append(d)
+        if gone:
+            save_drafts(b, keep)
+            for d in gone:
+                _trash_draft(d, b, user)
+    return jsonify({"cleared": len(ids), "drafts": _visible_drafts(brand)})
 
 _CLIENT_CONTACT_FIELDS = ("attn", "address", "po_box", "city", "country", "phone", "landline", "email", "website", "trn")
 
@@ -6552,6 +6663,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .autocomplete{position:fixed;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:240;max-height:220px;overflow:auto;display:none;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .acitem{padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
 .acitem:hover,.acitem.hi{background:var(--tint)}
+.finisheddrafts{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px;line-height:1.35;padding:8px 10px;margin:0 0 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg,#f7f7f8)}
+.finisheddrafts.hide{display:none}
+.finisheddrafts .btn{flex-shrink:0;padding:5px 10px;font-size:12px}
 .clientpicker{position:fixed;display:none;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:10px;z-index:240;width:280px;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .clientpicker input{margin-bottom:8px}
 .cplist{max-height:220px;overflow:auto;margin-bottom:8px}
@@ -8730,6 +8844,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 </div>
 <div class=clientpicker id=draftspicker>
   <input id=dp-search placeholder="Search drafts…" oninput=renderDraftsPicker()>
+  <div class="finisheddrafts hide" id=dp-finished></div>
   <div class=cplist id=dp-list></div>
   <button class="btn dark" style="width:100%" onclick=saveDraftFromForm()>+ Save current as draft</button>
 </div>
@@ -8809,6 +8924,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
     <div class=clientmodalbar><b>Unfinished Drafts</b><button class=btn onclick=closeResumeDrafts()>Not Now</button></div>
     <div class=clientmodalbody>
       <p class=muted style="font-size:12.5px;margin:0 0 10px">Pick up where you left off, or dismiss to start fresh.</p>
+      <div class="finisheddrafts hide" id=rd-finished></div>
       <div class=cplist id=resumedrafts-list></div>
     </div>
   </div>
@@ -9000,7 +9116,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
   </div>
 </div>
 <script>
-let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, hoverTimer=null, hoverToken=0, BRAND='ARTEMIS', BRAND_LIST=[], brandMenuOpen=false, CLIPBOARD=null, CTXROW=null, UNITS=['PCS','MTR','PAIRS','ROLLS'];
+let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, CLEAN_SIG=null, GENERATING=false, GEN_SEQ=0, hoverTimer=null, hoverToken=0, BRAND='ARTEMIS', BRAND_LIST=[], brandMenuOpen=false, CLIPBOARD=null, CTXROW=null, UNITS=['PCS','MTR','PAIRS','ROLLS'];
 // Multi-document Build tabs — per explicit request ("multiple tabs so the
 // user can work on multiple documents at once... like in windows...by the
 // design"), scoped per document type (Quotation has its own up to 10,
@@ -10885,7 +11001,7 @@ function setType(t,silent){TYPE=t;
   $('gencaption').textContent=htmlOnly
     ?'Saves a PDF into your folder, named by the company convention. Preview on the right is the same PDF.'
     :'Saves both files into your folder, named by the company convention. Preview on the right is the PDF.';
-  if(!silent){EDITING=null;EDITING_DRAFT=null;resetGenericDocForm(t);
+  if(!silent){EDITING=null;EDITING_DRAFT=null;CLEAN_SIG=null;resetGenericDocForm(t);
     // Switching tools is a discrete, deliberate action, not a keystroke —
     // skip the normal 700ms typing-debounce and render right away, so the
     // preview pane doesn't sit on the PREVIOUS tool's page for another
@@ -16553,10 +16669,16 @@ async function generate(){
       data.replace=existingRel}}
   toast('Generating…');
   const restoreGenBtn=startBtnLoading('genbtn','Generating…');
-  const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json());
+  GENERATING=true;
+  let r;
+  try{r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json())}
+  finally{GENERATING=false}
   restoreGenBtn();
   if(r.error){alert(r.error);return r}
   EDITING=r.xlsx||null;
+  // The form now matches a real saved document, so autosave stays quiet
+  // until something is actually changed (see autosaveDraft).
+  GEN_SEQ++;CLEAN_SIG=docSig(data);
   // a draft's job is done once it becomes a real generated document — skip
   // the Recycle Bin here, see deleteDraft's own comment
   if(EDITING_DRAFT){deleteDraft(EDITING_DRAFT,true);EDITING_DRAFT=null}
@@ -16574,6 +16696,16 @@ async function generate(){
 
 // ---------------------------------------------------------------- drafts (save in-progress work on ANY doc type before Generate)
 let DRAFTS=[];
+// Edy (2026-12-04): finished documents kept showing up as drafts. After
+// Generate deleted the draft, the 5s autosave saw a form with a company
+// name and no draft id and saved the whole document again as a brand-new
+// draft. Opening a document to look at it did the same. CLEAN_SIG is the
+// form as it was last generated or opened; autosave skips while the form
+// still matches it. GENERATING pauses autosave during Generate, and GEN_SEQ
+// catches an autosave that was already on its way when Generate finished.
+// (CLEAN_SIG/GENERATING/GEN_SEQ are declared with the other globals at the top of the script)
+function docSig(data){const d=Object.assign({},data);delete d.replace;return JSON.stringify(d)}
+function formIsClean(data){return !!CLEAN_SIG&&docSig(data)===CLEAN_SIG}
 async function saveDraftFromForm(){
   const data=collectDocData();
   if(!data.company){alert('Enter the company name first.');return}
@@ -16595,7 +16727,8 @@ async function openDraftsPicker(ev){
   const res=await fetch('/api/drafts').then(r=>r.json());
   DRAFTS=res.drafts||[];
   renderDraftsPicker();
-  $('dp-search').focus()}
+  $('dp-search').focus();
+  refreshFinishedDrafts()}
 function closeDraftsPicker(){$('draftspicker').style.display='none'}
 document.addEventListener('click',e=>{
   if($('draftspicker').style.display==='block'&&!e.target.closest('#draftspicker')&&!e.target.closest('#draftsbtn'))closeDraftsPicker()});
@@ -16653,10 +16786,15 @@ async function deleteDraft(id,skipTrash){
 // where a normal fetch isn't reliably given time to complete, so that one
 // uses sendBeacon instead, which is purpose-built to survive it.
 async function autosaveDraft(){
+  if(GENERATING)return;
   const data=collectDocData();
-  if(!data.company)return;
+  if(!data.company||formIsClean(data))return;
   const body={id:EDITING_DRAFT||'',doc_type:TYPE,data};
+  const seq=GEN_SEQ;
   const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+  // Generate finished while this save was in flight: what it saved is now
+  // a real document, so drop it again instead of leaving a stray draft.
+  if(seq!==GEN_SEQ){if(r.draft&&r.draft.id!==EDITING_DRAFT)deleteDraft(r.draft.id,true);return}
   if(r.draft)EDITING_DRAFT=r.draft.id;
   // Cheap (at most 10 tabs) — keeps the active tab's own label following
   // whatever's been typed since it last saved, without wiring a dedicated
@@ -16670,8 +16808,9 @@ async function autosaveDraft(){
   const tabs=DOC_TABS[TYPE];if(tabs&&tabs[ACTIVE_TAB[TYPE]]){tabs[ACTIVE_TAB[TYPE]].data=data;tabs[ACTIVE_TAB[TYPE]].editingDraft=EDITING_DRAFT}
   renderDocTabs()}
 function autosaveDraftBeacon(){
+  if(GENERATING)return;
   const data=collectDocData();
-  if(!data.company)return;
+  if(!data.company||formIsClean(data))return;
   const body={id:EDITING_DRAFT||'',doc_type:TYPE,data};
   navigator.sendBeacon('/api/drafts',new Blob([JSON.stringify(body)],{type:'application/json'}))}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')autosaveDraft()});
@@ -16716,7 +16855,27 @@ async function checkUnfinishedDraftsOnLaunch(){
   RESUME_DRAFTS=res.drafts||[];
   if(!RESUME_DRAFTS.length)return;
   renderResumeDraftsList();
-  $('resumedraftsmodal').classList.remove('hide')}
+  $('resumedraftsmodal').classList.remove('hide');
+  refreshFinishedDrafts()}
+// Drafts that were already generated as real documents (see
+// _draft_finished_doc in the server code): offer to clear them in one go.
+// They go to the Recycle Bin, so this can be undone.
+async function refreshFinishedDrafts(){
+  const r=await fetch('/api/drafts-finished').then(r=>r.json()).catch(()=>({finished:[]}));
+  const n=(r.finished||[]).length;
+  ['dp-finished','rd-finished'].forEach(id=>{
+    const el=$(id);if(!el)return;
+    el.classList.toggle('hide',!n);
+    el.innerHTML=n?'<span>'+(n===1?'1 draft is already saved as a document.':n+' drafts are already saved as documents.')+'</span>'+
+      '<button type=button class=btn onclick="event.stopPropagation();clearFinishedDrafts()">Clear '+(n===1?'it':'them')+'</button>':''})}
+async function clearFinishedDrafts(){
+  const r=await fetch('/api/drafts-clear-finished',{method:'POST'}).then(r=>r.json());
+  DRAFTS=r.drafts||[];RESUME_DRAFTS=r.drafts||[];
+  if(EDITING_DRAFT&&!DRAFTS.some(d=>d.id===EDITING_DRAFT))EDITING_DRAFT=null;
+  renderDraftsPicker();
+  if(!RESUME_DRAFTS.length)closeResumeDrafts();else renderResumeDraftsList();
+  ['dp-finished','rd-finished'].forEach(id=>$(id)&&$(id).classList.add('hide'));
+  toast('Cleared '+r.cleared+' finished draft'+(r.cleared===1?'':'s')+'. They are in the Recycle Bin if you need one back.')}
 function resumeDraft(id){$('resumedraftsmodal').classList.add('hide');DRAFTS=RESUME_DRAFTS;loadDraft(id)}
 async function deleteDraftFromResume(id){
   const r=await fetch('/api/drafts-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}).then(r=>r.json());
@@ -16863,7 +17022,7 @@ function snapshotActiveTab(){
   if(EDIT_MODE)return;
   const tabs=DOC_TABS[TYPE];if(!tabs||!tabs.length)return;
   const tab=tabs[ACTIVE_TAB[TYPE]];if(!tab)return;
-  tab.data=collectDocData();tab.editing=EDITING;tab.editingDraft=EDITING_DRAFT;
+  tab.data=collectDocData();tab.editing=EDITING;tab.editingDraft=EDITING_DRAFT;tab.cleanSig=CLEAN_SIG;
 }
 // The other half — paints DOC_TABS[TYPE][ACTIVE_TAB[TYPE]] into the live
 // form. A tab with data:null (never touched since it was opened) resets
@@ -16871,7 +17030,7 @@ function snapshotActiveTab(){
 // document today.
 function restoreActiveTabIntoForm(){
   const tabs=DOC_TABS[TYPE];const tab=tabs&&tabs[ACTIVE_TAB[TYPE]];if(!tab)return;
-  EDITING=tab.editing||null;EDITING_DRAFT=tab.editingDraft||null;
+  EDITING=tab.editing||null;EDITING_DRAFT=tab.editingDraft||null;CLEAN_SIG=tab.cleanSig||null;
   if(tab.data){
     restoreDocData(TYPE,tab.data);
     $('title').textContent=(tab.editingDraft?'Draft: ':'')+LABEL[TYPE]+(tab.data.company?' — '+tab.data.company:'');
@@ -16910,7 +17069,7 @@ function closeDocTab(i,ev){
   const wasActive=(i===ACTIVE_TAB[TYPE]);
   if(wasActive)snapshotActiveTab();
   const tab=tabs[i];
-  if(tab.data&&tab.data.company){
+  if(tab.data&&tab.data.company&&!(tab.cleanSig&&docSig(tab.data)===tab.cleanSig)){
     // Same save the 5s autosave loop already does (see startDraftAutosaveLoop's
     // own comment) — reused here fed from this tab's own memory instead of
     // the live DOM, since the tab being closed may not even be the one
@@ -17029,7 +17188,8 @@ function enterDocEditMode(label){
   // from the live `items` array but holds the SAME item objects, which
   // upd() mutates in place — without cloning, the "original" snapshot
   // would silently drift to match every edit as it happens.
-  EDIT_SNAPSHOT=JSON.parse(JSON.stringify(collectDocData()))}
+  EDIT_SNAPSHOT=JSON.parse(JSON.stringify(collectDocData()));
+  CLEAN_SIG=docSig(EDIT_SNAPSHOT)}
 function exitEditMode(){
   EDIT_MODE=false;
   EDIT_SNAPSHOT=null;
