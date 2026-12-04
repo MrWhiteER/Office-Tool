@@ -6062,7 +6062,7 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
    its own entry now, so a short window can't fit them all). overflow-x is
    pinned hidden so the column never grows a horizontal bar of its own —
    doubly important now that its width itself animates open on hover. */
-.rail{width:64px;background:var(--glass-rail-bg);border-right:1px solid var(--glass-border);color:#fff;display:flex;flex-direction:column;align-items:stretch;padding:16px 8px;gap:4px;position:sticky;top:0;height:100vh;z-index:20;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent;transition:width .26s cubic-bezier(.32,.08,.24,1),box-shadow .26s ease}
+.rail{width:64px;background:var(--glass-rail-bg);border-right:1px solid var(--glass-border);color:#fff;display:flex;flex-direction:column;align-items:stretch;padding:16px 8px;gap:4px;position:sticky;top:0;height:100vh;z-index:20;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent;transition:width .26s cubic-bezier(.32,.08,.24,1),margin-right .26s cubic-bezier(.32,.08,.24,1),box-shadow .26s ease}
 /* Collapsed = icons only. Hovering the bar (or focusing into it via keyboard,
    or having the brand-switch popup pinned open) widens it and reveals labels
    — see .navlabel/.brandswitchlabel below for the label reveal itself.
@@ -6072,6 +6072,11 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
    (symbol-only) or expanded (labels showing), independent of hover, and it
    remembers the choice across restarts (localStorage). */
 .rail:hover,.rail:focus-within,.rail.pinned,.rail.manualpin{width:212px;box-shadow:8px 0 28px rgba(0,0,0,.24)}
+/* Hover/focus/brand-popup expansion overlays the page: the negative margin
+   cancels the extra 148px in the flex row (same curve as width, so the sum
+   stays 64px every frame) and .main never reflows. Only a manual pin
+   (dragged open) pushes the page, since that's a lasting layout choice. */
+.rail:is(:hover,:focus-within,.pinned):not(.manualpin){margin-right:-148px}
 /* The draggable handle itself — a sibling of .rail (not a child: living
    inside it would trigger .rail:hover the instant the pointer reaches the
    handle, yanking the rail wider and turning "grab the handle" into
@@ -6121,19 +6126,19 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 .bulb.b-sololuce{background:radial-gradient(circle at 38% 32%,#e6dbff,#8b5cf6 58%,#6427d6);box-shadow:0 0 16px rgba(139,92,246,.55)}
 .bulb.b-ads{background:radial-gradient(circle at 38% 32%,#ffd7d9,#e0464f 58%,#ad1b25);box-shadow:0 0 16px rgba(224,70,79,.55)}
 .bulb.b-watt{background:radial-gradient(circle at 38% 32%,#cdf9dc,#22b56a 58%,#127a49);box-shadow:0 0 16px rgba(34,181,106,.55)}
-.blogo{width:46px;height:30px;border-radius:9px;object-fit:contain;background:#fff;padding:4px;box-shadow:0 0 14px rgba(0,0,0,.4);transition:transform .22s cubic-bezier(.22,.85,.32,1.3),box-shadow .3s}
+.blogo{width:46px;height:30px;border-radius:9px;object-fit:contain;background:#fff;padding:4px;box-shadow:0 0 14px rgba(0,0,0,.4);transition:transform .2s cubic-bezier(.23,1,.32,1),box-shadow .2s}
 .blogo.b-artemis{background:#15171b;box-shadow:0 0 14px rgba(226,149,44,.35)}
-.brandbtn:hover .blogo{transform:scale(1.05)}
+@media (hover:hover) and (pointer:fine){.brandbtn:hover .blogo{transform:scale(1.05)}}
 .brandbtn .blogo{margin:0}
-.blogomini{width:40px;height:26px;border-radius:7px;object-fit:contain;background:#fff;flex-shrink:0;padding:3px;box-shadow:0 0 8px rgba(0,0,0,.18);transition:transform .2s cubic-bezier(.22,.85,.32,1.3)}
+.blogomini{width:40px;height:26px;border-radius:7px;object-fit:contain;background:#fff;flex-shrink:0;padding:3px;box-shadow:0 0 8px rgba(0,0,0,.18);transition:transform .2s cubic-bezier(.23,1,.32,1)}
 .blogomini.b-artemis{background:#15171b}
-.bcard:hover .blogomini{transform:scale(1.05)}
+@media (hover:hover) and (pointer:fine){.bcard:hover .blogomini{transform:scale(1.05)}}
 .blogoset{width:40px;height:26px;border-radius:7px;object-fit:contain;background:#fff;padding:3px;box-shadow:0 0 6px rgba(0,0,0,.15)}
 .blogoset.b-artemis{background:#15171b}
 .rail b{font-size:9px;letter-spacing:.12em;color:#cdc9c0;margin-bottom:12px}
 .brandbtn{background:transparent;border:none;color:#fff;cursor:pointer;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:0;width:100%;box-sizing:border-box;padding:10px 0;border-radius:14px;transition:background .15s,transform .15s,padding .24s ease}
 .brandbtn:hover{background:rgba(255,255,255,.12)}
-.brandbtn:hover .bulb{transform:scale(1.08)}
+@media (hover:hover) and (pointer:fine){.brandbtn:hover .bulb{transform:scale(1.08)}}
 .brandbtn:active{transform:scale(.96)}
 .brandbtn.open{background:rgba(255,255,255,.18)}
 .brandbtn .bulb{margin:0;flex-shrink:0}
@@ -6149,10 +6154,10 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
    only opens via a click on brandbtn, and getting the mouse/focus there
    always means the rail is already expanded (see .pinned below for what
    keeps it that way once the popup is open and the pointer moves off-rail). */
-.brandmenu{position:fixed;left:220px;top:90px;width:230px;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-xl);padding:10px;z-index:150;transform-origin:top left;animation:brandOpen .2s cubic-bezier(.24,.9,.32,1.24)}
+.brandmenu{position:fixed;left:220px;top:90px;width:230px;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-xl);padding:10px;z-index:150;transform-origin:top left;animation:brandOpen .2s cubic-bezier(.23,1,.32,1)}
 .brandmenu.hide{display:none}
-@keyframes brandOpen{from{opacity:0;transform:scale(.86) translateY(-10px)}to{opacity:1;transform:scale(1) translateY(0)}}
-.bcard{display:flex;align-items:center;gap:12px;padding:9px 11px;border-radius:11px;cursor:pointer;border:1px solid transparent;margin-bottom:5px;animation:bcardIn .3s both;opacity:0}
+@keyframes brandOpen{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:scale(1) translateY(0)}}
+.bcard{display:flex;align-items:center;gap:12px;padding:9px 11px;border-radius:11px;cursor:pointer;border:1px solid transparent;margin-bottom:5px;animation:bcardIn .16s cubic-bezier(.23,1,.32,1) both;opacity:0}
 .bcard:last-child{margin-bottom:0}
 .bcard:hover{background:var(--tint);border-color:#f0dfb8}
 .bcard.on{background:var(--brand-dark);border-color:var(--brand-dark)}
@@ -6161,12 +6166,11 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 .bcard .bulbmini{width:26px;height:26px;border-radius:50%;flex-shrink:0;box-shadow:0 0 8px rgba(0,0,0,.18)}
 .bcardname{font-weight:700;font-size:13px;color:var(--ink);line-height:1.3}
 .bcardsub{font-size:10px;color:var(--muted);letter-spacing:.03em}
-@keyframes bcardIn{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
+@keyframes bcardIn{from{opacity:0;transform:translateX(-4px)}to{opacity:1;transform:translateX(0)}}
 .nav{width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:0;padding:11px 0;border:none;background:transparent;color:#b3afa5;border-radius:13px;font-size:11px;font-weight:700;letter-spacing:.01em;cursor:pointer;transition:background .15s,color .15s,transform .1s,padding .24s ease}
-.nav .navicon{width:21px;height:21px;flex-shrink:0;margin:0;transition:transform .2s cubic-bezier(.34,1.56,.64,1)}
-.nav:hover .navicon{transform:scale(1.12)}
+.nav .navicon{width:21px;height:21px;flex-shrink:0;margin:0}
 .nav:hover{background:rgba(255,255,255,.1);color:#fff}
-.nav:active{transform:scale(.94)}
+.nav:active{transform:scale(.97)}
 .nav.on{background:var(--amber);color:var(--brand-dark)}
 .nav.on:hover{background:var(--amber);color:var(--brand-dark)}
 /* Collapsed: icon dead-centered, label width-collapsed to invisible. Expanded
@@ -6192,6 +6196,11 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
    32*6/5, i.e. a 5:6 ratio. */
 .avatarslot{width:32px;aspect-ratio:5/6;flex-shrink:0;border-radius:7px;overflow:hidden;background:var(--amber);color:var(--brand-dark);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;text-transform:uppercase}
 .avatarslot img{width:100%;height:100%;object-fit:cover;display:block}
+/* App-wide: with the OS 'reduce motion' setting, nothing moves; spinners keep
+   turning so loading still reads as loading. */
+@media (prefers-reduced-motion:reduce){
+  *:not(.btn-spinner):not(.updateoverlayspin),*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
+}
 @media (prefers-reduced-motion:reduce){
   .rail,.rail:hover,.rail:focus-within,.rail.pinned,.rail.manualpin,.rail-resizer,.nav,.nav .navicon,.nav:hover .navicon,.navlabel,.rail:hover .navlabel,.rail:focus-within .navlabel,.rail.pinned .navlabel,.rail.manualpin .navlabel,.brandbtn,.brandswitchlabel,.rail:hover .brandswitchlabel,.rail:focus-within .brandswitchlabel,.rail.pinned .brandswitchlabel,.rail.manualpin .brandswitchlabel{transition-duration:.001ms!important}
 }
@@ -6313,7 +6322,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .richbox:focus{outline:none;border-color:var(--amber);box-shadow:0 0 0 3px var(--tint)}
 .richbox:empty:before{content:attr(data-placeholder);color:var(--muted)}
 .richbox.small{min-height:78px}
-.richtoolbar{position:fixed;display:none;align-items:center;gap:2px;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-md);padding:4px;z-index:240;animation:brandOpen .16s cubic-bezier(.24,.9,.32,1.2)}
+.richtoolbar{position:fixed;display:none;align-items:center;gap:2px;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-md);padding:4px;z-index:240;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .rtbtn{border:none;background:transparent;color:var(--ink);width:26px;height:26px;border-radius:6px;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .rtbtn:hover{background:var(--tint)}
 .rtbtn.on{background:var(--amber);color:var(--brand-dark)}
@@ -6324,16 +6333,16 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .rtcolor{position:absolute;inset:0;width:100%;height:100%;border:none;padding:0;background:none;opacity:0;cursor:pointer}
 .rtswatches{display:inline-flex;align-items:center;gap:3px}
 .rtswatch{width:17px;height:17px;border-radius:50%;border:1px solid rgba(0,0,0,.18);padding:0;cursor:pointer;flex-shrink:0}
-.rtswatch:hover{transform:scale(1.15)}
+@media (hover:hover) and (pointer:fine){.rtswatch:hover{transform:scale(1.15)}}
 .cat-desc-toolbar{display:flex;align-items:center;gap:2px;flex-wrap:wrap;margin-top:6px;padding:4px;background:var(--seg-bg);border-radius:var(--r-sm)}
 .dtstepper{display:inline-flex;align-items:center;gap:1px}
 .dtstepper button{border:none;background:transparent;color:var(--ink);width:22px;height:26px;border-radius:6px;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .dtstepper button:hover{background:var(--tint)}
 .dtstepval{min-width:22px;text-align:center;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
-.autocomplete{position:fixed;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:240;max-height:220px;overflow:auto;display:none;animation:brandOpen .16s cubic-bezier(.24,.9,.32,1.2)}
+.autocomplete{position:fixed;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:240;max-height:220px;overflow:auto;display:none;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .acitem{padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
 .acitem:hover,.acitem.hi{background:var(--tint)}
-.clientpicker{position:fixed;display:none;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:10px;z-index:240;width:280px;animation:brandOpen .16s cubic-bezier(.24,.9,.32,1.2)}
+.clientpicker{position:fixed;display:none;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:10px;z-index:240;width:280px;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .clientpicker input{margin-bottom:8px}
 .cplist{max-height:220px;overflow:auto;margin-bottom:8px}
 .cpitem{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;cursor:pointer}
@@ -6346,7 +6355,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .countrybtn:hover{border-color:var(--amber)}
 .countrybtn .flag{font-size:16px}
 .countrybtn .ph{color:var(--muted)}
-.countrypicker{position:fixed;display:none;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:10px;z-index:240;width:260px;animation:brandOpen .16s cubic-bezier(.24,.9,.32,1.2)}
+.countrypicker{position:fixed;display:none;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:10px;z-index:240;width:260px;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .countrypicker input{margin-bottom:8px}
 .cflag{font-size:15px;width:20px;text-align:center;flex-shrink:0}
 .maplocation{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:6px}
@@ -6487,12 +6496,12 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    element does not, so closeDocTab() plays .leaving on the real DOM node
    first and only actually splices the array (triggering the rebuild)
    once that animation finishes — see closeDocTab's own comment. */
-@keyframes doctabIn{from{opacity:0;transform:scale(.82) translateY(-8px)}to{opacity:1;transform:scale(1) translateY(0)}}
-@keyframes doctabOut{from{opacity:1;transform:scale(1) translateY(0)}to{opacity:0;transform:scale(.82) translateY(-8px)}}
-.doctab.entering{animation:doctabIn .18s cubic-bezier(.24,.9,.32,1.2)}
-.doctab.leaving{animation:doctabOut .14s ease-in forwards;pointer-events:none}
+@keyframes doctabIn{from{opacity:0;transform:scale(.95) translateY(-4px)}to{opacity:1;transform:scale(1) translateY(0)}}
+@keyframes doctabOut{from{opacity:1;transform:scale(1) translateY(0)}to{opacity:0;transform:scale(.95) translateY(-4px)}}
+.doctab.entering{animation:doctabIn .18s cubic-bezier(.23,1,.32,1)}
+.doctab.leaving{animation:doctabOut .12s cubic-bezier(.23,1,.32,1) forwards;pointer-events:none}
 .doctab{display:flex;align-items:center;gap:6px;flex:1 1 0;min-width:0;max-width:180px;font-size:12px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);border-top:none;border-radius:0 0 8px 8px;padding:7px 10px;cursor:pointer;transition:background .12s,color .12s,transform .12s,box-shadow .12s}
-.doctab:hover{color:var(--ink);transform:translateY(-2px);box-shadow:var(--shadow-sm)}
+.doctab:hover{color:var(--ink);box-shadow:var(--shadow-sm)}@media (hover:hover) and (pointer:fine){.doctab:hover{transform:translateY(-2px)}}
 .doctab.on{background:var(--tint);border-color:var(--amber);color:var(--amber2);box-shadow:var(--shadow-sm)}
 .doctabtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .doctabclose{border:none;background:transparent;color:var(--muted);width:16px;height:16px;border-radius:4px;font-size:12px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
@@ -6531,7 +6540,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .permzonebody.permzoneon{border-style:solid;border-color:#e0c48f}
 .permzonebody.permzone-over{background:var(--tint);border-color:var(--amber);border-style:solid}
 .permzoneempty{font-size:10px;color:var(--muted);font-style:italic;padding:2px}
-@keyframes permPop{0%{transform:scale(.5);opacity:0}60%{transform:scale(1.12);opacity:1}100%{transform:scale(1);opacity:1}}
+@keyframes permPop{from{transform:scale(.95);opacity:0}to{transform:scale(1);opacity:1}}
 /* Real, confirmed bug fixed here — per explicit report, screenshotted:
    this rule only ever set `animation`/`cursor`, nothing that actually
    makes a pill LOOK like a pill (no background/border/padding at all),
@@ -6542,7 +6551,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    fieldsHtml for the original) per explicit "something like this just
    not with the emoji but with the text" — same box, text instead of an
    icon inside it. */
-.permpill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--ink);background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:4px 9px;white-space:nowrap;user-select:none;animation:permPop .32s cubic-bezier(.34,1.56,.64,1);cursor:grab}
+.permpill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--ink);background:var(--surface-2);border:1px solid var(--border);border-radius:8px;padding:4px 9px;white-space:nowrap;user-select:none;animation:permPop .16s cubic-bezier(.23,1,.32,1);cursor:grab}
 .permpill:hover{border-color:#e0c48f;color:var(--amber2)}
 .permpill:active{cursor:grabbing}
 .draghandle:active{cursor:grabbing}
@@ -6798,7 +6807,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    open, and block interaction with it until the update finishes. */
 .updateoverlay{position:fixed;inset:0;z-index:400;display:none;align-items:center;justify-content:center;padding:20px;background:rgba(10,9,7,.62);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
 .updateoverlay.show{display:flex}
-.updateoverlaycard{width:340px;max-width:90vw;padding:30px 26px 26px;border-radius:var(--r-lg);background:var(--glass-bg);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border:1px solid var(--line);box-shadow:var(--shadow-xl);text-align:center;animation:brandOpen .2s cubic-bezier(.24,.9,.32,1.24)}
+.updateoverlaycard{width:340px;max-width:90vw;padding:30px 26px 26px;border-radius:var(--r-lg);background:var(--glass-bg);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border:1px solid var(--line);box-shadow:var(--shadow-xl);text-align:center;animation:brandOpen .2s cubic-bezier(.23,1,.32,1)}
 .updateoverlayspin{width:32px;height:32px;margin:0 auto 16px;border-radius:50%;border:3px solid var(--tint);border-top-color:var(--amber);animation:updateOverlaySpin .8s linear infinite}
 @keyframes updateOverlaySpin{to{transform:rotate(360deg)}}
 .updateoverlaytitle{font-size:15px;font-weight:700;color:var(--ink)}
@@ -6810,7 +6819,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    trigger's own rect the way the old rect-based openUpdateMenu() was —
    a fixed corner position plus a hard width cap is what actually keeps
    this "nice and compact" regardless of how long the release notes are. */
-.updatenotif{position:fixed;left:16px;bottom:16px;z-index:190;width:280px;max-width:calc(100vw - 32px);background:var(--glass-bg);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-lg);padding:12px 14px 12px;display:none;animation:brandOpen .18s cubic-bezier(.24,.9,.32,1.2)}
+.updatenotif{position:fixed;left:16px;bottom:16px;z-index:190;width:280px;max-width:calc(100vw - 32px);background:var(--glass-bg);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-lg);padding:12px 14px 12px;display:none;animation:brandOpen .18s cubic-bezier(.23,1,.32,1)}
 .updatenotif.show{display:block}
 .updatenotifclose{position:absolute;top:7px;right:7px;width:19px;height:19px;border:none;background:transparent;color:var(--muted);font-size:11px;line-height:1;cursor:pointer;border-radius:50%;display:flex;align-items:center;justify-content:center;padding:0}
 .updatenotifclose:hover{background:var(--tint);color:var(--ink)}
@@ -6821,7 +6830,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .updatenotifnotes{font-size:11px;color:var(--ink);line-height:1.4;margin:0 0 9px}
 .updatenotifnotes a{color:var(--amber2);cursor:pointer;font-weight:600;text-decoration:none}
 .updatenotifnotes a:hover{text-decoration:underline}
-.clientmodalbox{background:var(--glass-bg);border-radius:var(--r-lg);width:100%;max-width:460px;max-height:88vh;overflow:auto;box-shadow:var(--shadow-xl);animation:brandOpen .2s cubic-bezier(.24,.9,.32,1.24)}
+.clientmodalbox{background:var(--glass-bg);border-radius:var(--r-lg);width:100%;max-width:460px;max-height:88vh;overflow:auto;box-shadow:var(--shadow-xl);animation:brandOpen .2s cubic-bezier(.23,1,.32,1)}
 /* Sticky, not static — per explicit report (a screenshot: scrolled deep
    into a long cloud photo grid, the header/Close button had scrolled
    completely out of view with no way back up except scrolling all the
@@ -6838,7 +6847,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .clientlogopicker{width:76px;height:76px;border-radius:50%;background:var(--tint);border:1.5px dashed #e0c48f;display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0 auto 16px;position:relative;overflow:hidden}
 .clientlogopicker img{width:100%;height:100%;object-fit:cover}
 .clientlogopicker .lprm{position:absolute;top:1px;right:1px;background:var(--brand-dark);color:#fff;border:none;border-radius:50%;width:18px;height:18px;font-size:11px;cursor:pointer;line-height:1;padding:0}
-.filemenu{position:fixed;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:6px;z-index:240;min-width:190px;display:none;animation:brandOpen .16s cubic-bezier(.24,.9,.32,1.2)}
+.filemenu{position:fixed;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-xl);padding:6px;z-index:240;min-width:190px;display:none;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 /* Progressive enhancement only — every surface above already has a solid
    translucent background as its real fallback, so browsers without
    backdrop-filter support just keep today's tinted-glass-without-blur look
@@ -6860,13 +6869,13 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .launchertile{display:flex;flex-direction:column;align-items:center;gap:9px;border:none;background:none;padding:0;cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ink)}
 .launchertile:active .launchertileicon{transform:scale(.92)}
 .launchertileicon{width:58px;height:58px;border-radius:var(--r-xl);background:var(--tint);display:flex;align-items:center;justify-content:center;color:var(--amber2);flex-shrink:0;box-shadow:var(--shadow-sm);transition:box-shadow .15s,transform .12s}
-.launchertile:hover .launchertileicon{box-shadow:var(--shadow-md);transform:translateY(-2px)}
+.launchertile:hover .launchertileicon{box-shadow:var(--shadow-md)}@media (hover:hover) and (pointer:fine){.launchertile:hover .launchertileicon{transform:translateY(-2px)}}
 .launchertileicon svg{width:28px;height:28px}
 .mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .muted{color:var(--muted)}.hide{display:none}
-.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--brand-dark);color:#fff;padding:10px 18px;border-radius:9px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;z-index:700}
-.toast.show{opacity:1}
-.updatedot{position:absolute;top:-2px;right:-3px;width:8px;height:8px;border-radius:50%;background:#e0464f;box-shadow:0 0 0 2px var(--brand-dark);animation:updatePulse 1.8s ease-in-out infinite}
+.toast{position:fixed;bottom:20px;left:50%;background:var(--brand-dark);color:#fff;padding:10px 18px;border-radius:9px;font-size:13px;opacity:0;transform:translate(-50%,6px);transition:opacity .2s ease,transform .2s cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:700}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.updatedot{position:absolute;top:-2px;right:-3px;width:8px;height:8px;border-radius:50%;background:#e0464f;box-shadow:0 0 0 2px var(--brand-dark);animation:updatePulse 1.8s ease-in-out 3}
 @keyframes updatePulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.3);opacity:.7}}
 /* Shared "Apple-style" circular loading spinner for any button doing
    real async work — per explicit request ("a loading circular shaped
@@ -6948,7 +6957,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .splash-loadbar-track{position:absolute;left:33.7%;width:31.8%;top:85.1%;height:3px;background:rgba(255,255,255,.12);border-radius:2px;overflow:hidden}
 :root[data-brand-theme="light"] .splash-loadbar-track{background:rgba(0,0,0,.1)}
 .splash-loadbar-fill{height:100%;width:0%;border-radius:2px;background:linear-gradient(90deg,var(--amber),var(--amber2));box-shadow:0 0 10px rgba(226,149,44,.7);transition:width .3s ease}
-.loginbox{width:360px;background:var(--glass-bg);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-xl);padding:28px 26px;animation:brandOpen .25s cubic-bezier(.24,.9,.32,1.24)}
+.loginbox{width:360px;background:var(--glass-bg);backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-xl);padding:28px 26px;animation:brandOpen .25s cubic-bezier(.23,1,.32,1)}
 /* A div with background-image (not an <img src>), specifically so it can
    swap via the same --login-logo CSS variable the theme toggle already
    drives for --splash-banner — an <img>'s src attribute can't reference
@@ -6984,7 +6993,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .actev.out{color:var(--danger)}
 .acthistory{max-height:320px;overflow:auto}
 .cloudphototile{position:relative;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:6px;text-align:center;transition:border-color .15s,transform .15s;background:var(--card-bg)}
-.cloudphototile:hover{border-color:var(--brand-dark);transform:translateY(-2px)}
+.cloudphototile:hover{border-color:var(--brand-dark)}@media (hover:hover) and (pointer:fine){.cloudphototile:not(.manage):hover{transform:translateY(-2px)}}
 .cloudphototile img{width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:6px;display:block;margin-bottom:5px}
 .cloudphototile span{display:block;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Cloud Manager's own grid (see loadCloudManagerPhotos()) reuses
@@ -8961,7 +8970,7 @@ function applyBrandUI(){
   if(brandMenuOpen)renderBrandMenu()}
 function renderBrandMenu(){
   $('brandmenu').innerHTML=BRAND_LIST.map((b,i)=>
-    '<div class="bcard'+(b.code===BRAND?' on':'')+'" style="animation-delay:'+(i*0.045)+'s" onclick="pickBrand(\''+b.code+'\')">'+
+    '<div class="bcard'+(b.code===BRAND?' on':'')+'" style="animation-delay:'+(i*0.025)+'s" onclick="pickBrand(\''+b.code+'\')">'+
       brandIcon(b.code,'mini')+
       '<div><div class=bcardname>'+b.label+'</div><div class=bcardsub>'+b.code+'</div></div></div>').join('')}
 function toggleBrandMenu(){
@@ -18979,7 +18988,7 @@ function initRailResizer(){
   const labels=()=>rail.querySelectorAll('.navlabel,.brandswitchlabel');
   let dragging=false,startX=0,startW=0;
   function apply(w){
-    rail.style.width=w+'px';handle.style.left=w+'px';
+    rail.style.width=w+'px';rail.style.marginRight=(MIN-w)+'px';handle.style.left=w+'px';
     const frac=Math.max(0,Math.min(1,(w-MIN)/(MAX-MIN)));
     labels().forEach(el=>{
       const target=el.classList.contains('brandswitchlabel')?140:150;
@@ -19002,7 +19011,7 @@ function initRailResizer(){
     // Clear every inline style the drag set so the normal CSS classes
     // (.manualpin below, or plain hover) take back over — leaving them in
     // place would freeze the rail at this exact px forever, hover included.
-    rail.style.width='';handle.style.left='';
+    rail.style.width='';rail.style.marginRight='';handle.style.left='';
     labels().forEach(el=>{el.style.maxWidth='';el.style.opacity=''});
     rail.classList.toggle('manualpin',pin);
     localStorage.setItem('cs_railpin',pin?'1':'0')});

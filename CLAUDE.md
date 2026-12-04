@@ -2273,3 +2273,21 @@ Terms & Conditions builder.
   (the row above is always the match, so plain SAME is enough).
 - The line-item Product Builder picks Wattage first, then only the sizes
   that exist for that wattage (`gpbFillSizes`).
+
+## Motion and sidebar polish from the shared skills audit (2026-12-04)
+
+- Hovering the sidebar used to widen it from 64px to 212px inside the flex
+  row, so the whole page reflowed 148px every time the mouse crossed it.
+  Hover/focus/brand-popup expansion now overlays the page: `.rail` gets
+  `margin-right:-148px` alongside the width (same transition curve, so the
+  sum stays 64px every frame). Only `.manualpin` (dragged open) pushes the
+  page. `initRailResizer()` sets an inline `marginRight` during the drag so
+  the page holds still until release.
+- Popovers, modals and doc tabs no longer overshoot: `brandOpen`/`doctabIn`
+  start at scale .95-.96 with `cubic-bezier(.23,1,.32,1)`. Sidebar icons no
+  longer swell on hover. Permission pills, brand cards, doc-tab close,
+  toast (opacity+transform only) and the update dot (3 pulses, then still)
+  were shortened or calmed.
+- Hover movement (translate/scale) is gated behind
+  `@media (hover:hover) and (pointer:fine)`. `prefers-reduced-motion`
+  now applies app-wide (spinners excluded).
