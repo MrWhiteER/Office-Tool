@@ -1393,12 +1393,14 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
                 r += n
     # Mark mode: no merging, the table keeps one cell per row; a repeated
     # value gets a "same as above" mark instead (Edy, 2026-12-04).
-    if span_style in ("ditto", "arrow", "dittoval", "sup"):
+    if span_style in ("ditto", "arrow", "dittoval", "sup", "tag"):
         for row in rows:
             for c in row:
                 n = c.pop("span", 0)
                 c.pop("ends_last", None)
-                if c.pop("skip", False):
+                lbl = _norm_spec_label(labels[c["col_index"]])
+                only_ps = span_style == "tag" and not (lbl == "power" or lbl.startswith("size"))
+                if c.pop("skip", False) and not only_ps:
                     c["repeat"] = True
                     if span_style == "ditto":
                         c["first"], c["rest"] = "\u3003", []
