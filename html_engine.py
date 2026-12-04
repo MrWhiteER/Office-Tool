@@ -1391,6 +1391,19 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
                     rows[r][pos]["span"] = n
                     rows[r][pos]["ends_last"] = (r + n == len(rows))
                 r += n
+    # Mark mode: no merging, the table keeps one cell per row; a repeated
+    # value gets a "same as above" mark instead (Edy, 2026-12-04).
+    if span_style in ("ditto", "arrow", "dittoval"):
+        for row in rows:
+            for c in row:
+                n = c.pop("span", 0)
+                c.pop("ends_last", None)
+                if c.pop("skip", False):
+                    c["repeat"] = True
+                    if span_style == "ditto":
+                        c["first"], c["rest"] = "\u3003", []
+                if n:
+                    c["repeat_head"] = True
     # Rows tied together by a spanning cell form one group (e.g. 18W in two
     # sizes, one of which is also 24W); groups alternate the row shading.
     row_group = list(range(len(rows)))
