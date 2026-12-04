@@ -6359,6 +6359,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .gpbname{font-size:15px;font-weight:700}
 .gpbseries{font-size:11.5px;color:var(--muted);margin-top:1px}
 .gpbdesc{font-size:11.5px;color:var(--muted);margin-top:5px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.gpbpair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gpbpair select:disabled{opacity:1;color:var(--ink);background:var(--surface-2)}
 .gpbrowinfo{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.4}
 .gpbspecs{display:flex;flex-direction:column;gap:3px;max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 .f label.gpbspec,label.gpbspec{display:flex;align-items:baseline;gap:6px;font-size:12px;font-weight:400;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--ink);margin:0}
@@ -16953,6 +16955,25 @@ function gpbRows(o){
   for(let r=0;r<n;r++){
     if(o.columns.filter(c=>!gpbIsMerged(c.label)).some(c=>(c.values[r]||'').trim()))out.push(r)}
   return out}
+let GPB_INIT_ROW=0;
+function gpbPowerCol(o){return o.columns.find(c=>!gpbIsMerged(c.label)&&normSpecLabel(c.label)==='power')}
+function gpbSizeLabel(o,r){
+  const sc=o.columns.find(c=>!gpbIsMerged(c.label)&&normSpecLabel(c.label).startsWith('size'));
+  const t=sc?gpbText(gpbRowValue(sc,r)):'';
+  if(t)return t;
+  // no size column (or blank): name the row by whatever else sets it apart
+  const other=o.columns.filter(c=>!gpbIsMerged(c.label)&&!['power','lumen'].includes(normSpecLabel(c.label)));
+  return other.map(c=>gpbText(gpbRowValue(c,r))).filter(Boolean).join(' · ')||('Variant '+(r+1))}
+function gpbFillSizes(prefRow){
+  const o=PB_OPTS,pc=gpbPowerCol(o),w=$('gpb-watt').value;
+  const rows=gpbRows(o).filter(r=>(gpbText(gpbRowValue(pc,r))||'—')===w);
+  const seen=new Set(),opts=[];
+  rows.forEach(r=>{const l=gpbSizeLabel(o,r);if(!seen.has(l)){seen.add(l);opts.push([r,l])}});
+  const cur=prefRow!=null?prefRow:+($('gpb-row').value||-1);
+  const curLabel=gpbSizeLabel(o,cur);
+  const pick=(opts.find(x=>x[0]===cur)||opts.find(x=>x[1]===curLabel)||opts[0]||[0])[0];
+  $('gpb-row').innerHTML=opts.map(([r,l])=>'<option value='+r+(r===pick?' selected':'')+'>'+escHtml(l)+'</option>').join('');
+  $('gpb-row').disabled=opts.length<2}
 function renderGenProductBuilderBody(){
   const o=PB_OPTS,b=(items[PB_ITEM]&&items[PB_ITEM].build&&items[PB_ITEM].build.rel===PB_REL)?items[PB_ITEM].build:null;
   const rows=gpbRows(o);
@@ -16963,9 +16984,22 @@ function renderGenProductBuilderBody(){
   if(!o.columns.length)h+='<p class="muted" style="font-size:12.5px">This datasheet has no Ordering Table yet, so there is nothing to pick. You can still insert its name and details.</p>';
   if(rows.length){
     const sel=b&&rows.includes(b.row)?b.row:rows[0];
-    h+='<div class=f><label>'+(hasPower?'Wattage':'Variant')+'</label><select id=gpb-row onchange=updateProductBuilderPreview()>'+
-      rows.map(r=>'<option value='+r+(r===sel?' selected':'')+'>'+escHtml(gpbRowLabel(o,r))+'</option>').join('')+'</select>'+
-      '<div class=gpbrowinfo id=gpb-rowinfo></div></div>'}
+    const pc=gpbPowerCol(o);
+    if(pc){
+      // Wattage first, then only the sizes that really exist for it: one
+      // wattage can come in two sizes and one size in two wattages, and each
+      // real pair is its own Ordering Table row.
+      const watts=[];rows.forEach(r=>{const w=gpbText(gpbRowValue(pc,r));if(!watts.includes(w))watts.push(w)});
+      const selW=gpbText(gpbRowValue(pc,sel));
+      h+='<div class=gpbpair><div class=f><label>Wattage</label><select id=gpb-watt onchange="gpbFillSizes();updateProductBuilderPreview()">'+
+        watts.map(w=>'<option'+(w===selW?' selected':'')+'>'+escHtml(w||'—')+'</option>').join('')+'</select></div>'+
+        '<div class=f id=gpb-sizewrap><label>Size</label><select id=gpb-row onchange=updateProductBuilderPreview()></select></div></div>'+
+        '<div class=gpbrowinfo id=gpb-rowinfo style="margin:-6px 0 12px"></div>';
+      GPB_INIT_ROW=sel;
+    }else{
+      h+='<div class=f><label>Variant</label><select id=gpb-row onchange=updateProductBuilderPreview()>'+
+        rows.map(r=>'<option value='+r+(r===sel?' selected':'')+'>'+escHtml(gpbRowLabel(o,r))+'</option>').join('')+'</select>'+
+        '<div class=gpbrowinfo id=gpb-rowinfo></div></div>'}}
   o.columns.forEach((c,ci)=>{
     if(!gpbIsMerged(c.label))return;
     const vals=c.values.map((v,vi)=>[v,vi]).filter(x=>(x[0]||'').trim());
@@ -16986,6 +17020,7 @@ function renderGenProductBuilderBody(){
   h+='<div class=f><label>Description preview</label><div class=pbpreview id=pb-preview></div></div>'+
     '<button class="btn dark" style="width:100%;margin-top:6px" onclick=insertProductBuilderDescription()>Insert into Line Item</button>';
   $('pb-body').innerHTML=h;
+  if($('gpb-watt'))gpbFillSizes(GPB_INIT_ROW);
   updateProductBuilderPreview()}
 function gpbState(){
   const o=PB_OPTS,rowSel=$('gpb-row');
