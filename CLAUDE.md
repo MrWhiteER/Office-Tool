@@ -2291,3 +2291,24 @@ Terms & Conditions builder.
 - Hover movement (translate/scale) is gated behind
   `@media (hover:hover) and (pointer:fine)`. `prefers-reduced-motion`
   now applies app-wide (spinners excluded).
+
+## Line item description format + bigger photo box (2026-12-04)
+
+- Edy's standard line-item description (from a screenshot), used by both
+  Product Builders (`composeGenProductLines` for app-made datasheets,
+  `composeProductBuilderLines` for catalog PDFs, both via `pbFormatLines`):
+  1. `NAME WATTAGE FINISH` (e.g. `AQUA 5W BLACK`)
+  2. `CCT | Beam | IP | Voltage | Dimming` (+ Options / other ticked specs)
+  3. **`SIZE: 90*70 mm | CUTOUT: 85`** (`pbDim` drops Ø, × → *, "mm" spaced)
+  4. **`BRAND: SOLOLUCE`**
+  5. **`CODE:SLAQU-5W-D1-27-38-...`**
+  Lines 3-5 are bold. Quotation/PO (richbox) get `<b>` HTML (`pbLinesHtml`);
+  textarea types get plain text, and the bold comes from the renderers:
+  `engine._bold_desc_lines` writes Excel rich text for INV/DO cells, and
+  `html_engine._plain_desc_html` escapes plain descriptions and bolds lines
+  starting SIZE:/CUTOUT:/BRAND:/CODE: on the Invoice, Delivery Order,
+  Proforma and Credit Note PDFs (already-HTML text is left alone).
+  An Input Voltage spec is ticked by default next to IP Rating.
+- Product photo box on QTN/INV/DO/PI/CN PDFs: 44px → 48.4px (+10%), with a
+  5% inner padding (2.4px), white background and `object-fit:contain` so the
+  whole fitting shows inside the frame. Photo column 50px → 58px.

@@ -82,7 +82,7 @@
     <thead>
       <tr style="background:#33526e;color:#fff;font-family:'Archivo',sans-serif;">
         <th style="padding:8px 5px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:26px;">No</th>
-        <th style="padding:8px 4px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:50px;">Photo</th>
+        <th style="padding:8px 4px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:58px;">Photo</th>
         <th style="padding:8px 8px;text-align:left;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;">Item Description</th>
         <th style="padding:8px 4px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:32px;">Unit</th>
         <th style="padding:8px 4px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:30px;">Qty</th>
@@ -97,9 +97,9 @@
         <td style="padding:7px 5px;text-align:center;color:#8a919b;border-bottom:1px solid #e5e9ee;">{{ row.no }}</td>
         <td style="padding:7px 4px;border-bottom:1px solid #e5e9ee;">
           {% if row.photoUrl %}
-          <img src="{{ row.photoUrl }}" style="width:44px;height:44px;margin:0 auto;display:block;object-fit:cover;border:1px solid #d6dbe1;border-radius:3px;">
+          <img src="{{ row.photoUrl }}" style="width:48.4px;height:48.4px;margin:0 auto;display:block;box-sizing:border-box;padding:2.4px;background:#ffffff;object-fit:contain;border:1px solid #d6dbe1;border-radius:3px;">
           {% else %}
-          <div style="width:44px;height:44px;margin:0 auto;border:1px solid #d6dbe1;border-radius:3px;background:repeating-linear-gradient(45deg,#f1f4f7,#f1f4f7 4px,#e7ecf1 4px,#e7ecf1 8px);"></div>
+          <div style="width:48.4px;height:48.4px;box-sizing:border-box;margin:0 auto;border:1px solid #d6dbe1;border-radius:3px;background:repeating-linear-gradient(45deg,#f1f4f7,#f1f4f7 4px,#e7ecf1 4px,#e7ecf1 8px);"></div>
           {% endif %}
         </td>
         <td style="padding:7px 8px;text-align:left;font-weight:500;color:#1f2328;border-bottom:1px solid #e5e9ee;white-space:pre-line;">{{ row.desc }}</td>

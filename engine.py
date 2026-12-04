@@ -1701,6 +1701,32 @@ def extract_product_options(datasheet_path):
 
     return result
 
+
+# Line-item descriptions follow Edy's format (2026-12-04): the SIZE/CUTOUT,
+# BRAND and CODE lines print bold. A plain Excel cell can't hold bold lines,
+# so the cell gets rich text, each bold run copying the cell's own font.
+_BOLD_DESC_LINE = re.compile(r"^\s*(SIZE|CUTOUT|BRAND|CODE)\s*:", re.I)
+
+def _bold_desc_lines(cell):
+    text = cell.value
+    if not isinstance(text, str) or not any(_BOLD_DESC_LINE.match(l) for l in text.split("\n")):
+        return
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+    f = cell.font
+    bold = InlineFont(rFont=f.name, sz=f.sz, b=True,
+                      color=f.color if (f.color is not None and f.color.rgb and isinstance(f.color.rgb, str)) else None)
+    parts, lines = [], text.split("\n")
+    for i, line in enumerate(lines):
+        piece = line + ("\n" if i < len(lines) - 1 else "")
+        if _BOLD_DESC_LINE.match(line):
+            parts.append(TextBlock(bold, piece))
+        elif parts and isinstance(parts[-1], str):
+            parts[-1] += piece
+        else:
+            parts.append(piece)
+    cell.value = CellRichText(*parts)
+
 def _insert_photo(ws, data_url, row, col):
     """Decode a data-URL image and anchor it into a cell. Failures are
     swallowed — a bad/corrupt photo shouldn't break the whole document."""
@@ -1852,6 +1878,7 @@ def fill_invoice(data, out_path, brand=None):
         ws.cell(r, 3, i + 1)                       # C No
         desc_cell = ws.cell(r, 5, it.get("description", ""))   # E Item Description
         desc_cell.alignment = Alignment(vertical="center", wrap_text=True)
+        _bold_desc_lines(desc_cell)
         ws.cell(r, 6, it.get("unit", "PCS"))       # F Unit
         ws.cell(r, 7, _num(it.get("qty")))         # G Qty
         ws.cell(r, 8, _num(it.get("price")))       # H Price
@@ -1887,6 +1914,7 @@ def fill_delivery_order(data, out_path, brand=None):
         ws.cell(r, 3, i + 1)                                            # C SN No.
         desc_cell = ws.cell(r, 5, it.get("description", ""))            # E Item Description
         desc_cell.alignment = Alignment(vertical="center", wrap_text=True)
+        _bold_desc_lines(desc_cell)
         ws.cell(r, 6, f" {it.get('unit','PCS')}" if it.get('qty') in (None,'') else f"{_num(it.get('qty'))} {it.get('unit','PCS')}")
         ws.cell(r, 7, _num(it.get("lpo_qty")))                          # F? actually F=LPO Quantity (col 6) -> fix below
     # NOTE: DO columns: C SN, D Photo, E Desc, F LPO Quantity, G Previous Delivery, H Delivered

@@ -141,6 +141,21 @@ def _f(v, default=0.0):
             f = -f
     return f if math.isfinite(f) else default
 
+
+# Line-item descriptions follow Edy's format (2026-12-04): the SIZE/CUTOUT,
+# BRAND and CODE lines print bold. Plain-text descriptions (Invoice, Delivery
+# Order, Proforma, Credit Note come from a textarea) get escaped and those
+# lines wrapped in <b>; a description that's already HTML (Quotation/PO
+# richbox) is left alone, its bold is already in the markup.
+_BOLD_DESC_LINE = re.compile(r"^\s*(SIZE|CUTOUT|BRAND|CODE)\s*:", re.I)
+
+def _plain_desc_html(text):
+    text = text or ""
+    if re.search(r"<(b|br|i|u|div|span|font|strike|p)\b[^>]*>|</", text, re.I):
+        return text
+    return "\n".join("<b>%s</b>" % _html.escape(l) if _BOLD_DESC_LINE.match(l) else _html.escape(l)
+                     for l in text.split("\n"))
+
 def compute_totals(items, discount=None, vat=None):
     discount = discount or {}
     vat = vat or {}
@@ -828,7 +843,7 @@ def render_invoice_pdf(data, out_path, brand=None):
         row_vat = amount * vat_pct / 100 if (totals["vat_enabled"] and vat_pct is not None) else None
         rows.append({
             "no": str(i + 1).zfill(2),
-            "desc": it.get("description", ""),
+            "desc": _plain_desc_html(it.get("description", "")),
             "unit": it.get("unit", "PCS"),
             "qty": num_display(qty),
             "price": money(price),
@@ -891,7 +906,7 @@ def render_delivery_order_pdf(data, out_path, brand=None):
     for i, it in enumerate(items_in):
         rows.append({
             "no": str(i + 1).zfill(2),
-            "desc": it.get("description", ""),
+            "desc": _plain_desc_html(it.get("description", "")),
             "lpo_qty": _num_or_blank(it.get("lpo_qty")),
             "prev_delivery": _num_or_blank(it.get("prev_delivery")),
             "delivered": _num_or_blank(it.get("delivered")),
@@ -942,7 +957,7 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
         row_vat = amount * vat_pct / 100
         rows.append({
             "no": str(i + 1).zfill(2),
-            "desc": it.get("description", ""),
+            "desc": _plain_desc_html(it.get("description", "")),
             "unit": it.get("unit", "PCS"),
             "qty": num_display(qty),
             "price": money(price),
@@ -1048,7 +1063,7 @@ def render_credit_note_pdf(data, out_path, brand=None):
         row_vat = amount * vat_pct / 100
         rows.append({
             "no": str(i + 1).zfill(2),
-            "desc": it.get("description", ""),
+            "desc": _plain_desc_html(it.get("description", "")),
             "unit": it.get("unit", "PCS"),
             "qty": num_display(qty),
             "price": money(price),

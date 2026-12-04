@@ -16903,7 +16903,7 @@ function pbSelected(id,list){
   return list[+el.value]}
 function pbLabel(v){if(v==null)return'';if(typeof v==='object'&&!Array.isArray(v))return v.custom;return Array.isArray(v)?v[1]:v}
 function pbCode(v){if(v==null)return'';if(typeof v==='object'&&!Array.isArray(v))return v.custom;return Array.isArray(v)?v[0]:v}
-function composeProductBuilderText(){
+function composeProductBuilderLines(){
   const o=PB_OPTS||{};
   const watt=pbSelected('pb-wattage',o.wattage);
   const cct=pbSelected('pb-cct',o.cct);
@@ -16911,18 +16911,17 @@ function composeProductBuilderText(){
   const size=pbSelected('pb-size',o.size);
   const color=pbSelected('pb-color',o.color);
   const controls=pbSelected('pb-controls',o.controls);
-  const firstLine=[o.model,pbLabel(watt),pbLabel(cct),pbLabel(beam),o.ip_rating||'',pbLabel(color)]
-    .filter(Boolean).join(' ');
-  const codeParts=[o.model,pbCode(watt),pbCode(size),pbCode(cct),pbCode(beam),pbCode(controls),pbCode(color)]
-    .filter(Boolean);
-  const code=codeParts.length>1?'\nCODE:'+codeParts.join('-'):'';
-  return firstLine+code}
-function updateProductBuilderPreview(){$('pb-preview').textContent=(PB_OPTS&&PB_OPTS.generated)?composeGenProductText():composeProductBuilderText()}
+  const codeParts=[o.model,pbCode(watt),pbCode(size),pbCode(cct),pbCode(beam),pbCode(controls),pbCode(color)].filter(Boolean);
+  return pbFormatLines({name:o.model,power:pbLabel(watt),finish:pbLabel(color),
+    specs:[pbLabel(cct),pbLabel(beam),o.ip_rating||'',pbLabel(controls)],
+    size:pbLabel(size),brand:o.brand||'SOLOLUCE',code:codeParts.length>1?codeParts.join('-'):''})}
+function composeProductBuilderText(){return pbLinesText(composeProductBuilderLines())}
+function updateProductBuilderPreview(){$('pb-preview').innerHTML=pbLinesHtml((PB_OPTS&&PB_OPTS.generated)?composeGenProductLines():composeProductBuilderLines())}
 function insertProductBuilderDescription(){
   if(PB_ITEM<0||!items[PB_ITEM])return;
   if(PB_OPTS&&PB_OPTS.generated){
-    const i=PB_ITEM,it=items[i],st=gpbState(),text=composeGenProductText();
-    it.description=TYPE==='QTN2'?escHtml(text).replace(/\n/g,'<br>'):text;
+    const i=PB_ITEM,it=items[i],st=gpbState(),lines=composeGenProductLines();
+    it.description=isQtnLike()?pbLinesHtml(lines):pbLinesText(lines);
     it.build=st;
     it.datasheets=[{name:PB_OPTS.name||($('pb-title').textContent.split(' — ').slice(1).join(' — ')),rel:PB_REL}];
     if(st.photo&&PB_OPTS.photo){it.photo=PB_OPTS.photo;delete it.suggestedPhoto}
@@ -16930,12 +16929,11 @@ function insertProductBuilderDescription(){
     closeProductBuilder();
     toast('Line item built from the datasheet');
     return}
-  const text=composeProductBuilderText();
-  // QTN2's description cell is a contenteditable richbox (needs HTML line
-  // breaks); every other type is a plain <textarea> (a literal "\n" is
-  // already a real line break there) — same distinction collectQtn2Extra/
-  // renderItems already draw elsewhere in this file.
-  items[PB_ITEM].description=isQtnLike()?escHtml(text).replace(/\n/g,'<br>'):text;
+  const lines=composeProductBuilderLines();
+  // Quotation/PO descriptions are richboxes (HTML, so the bold lines stay
+  // bold); every other type is a plain <textarea> and engine.py bolds the
+  // SIZE/BRAND/CODE lines when it writes the Excel cell.
+  items[PB_ITEM].description=isQtnLike()?pbLinesHtml(lines):pbLinesText(lines);
   renderItems();schedulePreview();
   closeProductBuilder();
   matchPhotoForItem(PB_ITEM);matchDatasheetsForItem(PB_ITEM);
@@ -17019,7 +17017,7 @@ function renderGenProductBuilderBody(){
       (vals.length>1?'':'')+vals.map(([v,vi])=>'<option value='+vi+(prev===vi?' selected':'')+'>'+escHtml(gpbText(v))+'</option>').join('')+
       '<option value=-1'+(prev===-1?' selected':'')+'>— Leave out —</option></select></div>'});
   if(o.specs.length){
-    const on=b&&b.specs?b.specs:o.specs.filter(s=>normSpecLabel(s.label)==='iprating').map(s=>s.label);
+    const on=b&&b.specs?b.specs:o.specs.filter(s=>normSpecLabel(s.label)==='iprating'||pbIsVoltageSpec(s.label)).map(s=>s.label);
     h+='<div class=f><label>Add details to the description</label><div class=gpbspecs>'+
       o.specs.map((s,si)=>'<label class=gpbspec><input type=checkbox id=gpb-spec-'+si+(on.includes(s.label)?' checked':'')+' onchange=updateProductBuilderPreview()> <b>'+escHtml(s.label)+'</b> '+escHtml(s.value.replace(/\n/g,', '))+'</label>').join('')+
       '</div></div>'}
@@ -17045,18 +17043,46 @@ function gpbChosen(st){
   return o.columns.map(c=>{
     if(gpbIsMerged(c.label)){const vi=st.picks[c.label];return{c,v:(vi!=null&&vi>=0)?(c.values[vi]||''):''}}
     return{c,v:gpbRowValue(c,st.row)}})}
-function composeGenProductText(){
+// Edy's line-item format (2026-12-04), same for every document type:
+//   AQUA 5W BLACK
+//   2700K | 38° | IP65 | 220-240V | Non-Dimmable
+//   **SIZE: 90*70 mm | CUTOUT: 85**
+//   **BRAND: SOLOLUCE**
+//   **CODE:SLAQU-5W-D1-27-38-220-240-ND-BK**
+// Lines come back as [{t, b}] (b = bold); pbLinesText/pbLinesHtml turn them
+// into the textarea text or the Quotation/PO richbox HTML.
+function pbDim(s){return String(s||'').replace(/[Øø⌀]/g,'').replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1*').replace(/\s*mm\b/ig,' mm').replace(/\s+/g,' ').trim()}
+function pbFormatLines(f){
+  const lines=[];
+  const l1=[f.name,f.power,f.finish].filter(x=>(x||'').trim()).join(' ');
+  if(l1)lines.push({t:l1,b:false});
+  const l2=(f.specs||[]).filter(x=>(x||'').trim());
+  if(l2.length)lines.push({t:l2.join(' | '),b:false});
+  const sz=[f.size?'SIZE: '+pbDim(f.size):'',f.cutout?'CUTOUT: '+pbDim(f.cutout):''].filter(Boolean);
+  if(sz.length)lines.push({t:sz.join(' | '),b:true});
+  if(f.brand)lines.push({t:'BRAND: '+f.brand,b:true});
+  if(f.code)lines.push({t:'CODE:'+f.code,b:true});
+  return lines}
+function pbLinesText(lines){return lines.map(l=>l.t).join('\n')}
+function pbLinesHtml(lines){return lines.map(l=>l.b?'<b>'+escHtml(l.t)+'</b>':escHtml(l.t)).join('<br>')}
+function pbIsVoltageSpec(label){return /voltage/.test(normSpecLabel(label))}
+function composeGenProductLines(){
   const o=PB_OPTS,st=gpbState(),chosen=gpbChosen(st);
-  const skip=['modelno.','modelno','cutout','lumen'];
   if($('gpb-rowinfo')){
     const info=chosen.filter(x=>!gpbIsMerged(x.c.label)&&x.v.trim()).map(x=>x.c.label+': '+gpbText(x.v));
     $('gpb-rowinfo').textContent=info.join('  ·  ')}
-  const first=[o.name].concat(chosen.filter(x=>!skip.includes(normSpecLabel(x.c.label))).map(x=>gpbText(x.v))).filter(Boolean).join(' ');
-  const lines=[first];
-  o.specs.forEach(s=>{if(st.specs.includes(s.label))lines.push(s.label+': '+s.value.replace(/\n/g,', '))});
+  const by=k=>{const x=chosen.find(x=>normSpecLabel(x.c.label)===k||(k==='size'&&normSpecLabel(x.c.label).startsWith('size')));return x?gpbText(x.v):''};
+  const used=['modelno.','modelno','power','cutout','lumen','finishoptions','cct','beamangle','controls','inputvoltage'];
+  const isUsed=l=>{const k=normSpecLabel(l);return used.includes(k)||k.startsWith('size')};
+  const spec=key=>{const s=o.specs.find(s=>st.specs.includes(s.label)&&key(s.label));return s?s.value.replace(/\n/g,', '):''};
+  const volt=by('inputvoltage')||spec(pbIsVoltageSpec);
+  const specs=[by('cct'),by('beamangle'),spec(l=>normSpecLabel(l)==='iprating'),volt,by('controls')]
+    .concat(chosen.filter(x=>!isUsed(x.c.label)&&x.v.trim()).map(x=>gpbText(x.v)))
+    .concat(o.specs.filter(s=>st.specs.includes(s.label)&&normSpecLabel(s.label)!=='iprating'&&!pbIsVoltageSpec(s.label)).map(s=>s.value.replace(/\n/g,', ')));
   const code=chosen.filter(x=>x.v.trim()&&catOrdCodeOn(x.c)).map(x=>catOrdCodeSegment(x.c.label,x.v)).filter(Boolean).join('-');
-  if(code)lines.push('CODE:'+code);
-  return lines.join('\n')}
+  return pbFormatLines({name:o.name,power:by('power'),finish:by('finishoptions'),specs,
+    size:by('size'),cutout:by('cutout'),brand:o.brand||'SOLOLUCE',code})}
+function composeGenProductText(){return pbLinesText(composeGenProductLines())}
 // ---------------------------------------------------------------- Product Finder ("find the product first, then build it" — Item Description's real job)
 let PRODUCTS=[],PF_ITEM=-1;
 async function openProductFinder(i,ev){
