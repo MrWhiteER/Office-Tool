@@ -1266,7 +1266,7 @@ def size_header_for(label, values):
 
 _ORD_REPEAT_MERGE = ("modelno.", "modelno", "power", "cutout", "inputvoltage")
 
-def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge_repeats=False, span_style="", mark_char="\u201d"):
+def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge_repeats=False, span_style="", mark_char="\u201d", mark_color="#231f20"):
     """Shared by render_datasheet_pdf (below) and the /api/cat-ordering-widths
     route (app.py) that feeds the sidebar's draggable column-width widget —
     single source of truth for the auto-weight algorithm so the widget's
@@ -1617,7 +1617,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
     row_min_height_pt = _ord_row_min_height_pt(rows) if align_rows else None
     if not rows:
         row_groups, group_end = [], []
-    return {"mark_char": mark_char, "span_style": span_style, "row_groups": row_groups if merge_repeats and rows else list(range(len(rows))), "group_end": group_end if merge_repeats and rows else [True] * len(rows), "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
+    return {"mark_color": mark_color, "mark_char": mark_char, "span_style": span_style, "row_groups": row_groups if merge_repeats and rows else list(range(len(rows))), "group_end": group_end if merge_repeats and rows else [True] * len(rows), "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
             "row_min_height_pt": row_min_height_pt, "merged": merged}
 
 def _norm_spec_label(label):
@@ -1680,7 +1680,8 @@ def render_datasheet_pdf(data, out_path, brand=None):
         align_rows=bool(data.get("ordering_align_rows")),
         merge_repeats=bool(data.get("ordering_merge_repeats")),
         span_style=data.get("ordering_span_style", ""),
-        mark_char=data.get("ordering_mark_char") or "\u201d")
+        mark_char=data.get("ordering_mark_char") or "\u201d",
+        mark_color=data.get("ordering_mark_color") or "#231f20")
 
     context = {
         "website": _strip_www(BRAND_WEBSITE.get(brand, "")),
