@@ -1261,7 +1261,7 @@
                value, regardless of align_spacer — only the SPACER (and the
                space it costs) is conditional, not the color-consistency
                half of the original request. -->
-        {% set mark = '' %}{% if ordering_table.span_style == 'arrow' and (cell.repeat or cell.repeat_head) %}{% set mark = ' <span style="color:#a3a8ae;font-weight:400;">' ~ ('\u2195' if cell.repeat else '\u2193') ~ '</span>' %}{% elif ordering_table.span_style == 'dittoval' and cell.repeat %}{% set mark = ' <span style="color:#a3a8ae;font-weight:400;">\u3003</span>' %}{% endif %}
+        {% set mark = '' %}{% if ordering_table.span_style == 'arrow' and (cell.repeat or cell.repeat_head) %}{% set mark = ' <span style="color:#a3a8ae;font-weight:400;">' ~ ('\u2195' if cell.repeat else '\u2193') ~ '</span>' %}{% elif ordering_table.span_style == 'dittoval' and cell.repeat %}{% set mark = ' <span style="color:#a3a8ae;font-weight:400;">' ~ ordering_table.mark_char ~ '</span>' %}{% elif ordering_table.span_style == 'sup' and cell.mark_no %}{% set mark = '<sup style="color:#a3a8ae;font-weight:400;font-size:6.5px;margin-left:1px;">' ~ cell.mark_no ~ '</sup>' %}{% endif %}
         {% if cell.bold %}
         <div style="{% if cell.span and ordering_table.span_style == 'code' %}color:#ec6b2f;{% endif %}font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}{{ mark|safe }}</div>
         {% if cell.rest %}<div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.rest|join(' ')|safe }}</div>{% endif %}

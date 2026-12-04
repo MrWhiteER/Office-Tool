@@ -1266,7 +1266,7 @@ def size_header_for(label, values):
 
 _ORD_REPEAT_MERGE = ("modelno.", "modelno", "power", "cutout", "inputvoltage")
 
-def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge_repeats=False, span_style=""):
+def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge_repeats=False, span_style="", mark_char="\u201d"):
     """Shared by render_datasheet_pdf (below) and the /api/cat-ordering-widths
     route (app.py) that feeds the sidebar's draggable column-width widget —
     single source of truth for the auto-weight algorithm so the widget's
@@ -1393,7 +1393,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
                 r += n
     # Mark mode: no merging, the table keeps one cell per row; a repeated
     # value gets a "same as above" mark instead (Edy, 2026-12-04).
-    if span_style in ("ditto", "arrow", "dittoval"):
+    if span_style in ("ditto", "arrow", "dittoval", "sup"):
         for row in rows:
             for c in row:
                 n = c.pop("span", 0)
@@ -1404,6 +1404,16 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
                         c["first"], c["rest"] = "\u3003", []
                 if n:
                     c["repeat_head"] = True
+        # numbered marks: every cell of the k-th repeated run in a column gets k
+        if span_style == "sup":
+            for pos in range(len(rows[0]) if rows else 0):
+                k = 0
+                for row in rows:
+                    c = row[pos]
+                    if c.get("repeat_head"):
+                        k += 1
+                    if c.get("repeat_head") or c.get("repeat"):
+                        c["mark_no"] = k
     # Rows tied together by a spanning cell form one group (e.g. 18W in two
     # sizes, one of which is also 24W); groups alternate the row shading.
     row_group = list(range(len(rows)))
@@ -1607,7 +1617,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
     row_min_height_pt = _ord_row_min_height_pt(rows) if align_rows else None
     if not rows:
         row_groups, group_end = [], []
-    return {"span_style": span_style, "row_groups": row_groups if merge_repeats and rows else list(range(len(rows))), "group_end": group_end if merge_repeats and rows else [True] * len(rows), "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
+    return {"mark_char": mark_char, "span_style": span_style, "row_groups": row_groups if merge_repeats and rows else list(range(len(rows))), "group_end": group_end if merge_repeats and rows else [True] * len(rows), "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
             "row_min_height_pt": row_min_height_pt, "merged": merged}
 
 def _norm_spec_label(label):
@@ -1669,7 +1679,8 @@ def render_datasheet_pdf(data, out_path, brand=None):
         default_weights=data.get("cat_ordering_default_widths"),
         align_rows=bool(data.get("ordering_align_rows")),
         merge_repeats=bool(data.get("ordering_merge_repeats")),
-        span_style=data.get("ordering_span_style", ""))
+        span_style=data.get("ordering_span_style", ""),
+        mark_char=data.get("ordering_mark_char") or "\u201d")
 
     context = {
         "website": _strip_www(BRAND_WEBSITE.get(brand, "")),
