@@ -18,6 +18,7 @@ import activity
 import photo_store
 import google_oauth
 import scanner
+import price_match
 from version import APP_VERSION
 
 # static_folder is explicit (not Flask's own __name__-relative default) so
@@ -4575,6 +4576,79 @@ def api_previous():
                        else engine.read_items_from_doc(p["path"]))
     return jsonify({"previous": prev})
 
+# ---------------------------------------------------------------- closest past price per client
+# Edy (2026-12-04): show the price we last gave THIS client for the closest
+# matching item, with what differs. Sales documents for a client
+# (Quotation, legacy Quotation, Proforma, Invoice); a Purchase Order looks
+# at past POs for that supplier instead. See price_match.py.
+_PRICE_SALES_TYPES = {"QTN", "QTN2", "PI", "INV"}
+_PRICE_SCAN = {}   # brand -> (time, records)
+
+def _price_docs(brand):
+    hit = _PRICE_SCAN.get(brand)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    recs = []
+    for folder in all_doc_folders(brand):
+        if not os.path.isdir(folder) or os.path.basename(folder.rstrip(os.sep)).upper() in ("CAT", "EXP", "SCANNED_DO", "DO"):
+            continue
+        for r in engine.scan_all(folder):
+            if not _brand_matches(r, brand):
+                continue
+            t = (r.get("type") or "").upper()
+            if t not in _PRICE_SALES_TYPES and t != "PO":
+                continue
+            recs.append(r)
+    _PRICE_SCAN[brand] = (time.time(), recs)
+    return recs
+
+def _price_items_reader(path):
+    if path.lower().endswith(".pdf"):
+        return engine.read_sidecar_items(path)
+    return engine.read_items_from_doc(path)
+
+def _price_candidates(brand, company, for_po, exclude=""):
+    excl = os.path.splitext(os.path.basename(exclude or ""))[0].lower()
+    out = []
+    for r in _price_docs(brand):
+        t = (r.get("type") or "").upper()
+        if for_po != (t == "PO"):
+            continue
+        names = {r.get("company_label") or "", (r.get("company") or "").replace("_", " ")}
+        if not any(n and price_match.same_company(n, company) for n in names):
+            continue
+        path = r["path"]
+        if excl and os.path.splitext(os.path.basename(path))[0].lower() == excl:
+            continue
+        if path.lower().endswith(".pdf") and not os.path.isfile(engine.sidecar_path(path)):
+            continue
+        for it in price_match.cached_items(path, _price_items_reader):
+            out.append({**it, "doc_type": t, "number": str(r.get("number") or ""),
+                        "rev": r.get("rev") or 0, "date": r.get("date") or "",
+                        "company": r.get("company_label") or ""})
+    return out
+
+@app.post("/api/price-suggest")
+def api_price_suggest():
+    """Closest past items (and their prices) we gave this company.
+    Body: {company, type, items:[{key, description}], exclude}."""
+    data = request.json or {}
+    company = price_match.plain_text(data.get("company") or "").strip()
+    if not company:
+        return jsonify({"results": {}})
+    for_po = (data.get("type") or "").upper() == "PO"
+    past = _price_candidates(current_brand(), company, for_po, data.get("exclude") or "")
+    for p in past:
+        p["_f"] = price_match.features(p["description"])
+    results = {}
+    for q in (data.get("items") or [])[:200]:
+        key = str(q.get("key", ""))
+        matches = price_match.rank(q.get("description") or "", past)
+        for m in matches:
+            m["description"] = price_match.plain_text(m["description"])
+        results[key] = matches
+    return jsonify({"results": results, "searched": len(past)})
+
 def _next_number_for(dtype, brand):
     folder = folder_for(dtype)
     n = 0
@@ -6567,6 +6641,22 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .phrm:hover{background:#b8493a}
 .fmphotopreview{display:flex;align-items:center;justify-content:center;padding:8px 12px}
 .fmphotopreview img{max-width:150px;max-height:150px;border-radius:8px;border:1px solid var(--line)}
+.pricehint:empty{display:none}
+.pricehint{border:1px solid #e6dcc6;background:#fffaf0;border-radius:9px;padding:7px 10px;margin:-3px 0 9px;font-size:12px}
+.pricehint .phhead{font-size:11px;color:var(--muted,#6b6f7a);margin-bottom:4px}
+.pricehint .phrow{padding:5px 0;border-top:1px dashed #eadfc8}
+.pricehint .phrow:first-of-type{border-top:0}
+.pricehint .phtop{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.pricehint .phprice{font-size:13.5px;font-weight:700}
+.pricehint .phmeta{color:var(--muted,#6b6f7a)}
+.pricehint .phscore{font-size:10.5px;padding:1px 6px;border-radius:9px;background:#eef3ea;color:#2f6b3a}
+.pricehint .phscore.mid{background:#fbf1dc;color:#8a5a00}
+.pricehint .phuse{margin-left:auto;font-size:11px;padding:2px 9px;border-radius:7px;border:1px solid #d9cba9;background:#fff;cursor:pointer}
+.pricehint .phuse:hover{background:#fff3da}
+.pricehint .phdesc{color:#454a55;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pricehint .phdiffs{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.pricehint .phdiff{font-size:10.5px;padding:1px 7px;border-radius:9px;background:#fde9e7;color:#9b2c22}
+.pricehint .phsame{font-size:10.5px;padding:1px 7px;border-radius:9px;background:#eef3ea;color:#2f6b3a}
 .hist{border:1px solid var(--amber);background:var(--tint);border-radius:10px;margin-top:12px;overflow:hidden}
 .hist .hh{padding:9px 13px;display:flex;gap:8px;align-items:center;border-bottom:1px solid #f0e0c2;font-size:12px}
 .glow{width:9px;height:9px;border-radius:50%;background:var(--amber);box-shadow:0 0 8px var(--amber)}
@@ -10822,6 +10912,60 @@ function itemUnitFieldHtml(i,it,fallback){
     +'<option value="__custom__">Custom…</option>'
     +'<option value="__manage__">Manage units…</option>';
   return '<div class=itcardfield><label>Unit</label><select data-i='+i+' data-k=unit onchange="onUnitChange('+i+',this)">'+opts+'</select></div>'}
+// ---------------------------------------------------------------- closest past price per client
+// While a line item is entered for a company, show the prices we gave that
+// same company for the closest past items (any Quotation/Proforma/Invoice;
+// past POs when this is a PO), ranked by how close the light's details
+// are, with what differs. Server side: /api/price-suggest + price_match.py.
+// Results are kept per item object, so a re-render or a drag keeps them.
+let PRICE_SUGG=new WeakMap(), PRICE_SUGG_TIMER=null, PRICE_SUGG_PENDING=new Set(), PRICE_SUGG_SEQ=0;
+function priceSuggAllowed(){return (COLS[TYPE]||[]).some(c=>c[0]==='price')}
+function suggestPricesAll(){items.forEach(it=>PRICE_SUGG.delete(it));suggestPricesFor(items.map((_,i)=>i))}
+function suggestPricesFor(idx){
+  if(!priceSuggAllowed())return;
+  idx.forEach(i=>{if(items[i])PRICE_SUGG_PENDING.add(items[i])});
+  clearTimeout(PRICE_SUGG_TIMER);
+  PRICE_SUGG_TIMER=setTimeout(runPriceSuggest,450)}
+async function runPriceSuggest(){
+  const pend=[...PRICE_SUGG_PENDING];PRICE_SUGG_PENDING.clear();
+  const co=(companyVal()||'').trim();
+  const seq=++PRICE_SUGG_SEQ;
+  if(!co){pend.forEach(it=>PRICE_SUGG.delete(it));refreshPriceHints();return}
+  const list=pend.map((it,k)=>({key:String(k),description:it.description||''})).filter(q=>q.description.replace(/<[^>]*>/g,'').trim());
+  if(!list.length){pend.forEach(it=>PRICE_SUGG.delete(it));refreshPriceHints();return}
+  let r;
+  try{r=await fetch('/api/price-suggest',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({company:co,type:TYPE,items:list,exclude:EDITING||''})}).then(r=>r.json())}catch(e){return}
+  pend.forEach((it,k)=>{const m=(r.results||{})[String(k)];if(m&&m.length)PRICE_SUGG.set(it,{company:co,matches:m});else PRICE_SUGG.delete(it)});
+  refreshPriceHints()}
+function refreshPriceHints(){
+  document.querySelectorAll('.pricehint[data-i]').forEach(el=>{const i=+el.dataset.i;if(items[i])el.innerHTML=priceHintHtml(items[i],i)})}
+function fmtPastDate(d){const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(d||'');return m?m[3]+'.'+m[2]+'.'+m[1]:(d||'')}
+function fmtPastPrice(v){return Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function priceHintHtml(it,i){
+  const s=PRICE_SUGG.get(it);
+  if(!s||!s.matches||!s.matches.length)return '';
+  const DOCN={QTN:'QTN',QTN2:'QTN',INV:'INV',PI:'PI',PO:'PO'};
+  return '<div class=phhead>Closest prices we gave <b>'+escHtml(s.company)+'</b></div>'+
+    s.matches.map(m=>{
+      const exact=m.score>=100;
+      const diffs=(m.diffs||[]).map(d=>'<span class=phdiff title="Now: '+escHtml(d.now||'not set')+' · Then: '+escHtml(d.then||'not set')+'">'+escHtml(d.label)+': '+
+        (d.then?escHtml(d.then):'not set')+' then'+(d.now?' · '+escHtml(d.now)+' now':'')+'</span>').join('');
+      const same=(m.same||[]).length&&!exact?'<span class=phsame>Same '+escHtml(m.same.join(', '))+'</span>':'';
+      return '<div class=phrow><div class=phtop>'+
+        '<span class=phprice>'+fmtPastPrice(m.price)+'</span>'+
+        '<span class=phmeta>'+(DOCN[m.doc_type]||m.doc_type)+' '+escHtml(m.number)+(+m.rev?' R'+m.rev:'')+' · '+escHtml(fmtPastDate(m.date))+'</span>'+
+        '<span class="phscore'+(m.score<70?' mid':'')+'">'+(exact?'Same item':m.score+'% match')+'</span>'+
+        '<button type=button class=phuse onclick="usePastPrice('+i+','+Number(m.price)+')" title="Put this price in the line">Use</button>'+
+      '</div>'+
+      '<div class=phdesc title="'+escHtml(m.description)+'">'+escHtml((m.description||'').split('\n').join(' · '))+'</div>'+
+      ((diffs||same)?'<div class=phdiffs>'+diffs+same+'</div>':'')+'</div>'}).join('')}
+function usePastPrice(i,price){
+  if(!items[i])return;
+  items[i].price=String(price);
+  const inp=document.querySelector('#itemslist input[data-i="'+i+'"][data-k=price]');
+  if(inp)inp.value=String(price);
+  schedulePreview();toast('Price '+fmtPastPrice(price)+' added')}
 function itemCardHtml(it,i,cols,hasType){
   const p=it.photo,sug=it.suggestedPhoto;
   let photoInner;
@@ -10832,8 +10976,8 @@ function itemCardHtml(it,i,cols,hasType){
   const typeHtml=hasType?'<input class=itcardtype placeholder=Type value="'+escHtml(it.type??'')+'" oninput="upd('+i+',\'type\',this.value)">':'';
 
   const descHtml=isQtnLike()
-    ?'<div class="richbox itcarddesc" contenteditable data-placeholder="Item description" oninput="upd('+i+',\'description\',this.innerHTML)" onblur="matchPhotoForItem('+i+');matchDatasheetsForItem('+i+')">'+(it.description||'')+'</div>'
-    :'<textarea class=itcarddesc oninput="upd('+i+',\'description\',this.value)" onblur="matchPhotoForItem('+i+');matchDatasheetsForItem('+i+')">'+escHtml(it.description)+'</textarea>';
+    ?'<div class="richbox itcarddesc" contenteditable data-placeholder="Item description" oninput="upd('+i+',\'description\',this.innerHTML)" onblur="matchPhotoForItem('+i+');matchDatasheetsForItem('+i+');suggestPricesFor(['+i+'])">'+(it.description||'')+'</div>'
+    :'<textarea class=itcarddesc oninput="upd('+i+',\'description\',this.value)" onblur="matchPhotoForItem('+i+');matchDatasheetsForItem('+i+');suggestPricesFor(['+i+'])">'+escHtml(it.description)+'</textarea>';
 
   // Once a description already has a CODE: line (the app's own composed
   // format — and the same convention real historical descriptions already
@@ -10865,6 +11009,7 @@ function itemCardHtml(it,i,cols,hasType){
       '<button type=button class=ffind onclick="openProductFinder('+i+',event)">🔍 Find Product…</button>'+dsHtml+
     '</div>'+
     descHtml+
+    (cols.some(c=>c[0]==='price')?'<div class=pricehint data-i='+i+'>'+priceHintHtml(it,i)+'</div>':'')+
     '<div class=itemcardmeta>'+unitHtml+metaHtml+'</div>'+
   '</div>'}
 // ---------------------------------------------------------------- multi-select line items (choose several "boxes" at once, then Clone/Cut/Delete as a batch)
@@ -15658,6 +15803,7 @@ function fillFromClientIfBlank(name){
 }
 async function onCompany(){const co=companyVal();$('histslot').innerHTML='';
   fillFromClientIfBlank(co);
+  suggestPricesAll();
   if(!co)return;
   const r=await fetch('/api/previous?type='+TYPE+'&company='+encodeURIComponent(co)).then(r=>r.json());
   if(!r.previous||!r.previous.length)return;
@@ -16925,7 +17071,7 @@ function insertProductBuilderDescription(){
     it.build=st;
     it.datasheets=[{name:PB_OPTS.name||($('pb-title').textContent.split(' — ').slice(1).join(' — ')),rel:PB_REL}];
     if(st.photo&&PB_OPTS.photo){it.photo=PB_OPTS.photo;delete it.suggestedPhoto}
-    renderItems();schedulePreview();
+    renderItems();schedulePreview();suggestPricesFor([i]);
     closeProductBuilder();
     toast('Line item built from the datasheet');
     return}
@@ -16934,7 +17080,7 @@ function insertProductBuilderDescription(){
   // bold); every other type is a plain <textarea> and engine.py bolds the
   // SIZE/BRAND/CODE lines when it writes the Excel cell.
   items[PB_ITEM].description=isQtnLike()?pbLinesHtml(lines):pbLinesText(lines);
-  renderItems();schedulePreview();
+  renderItems();schedulePreview();suggestPricesFor([PB_ITEM]);
   closeProductBuilder();
   matchPhotoForItem(PB_ITEM);matchDatasheetsForItem(PB_ITEM);
   toast('Description built from the datasheet')}

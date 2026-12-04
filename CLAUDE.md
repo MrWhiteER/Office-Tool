@@ -2312,3 +2312,31 @@ Terms & Conditions builder.
 - Product photo box on QTN/INV/DO/PI/CN PDFs: 44px → 48.4px (+10%), with a
   5% inner padding (2.4px), white background and `object-fit:contain` so the
   whole fitting shows inside the frame. Photo column 50px → 58px.
+
+## Closest past price per client on line items (2026-12-04)
+
+- Edy: when entering a line item for a client (e.g. LTS), show the price we
+  gave that same client for the closest past item, since an exact match on
+  every light detail is rare. Each priced line item (QTN2/PI/INV/PO, any
+  type whose `COLS` has `price`) gets a `.pricehint` box under the
+  description with up to 3 past items: price, doc + number, date, a match
+  %, the past description, red chips for details that differ (Wattage,
+  CCT, Size, Beam, Dimming, Finish, IP; "then" vs "now") and a green
+  "Same ..." chip. **Use** puts that price in the line.
+- `price_match.py` does the matching on the description TEXT (first line +
+  `CODE:` line), not the builder's structured picks, so it works on years
+  of hand-typed legacy items and survives description-format changes.
+  Identity (model code prefix, else shared name words) weighs 40, then
+  wattage 15, CCT 10, size 10, beam 8, dimming 7, finish 5, IP 5; a detail
+  only one side states gets 0.7 credit, a conflict 0. Identical CODE: = 100.
+- `POST /api/price-suggest {company, type, items:[{key,description}],
+  exclude}`: sales docs (QTN, QTN2, PI, INV) for the client; a PO only
+  looks at past POs for that supplier. Company match is token based
+  (`same_company`: "LTS" = "LTS TRADING LLC" = "LTS QTN" folder). Items
+  are cached per file mtime (`price_match.cached_items`), the folder scan
+  for 60s. The document being edited (`EDITING`) is excluded.
+- Front end: `suggestPricesFor([i])` runs on description blur and after
+  Product Builder insert, `suggestPricesAll()` on every Company change
+  (debounced 450ms). Results live in `PRICE_SUGG` (WeakMap by item
+  object), so re-renders and drags keep them and nothing is saved into
+  the document.
