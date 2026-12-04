@@ -1262,11 +1262,11 @@
                space it costs) is conditional, not the color-consistency
                half of the original request. -->
         {% if cell.bold %}
-        <div style="font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}{% if cell.same %}<span style="display:inline-block;margin-left:4px;padding:0 3.5px;border-radius:2.5px;background:#231f20;color:#ffffff;font-weight:700;font-size:5.6px;letter-spacing:.3px;line-height:9px;vertical-align:1px;white-space:nowrap;">SAME</span>{% endif %}</div>
+        <div style="font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}{% if cell.same %}<span style="display:inline-block;margin-left:4px;padding:0 3.5px;border-radius:2.5px;background:#231f20;color:#ffffff;font-weight:700;font-size:5.6px;letter-spacing:.3px;line-height:9px;vertical-align:1px;white-space:nowrap;">SAME<svg width="5" height="6" viewBox="0 0 10 12" style="margin-left:2px;vertical-align:-0.3px;"><path d="M5 11V2M1.5 5L5 1.5 8.5 5" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>{% endif %}</div>
         {% if cell.rest %}<div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.rest|join(' ')|safe }}</div>{% endif %}
         {% elif cell.first or cell.rest %}
         {% if cell.align_spacer %}<div style="visibility:hidden;line-height:1.3;">&nbsp;</div>{% endif %}
-        <div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ ([cell.first] + cell.rest)|join(' ')|safe }}{% if cell.same %}<span style="display:inline-block;margin-left:4px;padding:0 3.5px;border-radius:2.5px;background:#231f20;color:#ffffff;font-weight:700;font-size:5.6px;letter-spacing:.3px;line-height:9px;vertical-align:1px;white-space:nowrap;">SAME</span>{% endif %}</div>
+        <div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ ([cell.first] + cell.rest)|join(' ')|safe }}{% if cell.same %}<span style="display:inline-block;margin-left:4px;padding:0 3.5px;border-radius:2.5px;background:#231f20;color:#ffffff;font-weight:700;font-size:5.6px;letter-spacing:.3px;line-height:9px;vertical-align:1px;white-space:nowrap;">SAME<svg width="5" height="6" viewBox="0 0 10 12" style="margin-left:2px;vertical-align:-0.3px;"><path d="M5 11V2M1.5 5L5 1.5 8.5 5" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>{% endif %}</div>
         {% endif %}
       </div>
       {% endfor %}
