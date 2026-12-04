@@ -1210,7 +1210,7 @@
       {% for row in ordering_table.rows %}
       {% set row_bg = '#f7f5f2' if loop.index0 is even else '#ffffff' %}
       {% set row_last = loop.last %}
-      {% for cell in row %}
+      {% for cell in row %}{% if not cell.skip %}
       <!-- min-height (data cells only, never the header row above) is the
            "Align Rows" button's own doing — see build_ordering_table's own
            align_rows param and _ord_row_min_height_pt's docstring
@@ -1225,7 +1225,7 @@
            build_ordering_table), so "last item in this shortened list"
            and "last column in the table" are no longer always the same
            cell. -->
-      <div style="background:{{ row_bg }};font-size:9px;padding:3px 6.2px;min-width:0;{% if ordering_table.row_min_height_pt %}min-height:{{ '%.2f'|format(ordering_table.row_min_height_pt) }}pt;{% endif %}{% if not row_last %}border-bottom:1px solid #f0ece6;{% elif ordering_table.merged %}border-bottom:1px solid #e3ddd4;{% endif %}{% if cell.col_index < ordering_table.labels|length - 1 %}border-right:1px solid #f0ece6;{% endif %}">
+      {% set c_last = cell.ends_last if cell.span else row_last %}<div style="background:{{ row_bg }};font-size:9px;padding:3px 6.2px;min-width:0;{% if cell.span %}grid-row:span {{ cell.span }};display:flex;flex-direction:column;justify-content:center;{% if ordering_table.span_style == 'accent' %}box-shadow:inset 2px 0 0 #ec6b2f;{% elif ordering_table.span_style == 'frame' %}box-shadow:inset 0 0 0 1px #e3ddd4;{% endif %}{% endif %}{% if ordering_table.row_min_height_pt %}min-height:{{ '%.2f'|format(ordering_table.row_min_height_pt) }}pt;{% endif %}{% if not c_last %}border-bottom:1px solid #f0ece6;{% elif ordering_table.merged %}border-bottom:1px solid #e3ddd4;{% endif %}{% if cell.col_index < ordering_table.labels|length - 1 %}border-right:1px solid #f0ece6;{% endif %}">
         <!-- A column like Cut Out/Lumen has no bold code of its own (see
              build_ordering_table's bold_flags) — its one value used to sit
              on the cell's FIRST line, one line higher than the grey value
@@ -1262,14 +1262,14 @@
                space it costs) is conditional, not the color-consistency
                half of the original request. -->
         {% if cell.bold %}
-        <div style="font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}</div>
+        <div style="{% if cell.span and ordering_table.span_style == 'code' %}color:#ec6b2f;{% endif %}font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}</div>
         {% if cell.rest %}<div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.rest|join(' ')|safe }}</div>{% endif %}
         {% elif cell.first or cell.rest %}
         {% if cell.align_spacer %}<div style="visibility:hidden;line-height:1.3;">&nbsp;</div>{% endif %}
         <div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ ([cell.first] + cell.rest)|join(' ')|safe }}</div>
         {% endif %}
       </div>
-      {% endfor %}
+      {% endif %}{% endfor %}
       {% endfor %}
       {% if ordering_table.merged and n_rows %}
       {% set filler_bg = '#f7f5f2' if n_rows is even else '#ffffff' %}

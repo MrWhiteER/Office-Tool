@@ -1264,7 +1264,9 @@ def size_header_for(label, values):
     return label
 
 
-def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
+_ORD_REPEAT_MERGE = ("modelno.", "modelno", "power", "cutout", "inputvoltage")
+
+def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge_repeats=False, span_style=""):
     """Shared by render_datasheet_pdf (below) and the /api/cat-ordering-widths
     route (app.py) that feeds the sidebar's draggable column-width widget —
     single source of truth for the auto-weight algorithm so the widget's
@@ -1369,6 +1371,26 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
             if not cell["bold"]:
                 cell["align_spacer"] = row_needs_second_line
         rows.append(row)
+    # Same value on consecutive rows (one size shared by two wattages, one
+    # wattage in two sizes) prints once, as a cell spanning those rows.
+    if merge_repeats and len(rows) > 1:
+        def _key(c):
+            return (c["first"] + "\n" + "\n".join(c["rest"])).strip()
+        for pos in range(len(rows[0])):
+            c_idx = rows[0][pos]["col_index"]
+            if _norm_spec_label(labels[c_idx]) not in _ORD_REPEAT_MERGE and not _norm_spec_label(labels[c_idx]).startswith("size"):
+                continue
+            r = 0
+            while r < len(rows):
+                k = _key(rows[r][pos])
+                n = 1
+                while k and r + n < len(rows) and _key(rows[r + n][pos]) == k:
+                    rows[r + n][pos]["skip"] = True
+                    n += 1
+                if n > 1:
+                    rows[r][pos]["span"] = n
+                    rows[r][pos]["ends_last"] = (r + n == len(rows))
+                r += n
     # The merged cell itself: one shared cell per merged column, spanning
     # every data row (grid-row in the template) — its own DISTINCT values
     # only (first-seen order, never repeated), since the whole point is
@@ -1557,7 +1579,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
     # deliberately-bounded character-count estimate). The SUM of every
     col_template = " ".join(f"{w / total_weight * 100:.4f}%" for w in col_weights)
     row_min_height_pt = _ord_row_min_height_pt(rows) if align_rows else None
-    return {"labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
+    return {"span_style": span_style, "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
             "row_min_height_pt": row_min_height_pt, "merged": merged}
 
 def _norm_spec_label(label):
@@ -1617,7 +1639,9 @@ def render_datasheet_pdf(data, out_path, brand=None):
     ordering_table = build_ordering_table(
         data.get("ordering_columns") or [],
         default_weights=data.get("cat_ordering_default_widths"),
-        align_rows=bool(data.get("ordering_align_rows")))
+        align_rows=bool(data.get("ordering_align_rows")),
+        merge_repeats=bool(data.get("ordering_merge_repeats")),
+        span_style=data.get("ordering_span_style", ""))
 
     context = {
         "website": _strip_www(BRAND_WEBSITE.get(brand, "")),
