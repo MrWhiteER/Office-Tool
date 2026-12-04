@@ -1264,9 +1264,7 @@ def size_header_for(label, values):
     return label
 
 
-_ORD_REPEAT_MERGE = ("modelno.", "modelno", "power", "cutout", "inputvoltage")
-
-def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge_repeats=False, span_style="", mark_char="\u201d", mark_color="#231f20"):
+def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
     """Shared by render_datasheet_pdf (below) and the /api/cat-ordering-widths
     route (app.py) that feeds the sidebar's draggable column-width widget —
     single source of truth for the auto-weight algorithm so the widget's
@@ -1371,85 +1369,19 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
             if not cell["bold"]:
                 cell["align_spacer"] = row_needs_second_line
         rows.append(row)
-    # Same value on consecutive rows (one size shared by two wattages, one
-    # wattage in two sizes) prints once, as a cell spanning those rows.
-    if merge_repeats and len(rows) > 1:
-        def _key(c):
-            return (c["first"] + "\n" + "\n".join(c["rest"])).strip()
-        for pos in range(len(rows[0])):
-            c_idx = rows[0][pos]["col_index"]
-            if _norm_spec_label(labels[c_idx]) not in _ORD_REPEAT_MERGE and not _norm_spec_label(labels[c_idx]).startswith("size"):
+    # "SAME" tag (Edy, 2026-12-04): one wattage can come in two sizes and one
+    # size in two wattages; each pair is its own row, kept next to each
+    # other. A Power or Size value equal to the row right above it gets a
+    # small SAME tag, so the reader sees it's the same as the row above.
+    for r in range(1, len(rows)):
+        for pos, cell in enumerate(rows[r]):
+            key = _norm_spec_label(labels[cell["col_index"]])
+            if key != "power" and not key.startswith("size"):
                 continue
-            r = 0
-            while r < len(rows):
-                k = _key(rows[r][pos])
-                n = 1
-                while k and r + n < len(rows) and _key(rows[r + n][pos]) == k:
-                    rows[r + n][pos]["skip"] = True
-                    n += 1
-                if n > 1:
-                    rows[r][pos]["span"] = n
-                    rows[r][pos]["ends_last"] = (r + n == len(rows))
-                r += n
-    # Mark mode: no merging, the table keeps one cell per row; a repeated
-    # value gets a "same as above" mark instead (Edy, 2026-12-04).
-    if span_style in ("ditto", "arrow", "dittoval", "sup", "tag"):
-        for row in rows:
-            for c in row:
-                n = c.pop("span", 0)
-                c.pop("ends_last", None)
-                lbl = _norm_spec_label(labels[c["col_index"]])
-                only_ps = span_style == "tag" and not (lbl == "power" or lbl.startswith("size"))
-                if c.pop("skip", False) and not only_ps:
-                    c["repeat"] = True
-                    if span_style == "ditto":
-                        c["first"], c["rest"] = "\u3003", []
-                if n:
-                    c["repeat_head"] = True
-        # SAME tag says what the row shares it with: a repeated size names
-        # the wattage of the row it first appeared on, and a repeated
-        # wattage names that row's size code ("SAME AS 5W" / "SAME AS D2").
-        if span_style == "tag" and rows:
-            def _col(key):
-                for pos, c in enumerate(rows[0]):
-                    n = _norm_spec_label(labels[c["col_index"]])
-                    if n == key or (key == "size" and n.startswith("size")):
-                        return pos
-                return None
-            p_pos, s_pos = _col("power"), _col("size")
-            for pos, other in ((s_pos, p_pos), (p_pos, s_pos)):
-                if pos is None or other is None:
-                    continue
-                head = 0
-                for r, row in enumerate(rows):
-                    c = row[pos]
-                    if not c.get("repeat"):
-                        head = r
-                    elif rows[head][other]["first"]:
-                        c["same_as"] = re.sub(r"<[^>]+>", "", rows[head][other]["first"]).strip()
-        # numbered marks: every cell of the k-th repeated run in a column gets k
-        if span_style == "sup":
-            for pos in range(len(rows[0]) if rows else 0):
-                k = 0
-                for row in rows:
-                    c = row[pos]
-                    if c.get("repeat_head"):
-                        k += 1
-                    if c.get("repeat_head") or c.get("repeat"):
-                        c["mark_no"] = k
-    # Rows tied together by a spanning cell form one group (e.g. 18W in two
-    # sizes, one of which is also 24W); groups alternate the row shading.
-    row_group = list(range(len(rows)))
-    for r, row in enumerate(rows):
-        for c in row:
-            for k in range(1, c.get("span", 1)):
-                row_group[r + k] = row_group[r]
-    g, row_groups = -1, []
-    for r in range(len(rows)):
-        if r == 0 or row_group[r] != row_group[r - 1]:
-            g += 1
-        row_groups.append(g)
-    group_end = [r == len(rows) - 1 or row_groups[r + 1] != row_groups[r] for r in range(len(rows))]
+            prev = rows[r - 1][pos]
+            cur = (cell["first"] + "\n" + "\n".join(cell["rest"])).strip()
+            if cur and cur == (prev["first"] + "\n" + "\n".join(prev["rest"])).strip():
+                cell["same"] = True
     # The merged cell itself: one shared cell per merged column, spanning
     # every data row (grid-row in the template) — its own DISTINCT values
     # only (first-seen order, never repeated), since the whole point is
@@ -1638,9 +1570,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False, merge
     # deliberately-bounded character-count estimate). The SUM of every
     col_template = " ".join(f"{w / total_weight * 100:.4f}%" for w in col_weights)
     row_min_height_pt = _ord_row_min_height_pt(rows) if align_rows else None
-    if not rows:
-        row_groups, group_end = [], []
-    return {"mark_color": mark_color, "mark_char": mark_char, "span_style": span_style, "row_groups": row_groups if merge_repeats and rows else list(range(len(rows))), "group_end": group_end if merge_repeats and rows else [True] * len(rows), "labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
+    return {"labels": label_objs, "rows": rows, "col_template": col_template, "col_weights": col_weights,
             "row_min_height_pt": row_min_height_pt, "merged": merged}
 
 def _norm_spec_label(label):
@@ -1700,11 +1630,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
     ordering_table = build_ordering_table(
         data.get("ordering_columns") or [],
         default_weights=data.get("cat_ordering_default_widths"),
-        align_rows=bool(data.get("ordering_align_rows")),
-        merge_repeats=bool(data.get("ordering_merge_repeats")),
-        span_style=data.get("ordering_span_style", ""),
-        mark_char=data.get("ordering_mark_char") or "\u201d",
-        mark_color=data.get("ordering_mark_color") or "#231f20")
+        align_rows=bool(data.get("ordering_align_rows")))
 
     context = {
         "website": _strip_www(BRAND_WEBSITE.get(brand, "")),

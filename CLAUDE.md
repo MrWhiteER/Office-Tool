@@ -2254,3 +2254,17 @@ Terms & Conditions builder.
   xlsx. `number_to_words` handles negatives, trillions, and rounds with
   ROUND_HALF_UP like `money()` so words always match the Total. The Tax
   Invoice PDF's Amount in Words was hard-coded blank; it's filled now.
+
+## Datasheet: "SAME" tag for shared sizes / wattages (2026-12-04)
+
+- One wattage can come in two sizes and one size in two wattages. Each real
+  pair is its own Ordering Table row, and Edy keeps the shared ones next to
+  each other. `build_ordering_table` marks a Power or Size cell whose value
+  equals the row right above it (`cell.same`); the template prints a small
+  dark "SAME" tag after it. No merging, no new colors, Cut Out untagged
+  (it follows Size, and the tag would wrap there). `CAT_LAYOUT_VERSION` 11.
+- Edy rejected merged cells, colored edges/frames, group shading, ditto
+  marks, arrows, asterisks and numbered badges first; also "SAME AS 5W"
+  (the row above is always the match, so plain SAME is enough).
+- The line-item Product Builder picks Wattage first, then only the sizes
+  that exist for that wattage (`gpbFillSizes`).
