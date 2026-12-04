@@ -3500,25 +3500,139 @@ def api_match_datasheets():
     product can have more than one (e.g. a plain and a motion-sensor variant)."""
     desc = request.args.get("desc", "")
     folder = brand_settings().get("datasheets_folder", "")
-    matches = engine.match_datasheets(desc, folder)
+    plain = re.sub(r"<[^>]+>", " ", desc).lower()
+    gen = [{"name": p["name"], "rel": p["rel"]} for p in list_generated_datasheets()
+           if len(p["name"]) >= 3 and re.search(r"(?<![a-z0-9])" + re.escape(p["name"].lower()) + r"(?![a-z0-9])", plain)]
+    gen.sort(key=lambda p: -len(p["name"]))
+    gen = gen[:1]   # the longest (most specific) name that the text mentions
+    matches = engine.match_datasheets(desc, folder) if folder else []
     out = [{"name": m["name"], "rel": os.path.relpath(m["path"], folder).replace(os.sep, "/")} for m in matches]
-    return jsonify({"datasheets": out})
+    return jsonify({"datasheets": gen + out})
 
 @app.get("/api/product-list")
 def api_product_list():
     """Every product in the datasheet catalog, for the Build tab's "Find
     Product" finder."""
     folder = brand_settings().get("datasheets_folder", "")
+    gen = list_generated_datasheets()
     if not folder or not os.path.isdir(folder):
-        return jsonify({"products": []})
+        return jsonify({"products": gen})
     products = engine.list_datasheet_products(folder)
     out = [{"name": p["name"], "rel": os.path.relpath(p["path"], folder).replace(os.sep, "/")} for p in products]
-    return jsonify({"products": out})
+    return jsonify({"products": gen + out})
+
+# ---- Datasheets made in this app (Sololuce CAT) as line-item products
+# Edy, 2026-12-04: the datasheets generated in the app itself should show up
+# in a line item's "Find Product", bringing their picture, name and details,
+# and the user crafts the exact light (wattage, CCT, dimming...) from that
+# datasheet's own Ordering Table. Their 'rel' is "gen:<path under the CAT
+# folder>" so every datasheet route (/datasheet, /datasheet-thumb,
+# /api/product-options) can tell them apart from the brand's PDF catalog.
+GEN_DS_PREFIX = "gen:"
+_GEN_DS_CACHE = {}   # abs pdf path -> (sidecar mtime, summary dict)
+
+def _gen_ds_folder():
+    return folder_for("CAT", brand="SOLOLUCE")
+
+def _gen_ds_pdf(rel):
+    """'gen:<rel>' -> absolute PDF path inside the CAT folder, or None."""
+    if not rel.startswith(GEN_DS_PREFIX):
+        return None
+    folder = _gen_ds_folder()
+    path = os.path.abspath(os.path.join(folder, rel[len(GEN_DS_PREFIX):]))
+    if (not path.startswith(os.path.abspath(folder) + os.sep) or not path.lower().endswith(".pdf")
+            or not os.path.isfile(path)):
+        return None
+    return path
+
+def _shrink_data_url(data_url, max_px=480):
+    """Product photos in a datasheet sidecar are full-size base64 images;
+    a line item only needs a small one (keeps the quotation preview fast)."""
+    if not data_url or not data_url.startswith("data:image"):
+        return ""
+    try:
+        from PIL import Image
+        raw = base64.b64decode(data_url.split(",", 1)[1])
+        im = Image.open(io.BytesIO(raw))
+        im.thumbnail((max_px, max_px))
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA")
+        out = io.BytesIO()
+        im.save(out, "PNG", optimize=True)
+        return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")
+    except Exception:
+        return data_url if len(data_url) < 600_000 else ""
+
+def _gen_ds_summary(pdf_path):
+    side = engine.sidecar_path(pdf_path)
+    try:
+        mtime = os.path.getmtime(side)
+    except OSError:
+        return None
+    hit = _GEN_DS_CACHE.get(pdf_path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    data = engine.read_sidecar(pdf_path)
+    if not data:
+        return None
+    name = (data.get("product_name") or "").strip() or os.path.splitext(os.path.basename(pdf_path))[0]
+    summary = {"name": name, "series": (data.get("series") or "").strip(),
+               "thumb": _shrink_data_url(data.get("main_photo") or "", 96)}
+    _GEN_DS_CACHE[pdf_path] = (mtime, summary)
+    return summary
+
+def list_generated_datasheets():
+    folder = _gen_ds_folder()
+    out = []
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith("_")]
+        for fn in files:
+            if not fn.lower().endswith(".pdf"):
+                continue
+            pdf_path = os.path.join(root, fn)
+            s = _gen_ds_summary(pdf_path)
+            if not s:
+                continue
+            rel = GEN_DS_PREFIX + os.path.relpath(pdf_path, folder).replace(os.sep, "/")
+            out.append({"name": s["name"], "series": s["series"], "rel": rel, "gen": True})
+    out.sort(key=lambda p: p["name"].lower())
+    return out
+
+def generated_product_options(pdf_path):
+    """The crafting table for one app-made datasheet: everything the
+    Product Builder needs, straight from the sidecar (no PDF parsing)."""
+    data = engine.read_sidecar(pdf_path)
+    cols = [{"label": (c.get("label") or "").strip(),
+             "values": [str(v or "") for v in (c.get("values") or [])]}
+            for c in (data.get("ordering_columns") or []) if (c.get("label") or "").strip()]
+    return {
+        "generated": True,
+        "name": (data.get("product_name") or "").strip(),
+        "series": (data.get("series") or "").strip(),
+        "description": (data.get("description") or "").strip(),
+        "specs": [{"label": (s.get("label") or "").strip(), "value": str(s.get("value") or "").strip()}
+                  for s in (data.get("specs") or []) if (s.get("label") or "").strip() and str(s.get("value") or "").strip()],
+        "columns": cols,
+        "ordering_code_example": data.get("ordering_code_example", ""),
+        "photo": _shrink_data_url(data.get("main_photo") or ""),
+    }
+
+@app.get("/api/generated-product-thumb")
+def api_generated_product_thumb():
+    pdf_path = _gen_ds_pdf(request.args.get("rel", ""))
+    s = _gen_ds_summary(pdf_path) if pdf_path else None
+    if not s or not s["thumb"]:
+        return "", 404
+    raw = base64.b64decode(s["thumb"].split(",", 1)[1])
+    return Response(raw, mimetype="image/png", headers={"Cache-Control": "max-age=300"})
 
 def _resolve_datasheet_pdf(rel):
     """Resolve a datasheet 'rel' path to a servable PDF, converting a true
     (non-PDF-compatible) .ai via LibreOffice if needed. Returns (pdf_path,
     None) on success, or (None, (body, status)) to return straight to Flask."""
+    if rel.startswith(GEN_DS_PREFIX):
+        gen = _gen_ds_pdf(rel)
+        return (gen, None) if gen else (None, ("Not found", 404))
     folder = brand_settings().get("datasheets_folder", "")
     path = os.path.join(folder, rel)
     if (not folder or not os.path.abspath(path).startswith(os.path.abspath(folder))
@@ -3582,9 +3696,12 @@ def api_product_options():
     """Product Builder: parse a matched datasheet's spec/ordering-code
     tables into pickable option lists (Wattage/CCT/Beam Angle/Controls/
     Color/Size) — see engine.extract_product_options for how."""
-    pdf_path, err = _resolve_datasheet_pdf(request.args.get("rel", ""))
+    rel = request.args.get("rel", "")
+    pdf_path, err = _resolve_datasheet_pdf(rel)
     if err:
         return err
+    if rel.startswith(GEN_DS_PREFIX):
+        return jsonify(generated_product_options(pdf_path))
     return jsonify(engine.extract_product_options(pdf_path))
 
 @app.post("/api/remove-unit")
@@ -6236,6 +6353,19 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .mapactions{display:flex;gap:8px;padding:8px}
 .mapactions button{flex:1;font-size:11.5px;padding:6px 8px}
 .mapempty{padding:16px;text-align:center;font-size:12px;color:var(--muted)}
+.gpbhead{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px}
+.gpbhead img{width:84px;height:84px;object-fit:contain;border-radius:8px;background:#fff;border:1px solid var(--line);flex-shrink:0}
+.gpbname{font-size:15px;font-weight:700}
+.gpbseries{font-size:11.5px;color:var(--muted);margin-top:1px}
+.gpbdesc{font-size:11.5px;color:var(--muted);margin-top:5px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.gpbrowinfo{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.4}
+.gpbspecs{display:flex;flex-direction:column;gap:3px;max-height:150px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.f label.gpbspec,label.gpbspec{display:flex;align-items:baseline;gap:6px;font-size:12px;font-weight:400;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--ink);margin:0}
+.gpbspec b{font-weight:600}
+.gpbspec input{width:auto;margin:0}
+#productfinder .cpitem img.pfthumb{border-radius:6px;background:#fff;object-fit:contain}
+.pfseries{font-weight:400;color:var(--muted);font-size:11px}
+.pfgen{margin-left:auto;flex-shrink:0;font-size:9px;font-weight:700;padding:1.5px 7px;border-radius:20px;background:var(--tint);color:var(--amber2);border:1px solid var(--amber)}
 .pbpreview{border:1px solid var(--line);border-radius:8px;background:var(--surface-2);padding:9px 11px;font-size:12.5px;white-space:pre-wrap;line-height:1.5;min-height:20px}
 .itemscb{padding:14px 15px}
 .itemslist{display:flex;flex-direction:column;gap:18px;margin-bottom:18px}
@@ -16601,9 +16731,10 @@ function openDatasheetCS(rel,name){
   $('csmodal').classList.remove('hide')}
 
 // ---------------------------------------------------------------- Product Builder (compose an item description from a datasheet's own option tables)
-let PB_ITEM=-1,PB_OPTS=null,PB_CUSTOM={},PB_ROWS={};
+let PB_ITEM=-1,PB_OPTS=null,PB_CUSTOM={},PB_ROWS={},PB_REL='';
 async function openProductBuilder(i,rel,name){
-  PB_ITEM=i;PB_OPTS=null;PB_CUSTOM={};PB_ROWS={};
+  PB_ITEM=i;PB_OPTS=null;PB_CUSTOM={};PB_ROWS={};PB_REL=rel;
+  $('productbuilder').querySelector('.clientmodalbox').style.maxWidth=rel.startsWith('gen:')?'520px':'420px';
   const isBuilt=isProductBuilt(items[i]&&items[i].description);
   $('pb-title').textContent=(isBuilt?'Edit':'Build')+' — '+(name||rel.split('/').pop());
   $('pb-body').innerHTML='<p class="muted" style="font-size:12px;padding:8px 0">Reading the datasheet…</p>';
@@ -16611,7 +16742,7 @@ async function openProductBuilder(i,rel,name){
   const r=await fetch('/api/product-options?rel='+encodeURIComponent(rel)).then(r=>r.json());
   if(PB_ITEM!==i)return;   // user closed/switched before this resolved
   PB_OPTS=r;
-  renderProductBuilderBody()}
+  if(r.generated)renderGenProductBuilderBody();else renderProductBuilderBody()}
 function closeProductBuilder(){$('productbuilder').classList.add('hide');PB_ITEM=-1;PB_OPTS=null;PB_CUSTOM={};PB_ROWS={}}
 function pbSelectRow(id,label,list,fmt){
   if(!list||!list.length)return'';
@@ -16684,9 +16815,19 @@ function composeProductBuilderText(){
     .filter(Boolean);
   const code=codeParts.length>1?'\nCODE:'+codeParts.join('-'):'';
   return firstLine+code}
-function updateProductBuilderPreview(){$('pb-preview').textContent=composeProductBuilderText()}
+function updateProductBuilderPreview(){$('pb-preview').textContent=(PB_OPTS&&PB_OPTS.generated)?composeGenProductText():composeProductBuilderText()}
 function insertProductBuilderDescription(){
   if(PB_ITEM<0||!items[PB_ITEM])return;
+  if(PB_OPTS&&PB_OPTS.generated){
+    const i=PB_ITEM,it=items[i],st=gpbState(),text=composeGenProductText();
+    it.description=TYPE==='QTN2'?escHtml(text).replace(/\n/g,'<br>'):text;
+    it.build=st;
+    it.datasheets=[{name:PB_OPTS.name||($('pb-title').textContent.split(' — ').slice(1).join(' — ')),rel:PB_REL}];
+    if(st.photo&&PB_OPTS.photo){it.photo=PB_OPTS.photo;delete it.suggestedPhoto}
+    renderItems();schedulePreview();
+    closeProductBuilder();
+    toast('Line item built from the datasheet');
+    return}
   const text=composeProductBuilderText();
   // QTN2's description cell is a contenteditable richbox (needs HTML line
   // breaks); every other type is a plain <textarea> (a literal "\n" is
@@ -16698,6 +16839,89 @@ function insertProductBuilderDescription(){
   matchPhotoForItem(PB_ITEM);matchDatasheetsForItem(PB_ITEM);
   toast('Description built from the datasheet')}
 
+// ---------------------------------------------------------------- Product Builder for datasheets made in this app ("gen:" rel)
+// Edy, 2026-12-04: the line item crafts the light from the datasheet's own
+// Ordering Table, the same "crafting table" the datasheet was made with.
+// Per-row columns (Power, Size, Model No., Cut Out, Lumen...) belong together,
+// so one pick chooses a whole row (the "wattage"); merged columns (CCT, Beam
+// Angle, Controls, Finish Options, Options) apply to every row, so each gets
+// its own pick. The CODE: line follows the datasheet's own Ordering Code rules
+// (catOrdCodeOn/catOrdCodeSegment), so it reads like the code printed on the sheet.
+const GPB_MERGED=['cct','beamangle','controls','finishoptions','options'];
+function gpbIsMerged(label){return GPB_MERGED.includes(normSpecLabel(label))}
+function gpbText(v){const p=String(v||'').split('\n').map(s=>s.trim()).filter(Boolean);return p.length>1?p.slice(1).join(' '):(p[0]||'')}
+function gpbRowCount(o){return Math.max(0,...o.columns.filter(c=>!gpbIsMerged(c.label)).map(c=>c.values.length))}
+// A per-row cell left blank inherits the nearest filled one above it — the
+// datasheet's own Model No. copy-down convention.
+function gpbRowValue(c,row){for(let r=Math.min(row,c.values.length-1);r>=0;r--){if((c.values[r]||'').trim())return c.values[r]}return''}
+function gpbRowLabel(o,row){
+  const pick=o.columns.filter(c=>!gpbIsMerged(c.label)&&!['modelno.','modelno','cutout','lumen'].includes(normSpecLabel(c.label)));
+  return pick.map(c=>gpbText(gpbRowValue(c,row))).filter(Boolean).join(' · ')||('Variant '+(row+1))}
+function gpbRows(o){
+  const n=gpbRowCount(o),out=[];
+  for(let r=0;r<n;r++){
+    if(o.columns.filter(c=>!gpbIsMerged(c.label)).some(c=>(c.values[r]||'').trim()))out.push(r)}
+  return out}
+function renderGenProductBuilderBody(){
+  const o=PB_OPTS,b=(items[PB_ITEM]&&items[PB_ITEM].build&&items[PB_ITEM].build.rel===PB_REL)?items[PB_ITEM].build:null;
+  const rows=gpbRows(o);
+  const hasPower=o.columns.some(c=>normSpecLabel(c.label)==='power');
+  let h='<div class=gpbhead>'+(o.photo?'<img src="'+o.photo+'">':'')+
+    '<div><div class=gpbname>'+escHtml(o.name||'')+'</div>'+(o.series?'<div class=gpbseries>'+escHtml(o.series)+'</div>':'')+
+    (o.description?'<div class=gpbdesc>'+escHtml(o.description)+'</div>':'')+'</div></div>';
+  if(!o.columns.length)h+='<p class="muted" style="font-size:12.5px">This datasheet has no Ordering Table yet, so there is nothing to pick. You can still insert its name and details.</p>';
+  if(rows.length){
+    const sel=b&&rows.includes(b.row)?b.row:rows[0];
+    h+='<div class=f><label>'+(hasPower?'Wattage':'Variant')+'</label><select id=gpb-row onchange=updateProductBuilderPreview()>'+
+      rows.map(r=>'<option value='+r+(r===sel?' selected':'')+'>'+escHtml(gpbRowLabel(o,r))+'</option>').join('')+'</select>'+
+      '<div class=gpbrowinfo id=gpb-rowinfo></div></div>'}
+  o.columns.forEach((c,ci)=>{
+    if(!gpbIsMerged(c.label))return;
+    const vals=c.values.map((v,vi)=>[v,vi]).filter(x=>(x[0]||'').trim());
+    if(!vals.length)return;
+    const prev=b&&b.picks?b.picks[c.label]:undefined;
+    const label=normSpecLabel(c.label)==='controls'?'Controls / Dimming':normSpecLabel(c.label)==='cct'?'Color Temperature':c.label;
+    h+='<div class=f><label>'+escHtml(label)+'</label><select id=gpb-col-'+ci+' onchange=updateProductBuilderPreview()>'+
+      (vals.length>1?'':'')+vals.map(([v,vi])=>'<option value='+vi+(prev===vi?' selected':'')+'>'+escHtml(gpbText(v))+'</option>').join('')+
+      '<option value=-1'+(prev===-1?' selected':'')+'>— Leave out —</option></select></div>'});
+  if(o.specs.length){
+    const on=b&&b.specs?b.specs:o.specs.filter(s=>normSpecLabel(s.label)==='iprating').map(s=>s.label);
+    h+='<div class=f><label>Add details to the description</label><div class=gpbspecs>'+
+      o.specs.map((s,si)=>'<label class=gpbspec><input type=checkbox id=gpb-spec-'+si+(on.includes(s.label)?' checked':'')+' onchange=updateProductBuilderPreview()> <b>'+escHtml(s.label)+'</b> '+escHtml(s.value.replace(/\n/g,', '))+'</label>').join('')+
+      '</div></div>'}
+  if(o.photo){
+    const usePh=b?b.photo!==false:true;
+    h+='<label class=gpbspec style="margin:2px 0 10px"><input type=checkbox id=gpb-photo'+(usePh?' checked':'')+'> Use the datasheet photo for this line</label>'}
+  h+='<div class=f><label>Description preview</label><div class=pbpreview id=pb-preview></div></div>'+
+    '<button class="btn dark" style="width:100%;margin-top:6px" onclick=insertProductBuilderDescription()>Insert into Line Item</button>';
+  $('pb-body').innerHTML=h;
+  updateProductBuilderPreview()}
+function gpbState(){
+  const o=PB_OPTS,rowSel=$('gpb-row');
+  const row=rowSel?+rowSel.value:0;
+  const picks={};
+  o.columns.forEach((c,ci)=>{const s=$('gpb-col-'+ci);if(s)picks[c.label]=+s.value});
+  const specs=o.specs.filter((s,si)=>$('gpb-spec-'+si)&&$('gpb-spec-'+si).checked).map(s=>s.label);
+  const ph=$('gpb-photo');
+  return{rel:PB_REL,row,picks,specs,photo:ph?ph.checked:false}}
+// The raw (code\nfull) value each column contributes for the current picks.
+function gpbChosen(st){
+  const o=PB_OPTS;
+  return o.columns.map(c=>{
+    if(gpbIsMerged(c.label)){const vi=st.picks[c.label];return{c,v:(vi!=null&&vi>=0)?(c.values[vi]||''):''}}
+    return{c,v:gpbRowValue(c,st.row)}})}
+function composeGenProductText(){
+  const o=PB_OPTS,st=gpbState(),chosen=gpbChosen(st);
+  const skip=['modelno.','modelno','cutout','lumen'];
+  if($('gpb-rowinfo')){
+    const info=chosen.filter(x=>!gpbIsMerged(x.c.label)&&x.v.trim()).map(x=>x.c.label+': '+gpbText(x.v));
+    $('gpb-rowinfo').textContent=info.join('  ·  ')}
+  const first=[o.name].concat(chosen.filter(x=>!skip.includes(normSpecLabel(x.c.label))).map(x=>gpbText(x.v))).filter(Boolean).join(' ');
+  const lines=[first];
+  o.specs.forEach(s=>{if(st.specs.includes(s.label))lines.push(s.label+': '+s.value.replace(/\n/g,', '))});
+  const code=chosen.filter(x=>x.v.trim()&&catOrdCodeOn(x.c)).map(x=>catOrdCodeSegment(x.c.label,x.v)).filter(Boolean).join('-');
+  if(code)lines.push('CODE:'+code);
+  return lines.join('\n')}
 // ---------------------------------------------------------------- Product Finder ("find the product first, then build it" — Item Description's real job)
 let PRODUCTS=[],PF_ITEM=-1;
 async function openProductFinder(i,ev){
@@ -16709,7 +16933,9 @@ async function openProductFinder(i,ev){
   box.style.left=Math.max(8,left)+'px';box.style.top=(Math.round(r.bottom)+6)+'px';
   box.style.display='block';
   $('pf-search').value='';
-  if(!PRODUCTS.length){const res=await fetch('/api/product-list').then(r=>r.json());PRODUCTS=res.products||[]}
+  if(PRODUCTS.length)renderProductFinder();
+  {const res=await fetch('/api/product-list').then(r=>r.json()).catch(()=>null);if(res)PRODUCTS=res.products||[]}
+  if(PF_ITEM!==i)return;
   renderProductFinder();
   $('pf-search').focus()}
 function closeProductFinder(){$('productfinder').style.display='none';PF_ITEM=-1}
@@ -16717,9 +16943,12 @@ document.addEventListener('click',e=>{
   if($('productfinder').style.display==='block'&&!e.target.closest('#productfinder')&&!e.target.closest('.ffind'))closeProductFinder()});
 function renderProductFinder(){
   const q=($('pf-search').value||'').trim().toLowerCase();
-  const rows=PRODUCTS.filter(p=>!q||p.name.toLowerCase().includes(q)).slice(0,40);
+  const rows=PRODUCTS.filter(p=>!q||p.name.toLowerCase().includes(q)||(p.series||'').toLowerCase().includes(q)).slice(0,60);
   $('pf-list').innerHTML=rows.length?rows.map(p=>
-    '<div class=cpitem data-name="'+escHtml(p.name)+'" data-rel="'+escHtml(p.rel)+'" onclick="pickProduct(this.dataset.name,this.dataset.rel)"><span class=cpname>'+escHtml(p.name)+'</span></div>'
+    '<div class=cpitem data-name="'+escHtml(p.name)+'" data-rel="'+escHtml(p.rel)+'" onclick="pickProduct(this.dataset.name,this.dataset.rel)">'+
+      (p.gen?'<img class=pfthumb src="/api/generated-product-thumb?rel='+encodeURIComponent(p.rel)+'" onerror="this.style.visibility=\'hidden\'">':'')+
+      '<span class=cpname>'+escHtml(p.name)+(p.series?' <span class=pfseries>'+escHtml(p.series)+'</span>':'')+'</span>'+
+      (p.gen?'<span class=pfgen title="Datasheet made in this app">Datasheet</span>':'')+'</div>'
   ).join(''):'<p class="muted" style="font-size:12px;padding:6px 4px;margin:0">'+(PRODUCTS.length?'No matching results.':'No datasheets folder is configured for this brand, or the folder is empty.')+'</p>'}
 function pickProduct(name,rel){
   const i=PF_ITEM;

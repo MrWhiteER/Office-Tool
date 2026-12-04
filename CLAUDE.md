@@ -2189,3 +2189,26 @@ v1.1.101 → v1.1.102 changed 3 (`OfficeTool.exe`, `_internal/base_library.zip`,
   row's auto-size is ignored. Off renders pixel-identical to before. Made
   for ORMA TRIM: thin reflector/accessory strips on top left the wide
   dimension drawing small in a short bottom box. `CAT_LAYOUT_VERSION` 10.
+
+## Line items: build lights from datasheets made in the app (2026-12-04)
+
+- Edy: datasheets generated in the app (Sololuce CAT, JSON sidecars under
+  `cloud_documents/SOLOLUCE/CAT/`) now show up in a line item's 🔍 Find
+  Product, listed first with their photo and a "Datasheet" tag. Their `rel`
+  is `gen:<path under the CAT folder>`; `_resolve_datasheet_pdf` resolves
+  that prefix, so `/datasheet`, `/datasheet-thumb` and `/api/product-options`
+  all work for them unchanged. Summaries are cached per sidecar mtime
+  (`_GEN_DS_CACHE`) since sidecars hold full-size base64 photos.
+- `/api/product-options` for a `gen:` rel returns `generated_product_options()`
+  (name, series, description, specs, ordering_columns, shrunk main photo)
+  straight from the sidecar, no PDF parsing. The front end's
+  `renderGenProductBuilderBody()` is the crafting table: one "Wattage"
+  (variant) pick for the per-row columns (Power/Size/Model No./Cut Out/Lumen
+  belong together on one row; blank cells inherit the row above), one pick
+  each for the merged columns (CCT, Beam Angle, Controls/Dimming, Finish
+  Options, Options), tick boxes to add spec lines (IP Rating on by default),
+  and "Use the datasheet photo". The CODE: line reuses the datasheet's own
+  `catOrdCodeOn`/`catOrdCodeSegment`, so it matches the sheet's code style.
+- The picks are saved on the item as `items[i].build` so Edit reopens them.
+  `/api/match-datasheets` also matches app-made datasheets by product name
+  (whole word), so blurring the description keeps the attachment.
