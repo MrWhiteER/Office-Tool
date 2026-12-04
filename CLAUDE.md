@@ -2263,8 +2263,10 @@ Terms & Conditions builder.
   equals a neighbouring cell (`cell.same`) and picks the arrow automatically
   (`cell.same_dir`): row above first, then the cell to the left, then
   below/right only if that cell isn't already tagged. Only the copy gets
-  the tag. The template prints a small dark "SAME" tag with an SVG arrow
-  rotated to that direction. No merging, no new colors, Cut Out untagged
+  the tag. The tag is one inline SVG (rounded box + "SAME" text + arrow
+  rotated to that direction) with fixed coordinates, so text and arrow sit
+  exactly in the middle of every tag; the earlier HTML span version snapped
+  to different sub-pixel spots per row. No merging, no new colors, Cut Out untagged
   (it follows Size, and the tag would wrap there). `CAT_LAYOUT_VERSION` 11.
 - Edy rejected merged cells, colored edges/frames, group shading, ditto
   marks, arrows, asterisks and numbered badges first; also "SAME AS 5W"
