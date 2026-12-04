@@ -1984,7 +1984,85 @@ def render_expense_pdf(data, out_path, brand=None):
     template_name = EXPENSE_TEMPLATES.get(brand, EXPENSE_TEMPLATES["ARTEMIS"])
     return render_pdf(template_name, context, out_path)
 
+def _il_plain(html_text):
+    """Rich-text description -> plain lines (for the Excel copy)."""
+    t = re.sub(r"<br\s*/?>|</(div|p)>", "\n", str(html_text or ""), flags=re.I)
+    t = _html.unescape(re.sub(r"<[^>]+>", "", t)).replace("\xa0", " ")
+    return "\n".join(ln.strip() for ln in t.split("\n") if ln.strip())
+
+ITEM_LIST_LABEL_FIELDS = [("Name", "il_name"), ("Code", "il_code"), ("Power", "il_power"), ("CCT", "il_cct"),
+                          ("Size", "il_size"), ("IP Rating", "il_ip"), ("Control", "il_control"),
+                          ("Beam Angle", "il_beam")]
+
+def item_list_rows(data):
+    """Rows for the Item List (PDF and Excel). The il_* fields are filled on
+    the form from each description (app.py's ilParse) and are plain text."""
+    rows = []
+    for i, it in enumerate(data.get("items", []) or []):
+        g = lambda k: str(it.get(k) or "").strip()
+        rows.append({
+            "no": str(i + 1),
+            "brand": g("il_brand") or "SOLOLUCE",
+            "photo": it.get("photo") or "",
+            "name": g("il_name"),
+            "desc": it.get("description", ""),
+            "desc_text": _il_plain(it.get("description", "")),
+            "power": g("il_power"), "cct": g("il_cct"), "size": g("il_size"), "beam": g("il_beam"),
+            "finish": g("il_finish"), "control": g("il_control"),
+            "unit": it.get("unit", "PCS"),
+            "qty": num_display(it.get("qty")) if str(it.get("qty") or "").strip() else "",
+            "label": [(k, g(f)) for k, f in ITEM_LIST_LABEL_FIELDS if g(f)],
+        })
+    return rows
+
+def item_list_meta(data):
+    meta = [("Date", _fmt_date(data.get("date", "")))]
+    if str(data.get("rev", "")).strip() not in ("",):
+        meta.append(("Rev", str(data.get("rev")).strip()))
+    sup = _il_plain(data.get("company", ""))
+    if sup:
+        meta.insert(0, ("To", sup.replace("\n", " ")))
+    proj = _il_plain(data.get("project", ""))
+    if proj:
+        meta.insert(1 if sup else 0, ("Project", proj.replace("\n", " ")))
+    return meta
+
+SOLOLUCE_WORDMARK = os.path.join(DOC_HTML_STATIC, "sololuce-wordmark.png")
+
+def render_item_list_pdf(data, out_path, brand=None):
+    """Purchase Order in "Item List" mode (data.po_mode == "item_list"):
+    no prices, product columns and a Sololuce box label per line."""
+    rows = item_list_rows(data)
+    esc = lambda v: _html.escape(str(v or ""))
+    for i, r in enumerate(rows):
+        for k in ("brand", "name", "power", "cct", "size", "beam", "finish", "control", "unit"):
+            r[k] = esc(r[k])
+        r["label"] = [(esc(k), esc(v)) for k, v in r["label"]]
+        r["photoUrl"] = r["photo"]
+        r["rowStyle"] = "background:#f8fafb;" if i % 2 else "background:#ffffff;"
+    with open(SOLOLUCE_WORDMARK, "rb") as f:
+        sololuce_src = "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
+    context = {
+        "company": company_info(brand),
+        "number": esc(data.get("number", "")),
+        "rev": esc(data.get("rev", "")),
+        "meta": [(esc(k), esc(v)) for k, v in item_list_meta(data)],
+        "items": rows,
+        "sololuce_src": sololuce_src,
+    }
+    return render_pdf("item_list.html", context, out_path)
+
+def write_item_list_xlsx(data, xlsx_path):
+    return engine.build_item_list_workbook(item_list_rows(data), item_list_meta(data), xlsx_path,
+                                           logo_path=os.path.join(DOC_HTML_STATIC, "artemis-logo.png"),
+                                           label_logo_path=SOLOLUCE_WORDMARK)
+
 def render_purchase_order_pdf(data, out_path, brand=None):
+    if (data.get("po_mode") or "") in ("list", "item_list"):
+        return render_item_list_pdf(data, out_path, brand=brand)
+    return _render_purchase_order_pdf(data, out_path, brand=brand)
+
+def _render_purchase_order_pdf(data, out_path, brand=None):
     """New doc type "PO" (Purchase Order to a supplier), ported from the
     design handoff's Purchase Order.dc.html. Built and edited from the Build
     tab exactly like a Quotation (QTN2): same supplier block fields (the

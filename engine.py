@@ -1729,14 +1729,13 @@ def _bold_desc_lines(cell):
             parts.append(piece)
     cell.value = CellRichText(*parts)
 
-def _insert_photo(ws, data_url, row, col):
+def _insert_photo(ws, data_url, row, col, max_dim=60):
     """Decode a data-URL image and anchor it into a cell. Failures are
     swallowed — a bad/corrupt photo shouldn't break the whole document."""
     try:
         _header, b64data = data_url.split(",", 1)
         raw = base64.b64decode(b64data)
         img = XLImage(BytesIO(raw))
-        max_dim = 60
         if img.width and img.height:
             scale = min(max_dim / img.width, max_dim / img.height, 1)
             img.width = int(img.width * scale)
@@ -2233,4 +2232,97 @@ def build_submittal_pdf(parts, out_path):
         return None
     out.save(out_path)
     out.close()
+    return out_path
+
+
+# ----------------------------------------------------------------------------
+# Purchase Order "Item List" mode — Excel copy (Edy, 2026-12-04). Same layout
+# as Edy's own hand-made ITEM LIST sheet: logo, title, DATE/Rev, then
+# NO/BRAND/PRODUCT PICTURE/ITEM NAME/DESCRIPTION/POWER/CCT/SIZE/BEAM ANGLE/
+# FINISH/CONTROL/UNIT/QTY/LABELS, the label being the Sololuce box sticker.
+# Rows come already prepared by html_engine.item_list_rows (plain text).
+# ----------------------------------------------------------------------------
+ITEM_LIST_HEADERS = ["NO", "BRAND", "PRODUCT PICTURE", "ITEM NAME", "DESCRIPTION", "POWER", "CCT",
+                     "SIZE", "BEAM ANGLE", "FINISH", "CONTROL", "UNIT", "QTY", "LABELS"]
+ITEM_LIST_WIDTHS = [5, 12, 20, 16, 34, 9, 9, 14, 9, 13, 12, 7, 7, 30]
+
+def build_item_list_workbook(rows, meta, out_path, logo_path=None, label_logo_path=None):
+    """rows: [{no,brand,photo,name,desc_text,power,cct,size,beam,finish,
+    control,unit,qty,label:[(key,value),...]}]; meta: [(label, value)]."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Item List"
+    thin = Side(style="thin", color="000000")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    ncol = len(ITEM_LIST_HEADERS)
+    last = get_column_letter(ncol)
+    for i, w in enumerate(ITEM_LIST_WIDTHS, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.row_dimensions[1].height = 48
+    if logo_path and os.path.exists(logo_path):
+        try:
+            img = XLImage(logo_path)
+            scale = 56 / img.height
+            img.width, img.height = int(img.width * scale), 56
+            ws.add_image(img, "A1")
+        except Exception as e:
+            print(f"build_item_list_workbook: logo: {e}")
+    ws.merge_cells(f"A3:{last}3")
+    ws["A3"] = "ITEM LIST"
+    ws["A3"].font = Font(bold=True, size=16)
+    ws["A3"].alignment = center
+    ws.row_dimensions[3].height = 26
+    r = 4
+    for lbl, val in meta:
+        ws.merge_cells(f"A{r}:{last}{r}")
+        ws[f"A{r}"] = f"{lbl.upper()}: {val}" if lbl else val
+        ws[f"A{r}"].font = Font(bold=True, size=11)
+        ws[f"A{r}"].alignment = Alignment(horizontal="right", vertical="center")
+        r += 1
+    for c in range(1, ncol + 1):
+        for rr in range(3, r):
+            ws.cell(rr, c).border = box
+    head = r
+    fill = PatternFill("solid", fgColor="92CDDC")
+    for c, h in enumerate(ITEM_LIST_HEADERS, start=1):
+        cell = ws.cell(head, c, h)
+        cell.font = Font(bold=True, size=10)
+        cell.fill = fill
+        cell.alignment = center
+        cell.border = box
+    ws.row_dimensions[head].height = 30
+    for i, row in enumerate(rows):
+        rr = head + 1 + i
+        label_text = "\n".join(f"{k.upper()}: {v}" for k, v in row.get("label") or [])
+        vals = [row.get("no"), row.get("brand"), "", row.get("name"), row.get("desc_text"),
+                row.get("power"), row.get("cct"), row.get("size"), row.get("beam"), row.get("finish"),
+                row.get("control"), row.get("unit"), row.get("qty"), "\n\n" + label_text]
+        for c, v in enumerate(vals, start=1):
+            cell = ws.cell(rr, c, v)
+            cell.alignment = Alignment(horizontal="left" if c == ncol else "center",
+                                       vertical="center", wrap_text=True)
+            cell.border = box
+            cell.font = Font(size=9, bold=(c in (4, 13)))
+        lines = max(len(label_text.split("\n")) + 2, len((row.get("desc_text") or "").split("\n")) + 1, 6)
+        ws.row_dimensions[rr].height = max(96, lines * 12.5)
+        if row.get("photo"):
+            _insert_photo(ws, row["photo"], rr, 3, max_dim=110)
+            ws.row_dimensions[rr].height = max(ws.row_dimensions[rr].height, 96)
+        if label_logo_path and os.path.exists(label_logo_path):
+            try:
+                img = XLImage(label_logo_path)
+                scale = 16 / img.height
+                img.width, img.height = int(img.width * scale), 16
+                ws.add_image(img, f"{last}{rr}")
+            except Exception as e:
+                print(f"build_item_list_workbook: label logo: {e}")
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.print_title_rows = f"{head}:{head}"
+    wb.save(out_path)
     return out_path

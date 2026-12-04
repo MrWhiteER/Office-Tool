@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<script src="{{ doc_page_js }}"></script>
+<style>
+  /* Item List: the Purchase Order's "Item List" mode (Edy, 2026-12-04) —
+     the list sent to a supplier to prepare an order / check availability.
+     Same tokens as purchase_order.html; landscape so all 14 columns fit. */
+  @font-face{font-family:'Archivo';src:url({{ archivo_src }}) format('woff2');font-weight:100 900;font-display:swap}
+  @font-face{font-family:'IBM Plex Sans';src:url({{ ibmplexsans_src }}) format('woff2');font-weight:100 900;font-display:swap}
+  doc-page:not(:defined){visibility:hidden}
+  body{margin:0;background:#525659;font-family:'IBM Plex Sans',sans-serif;color:#1f2328}
+  table.il{width:100%;border-collapse:collapse;font-size:8.6px;table-layout:fixed}
+  table.il th{background:#33526e;color:#fff;font-family:'Archivo',sans-serif;font-weight:600;font-size:7.6px;letter-spacing:.5px;text-transform:uppercase;padding:7px 4px;text-align:center;border-left:1px solid #4a6680}
+  table.il th:first-child{border-left:none}
+  table.il td{padding:6px 4px;border-bottom:1px solid #e5e9ee;border-left:1px solid #eef1f4;text-align:center;vertical-align:middle;word-wrap:break-word;overflow-wrap:anywhere}
+  table.il td:first-child{border-left:none;color:#8a919b}
+  table.il tr{page-break-inside:avoid;break-inside:avoid}
+  td.desc{text-align:left;font-size:8.2px;line-height:1.45}
+  td.desc b{font-weight:700}
+  .ph{width:64px;height:64px;margin:0 auto;display:flex;align-items:center;justify-content:center;border:1px solid #d6dbe1;border-radius:3px;background:#fff;padding:2px;box-sizing:border-box}
+  .ph img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+  .ph.empty{background:repeating-linear-gradient(45deg,#f1f4f7,#f1f4f7 4px,#e7ecf1 4px,#e7ecf1 8px)}
+  .label{border:1px solid #1f2328;border-radius:3px;padding:5px 6px;text-align:left;background:#fff;font-size:7.4px;line-height:1.45;text-transform:uppercase}
+  .label img{height:13px;width:auto;display:block;margin:0 0 4px}
+  .label b{font-weight:700}
+</style>
+</head>
+<body>
+<doc-page width="297mm" height="210mm" margin="11mm">
+
+  <div slot="header" style="display:flex;align-items:flex-start;justify-content:space-between;gap:24px;padding-bottom:8px;border-bottom:2.5px solid #33526e;margin-bottom:2px;">
+    <img src="{{ logo_src }}" alt="Artemis Group" style="height:46px;width:auto;display:block;border-radius:3px;">
+    <div style="text-align:right;font-size:9.5px;line-height:1.5;color:#4b5563;">
+      <div style="font-family:'Archivo',sans-serif;font-weight:700;font-size:11.5px;color:#1f2328;">{{ company.name }}</div>
+      <div>P.O. Box No: {{ company.poBox }}, {{ company.city }}</div>
+      <div>Mob: {{ company.mobile }} &nbsp;&middot;&nbsp; Tel: {{ company.tel }}</div>
+    </div>
+  </div>
+
+  <div slot="footer" style="display:flex;align-items:center;justify-content:space-between;border-top:1px solid #d6dbe1;padding-top:6px;margin-top:2px;font-size:8px;color:#8a919b;letter-spacing:.3px;">
+    <span>{{ company.name }} &nbsp;&middot;&nbsp; TRN {{ company.trn }}</span>
+    <span>Item List {{ number }}{% if rev %} &middot; Rev {{ rev }}{% endif %} &middot; Please confirm availability and lead time for each item.</span>
+  </div>
+
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:6px 0 12px;">
+    <div>
+      <div style="font-family:'Archivo',sans-serif;font-weight:900;font-size:28px;letter-spacing:1.5px;color:#1f2328;line-height:1;">ITEM LIST</div>
+      <div style="height:4px;width:48px;background:#f5a623;margin-top:7px;border-radius:2px;"></div>
+    </div>
+    <div style="display:flex;gap:0;border:1px solid #d6dbe1;border-radius:5px;overflow:hidden;font-size:10.5px;">
+      {% for lbl, val in meta %}
+      <div style="padding:7px 12px;{% if not loop.first %}border-left:1px solid #e5e9ee;{% endif %}">
+        <div style="font-size:7.5px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#8a919b;">{{ lbl }}</div>
+        <div style="font-weight:600;margin-top:2px;">{{ val }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <table class="il">
+    <colgroup>
+      <col style="width:22px"><col style="width:52px"><col style="width:74px"><col style="width:66px"><col>
+      <col style="width:38px"><col style="width:44px"><col style="width:58px"><col style="width:36px">
+      <col style="width:52px"><col style="width:50px"><col style="width:30px"><col style="width:30px"><col style="width:128px">
+    </colgroup>
+    <thead><tr>
+      <th>No</th><th>Brand</th><th>Product Picture</th><th>Item Name</th><th>Description</th>
+      <th>Power</th><th>CCT</th><th>Size</th><th>Beam Angle</th><th>Finish</th><th>Control</th><th>Unit</th><th>Qty</th><th>Labels</th>
+    </tr></thead>
+    <tbody>
+      {% for r in items %}
+      <tr style="{{ r.rowStyle }}">
+        <td>{{ r.no }}</td>
+        <td>{{ r.brand }}</td>
+        <td>{% if r.photoUrl %}<div class="ph"><img src="{{ r.photoUrl }}"></div>{% else %}<div class="ph empty"></div>{% endif %}</td>
+        <td style="font-weight:600">{{ r.name }}</td>
+        <td class="desc">{{ r.desc }}</td>
+        <td>{{ r.power }}</td>
+        <td>{{ r.cct }}</td>
+        <td>{{ r.size }}</td>
+        <td>{{ r.beam }}</td>
+        <td>{{ r.finish }}</td>
+        <td>{{ r.control }}</td>
+        <td>{{ r.unit }}</td>
+        <td style="font-weight:600">{{ r.qty }}</td>
+        <td><div class="label"><img src="{{ sololuce_src }}" alt="SOLOLUCE">{% for k, v in r.label %}<div><b>{{ k }}:</b> {{ v }}</div>{% endfor %}</div></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+</doc-page>
+</body>
+</html>

@@ -4051,7 +4051,9 @@ def api_index():
             if r.get("brand") and r["brand"] != brand and not (r.get("type", "").upper() == "CAT" and r["brand"] == "SOLOLUCE"):
                 continue
             r["rel"] = os.path.relpath(r["path"], folder).replace(os.sep, "/")
-            if r.get("type", "").upper() in engine.HTML_DOC_TYPES and r.get("ext") == "pdf":
+            # (a PO Item List also has an .xlsx copy, which may be the
+            # record that represents the row — same sidecar either way)
+            if r.get("type", "").upper() in engine.HTML_DOC_TYPES and (r.get("ext") == "pdf" or (r.get("type", "").upper() == "PO" and r.get("ext") == "xlsx")):
                 sc = engine.read_sidecar(r["path"])
                 if sc.get("customer_attn"):
                     attns.add(sc["customer_attn"])
@@ -4061,6 +4063,8 @@ def api_index():
                 # QTN2 — the legacy xlsx pipeline has no such concept at all.
                 if sc.get("status"):
                     r["status"] = sc["status"]
+                if sc.get("po_mode") in ("list", "item_list"):
+                    r["po_mode"] = "list"
             # Who generated/scanned this, and its download history — see
             # _read_doc_meta()'s own comment. Applies uniformly to every
             # doc type (not gated to HTML_DOC_TYPES like the sidecar
@@ -4684,6 +4688,7 @@ def api_generate():
     # cloud-first storage model this replaced).
     folder = folder_for(dtype, brand=gen_brand)
     replace = (data.get("replace", "") or "").strip()
+    extra_xlsx = None
     try:
         if dtype in engine.HTML_DOC_TYPES:
             stem = engine.build_filename(dtype, data.get("number"), data.get("rev", 0),
@@ -4731,6 +4736,16 @@ def api_generate():
             badge_library = load_cfg().get("cat_badge_library", []) if dtype == "CAT" else None
             engine.save_markdown(pdf_path, dtype, data, brand=gen_brand, badge_library=badge_library)
             res = {"pdf": pdf_path}
+            if dtype == "PO":
+                # Item List mode also saves an Excel copy next to the PDF
+                # (Edy's supplier list was always a spreadsheet). Not put in
+                # res["xlsx"]: the PDF + sidecar stay the editable original.
+                list_xlsx = os.path.splitext(pdf_path)[0] + ".xlsx"
+                if (data.get("po_mode") or "") in ("list", "item_list"):
+                    html_engine.write_item_list_xlsx(data, list_xlsx)
+                    extra_xlsx = list_xlsx
+                elif os.path.exists(list_xlsx):
+                    os.remove(list_xlsx)
         else:
             res = engine.generate(dtype, data, folder, brand=gen_brand, make_pdf=True)
             if dtype == "INV":
@@ -4761,6 +4776,11 @@ def api_generate():
                     old_sidecar = engine.sidecar_path(old_pdf)
                     if os.path.exists(old_sidecar):
                         os.remove(old_sidecar)
+                    # a PO Item List's Excel copy
+                    old_list_xlsx = os.path.splitext(old_pdf)[0] + ".xlsx"
+                    if dtype == "PO" and os.path.exists(old_list_xlsx):
+                        _delete_doc_from_cloud(old_list_xlsx)
+                        os.remove(old_list_xlsx)
                 if dtype == "INV":
                     # editing renamed the file (different number/company/date) —
                     # drop the stale ledger entry pointing at the now-deleted old one
@@ -4770,7 +4790,7 @@ def api_generate():
                     save_ledger(brand, entries)
         rel = os.path.relpath(res.get("pdf", res.get("xlsx")), folder)
 
-        _backup_doc_to_cloud_async(res.get("pdf"), res.get("xlsx"), gen_brand, dtype, session.get("user", ""))
+        _backup_doc_to_cloud_async(res.get("pdf"), res.get("xlsx") or extra_xlsx, gen_brand, dtype, session.get("user", ""))
 
         return jsonify({"ok": True, "xlsx": os.path.basename(res.get("xlsx", "")),
                         "pdf": os.path.basename(res.get("pdf", "")),
@@ -7342,6 +7362,14 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
           <button data-s=Revised onclick="setQtn2Status('Revised')">Revised</button>
           <button data-s=None onclick="setQtn2Status('None')">None</button>
         </div>
+      </div></div>
+
+      <div class="card hide" id=po-mode-card><div class=cb>
+        <div class=seg id=po-mode-seg>
+          <button type=button class=on data-m=po onclick="setPoMode('po')">Purchase Order</button>
+          <button type=button data-m=list onclick="setPoMode('list')">Item List</button>
+        </div>
+        <p class=muted id=po-mode-note style="font-size:11.5px;margin:8px 0 0">Item List: the list we send a supplier to prepare an order or check availability. No prices, one Sololuce box label per item.</p>
       </div></div>
 
       <div class=card id=headcard><div class=ch>Header</div><div class=cb id=headfields></div></div>
@@ -10651,7 +10679,7 @@ const HEAD={
  INV:[['number','INV Number'],['date','Date','date'],['qtn_number','QTN Number'],['lpo_number','LPO Number'],['project','Project'],['type','Type']],
  DO:[['number','DO No'],['date','Date','date'],['project','Project'],['lpo_number','LPO no']],
  QTN2:[['number','QTN Number'],['rev','Rev','0'],['date','Date','date'],['project','Project'],['area','Area']],
- PO:[['number','PO Number'],['date','Date','date'],['required_by','Required By','date'],['project','Project']],
+ PO:[['number','PO Number'],['rev','Rev','0'],['date','Date','date'],['required_by','Required By','date'],['project','Project']],
  CAT:[['number','Sheet No.','0'],['date','Date','date']],
  EXP:[['number','Report No.','0'],['date','Date','date'],['period_from','Period From (auto)','date','readonly'],['period_to','Period To (auto)','date','readonly']],
 };
@@ -10660,6 +10688,7 @@ const COLS={
  DO:[['photo','Photo'],['description','Item Description'],['unit','Unit','PCS'],['lpo_qty','LPO Qty'],['prev_delivery','Prev. Delivery'],['delivered','Delivered']],
  QTN2:[['type','Type'],['photo','Photo'],['description','Item Description'],['unit','Unit','PCS'],['qty','Qty'],['price','Price']],
  PO:[['description','Item Description'],['unit','Unit','PCS'],['qty','Qty'],['price','Unit Price']],
+ PO_LIST:[['description','Item Description'],['il_name','Item Name'],['il_brand','Brand'],['il_power','Power'],['il_cct','CCT'],['il_size','Size'],['il_beam','Beam Angle'],['il_finish','Finish'],['il_control','Control'],['il_ip','IP Rating'],['il_code','Code'],['unit','Unit','PCS'],['qty','Qty']],
  CAT:[],
  EXP:[],
 };
@@ -10685,6 +10714,69 @@ const VISIBLE_TYPES=['QTN2','INV','DO','PO','CAT','EXP'];
 // is about the FORM, not about Quotation-only workflow (Approved →
 // auto DO+INV, its Terms & Conditions builder), goes through this.
 function isQtnLike(t){t=t||TYPE;return t==='QTN2'||t==='PO'}
+// ---------------------------------------------------------------- Purchase Order "Item List" mode
+// Edy, 2026-12-04: the list sent to a supplier to prepare an order or check
+// availability. Same PO document and form, no prices; each line item gets
+// Item Name/Brand/Power/CCT/Size/Beam/Finish/Control/IP/Code fields (printed
+// as columns and on the Sololuce box label). They're filled from the item
+// description (the Product Builder's standard format), and a field the user
+// changed by hand is never overwritten — see ilAutofill.
+let PO_MODE='po';
+const PO_COLS_ORDER=COLS.PO;
+function poListMode(){return TYPE==='PO'&&PO_MODE==='list'}
+function applyPoModeUI(){
+  const isPo=TYPE==='PO',list=poListMode();
+  $('po-mode-card').classList.toggle('hide',!isPo);
+  document.querySelectorAll('#po-mode-seg button').forEach(b=>b.classList.toggle('on',b.dataset.m===PO_MODE));
+  if(isPo){
+    $('discvat-card').classList.toggle('hide',list);
+    $('po-terms-card').classList.toggle('hide',list);
+  }}
+function setPoMode(m,silent){
+  PO_MODE=m==='list'?'list':'po';
+  COLS.PO=PO_MODE==='list'?COLS.PO_LIST:PO_COLS_ORDER;
+  applyPoModeUI();
+  if(silent)return;
+  $('title').textContent=(PO_MODE==='list'?'New Item List':'New Purchase Order');
+  renderItems();runPreview()}
+function ilPlain(html){
+  const d=document.createElement('div');
+  d.innerHTML=String(html||'').replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p)>/gi,'\n');
+  return d.textContent.replace(/\u00a0/g,' ')}
+// Reads the Product Builder's standard description back into fields:
+// 1 NAME WATTAGE FINISH, 2 CCT | Beam | IP | Voltage | Dimming,
+// 3 SIZE: ... | CUTOUT: ..., 4 BRAND: ..., 5 CODE:...
+// Anything typed by hand still gets whatever the patterns can find.
+function ilParse(desc){
+  const text=ilPlain(desc),lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
+  const o={};
+  const m=(re)=>{const x=text.match(re);return x?x[1].trim():''};
+  o.il_code=m(/CODE:\s*([^\n|]+)/i);
+  o.il_brand=m(/BRAND:\s*([^\n|]+)/i);
+  o.il_size=m(/SIZE:\s*([^\n|]+)/i);
+  o.il_power=m(/(?:^|[\s(])(\d+(?:[.,]\d+)?\s?W)(?![A-Za-z])/i).replace(/\s+/g,'').toUpperCase();
+  o.il_cct=m(/(?:^|[\s|(])(\d{4}\s?K(?:\s?[-\/~]\s?\d{4}\s?K)?)(?![A-Za-z])/i).replace(/\s+/g,'').toUpperCase();
+  o.il_beam=m(/(?:^|[\s|(])(\d{1,3}\s?°)/);
+  o.il_ip=m(/\b(IP\s?\d{2})\b/i).replace(/\s+/g,'').toUpperCase();
+  const ctl=lines.join(' | ').split('|').map(s=>s.trim()).find(s=>/dim|dali|on\s*\/\s*off|triac|0-10|1-10|switch|zigbee|casambi|phase|non[- ]?dim/i.test(s)&&!/^(CODE|BRAND|SIZE)\b/i.test(s));
+  o.il_control=ctl||'';
+  const l1=lines[0]||'';
+  if(l1&&!/^(CODE|BRAND|SIZE):/i.test(l1)){
+    const pw=l1.match(/(^|\s)(\d+(?:[.,]\d+)?\s?W)(?=\s|$)/i);
+    if(pw){o.il_name=l1.slice(0,pw.index).trim();o.il_finish=l1.slice(pw.index+pw[0].length).trim()}
+    else o.il_name=l1}
+  if(!o.il_brand)o.il_brand='SOLOLUCE';
+  return o}
+// Fill each field from the description; a field still holding the value it
+// was last auto-filled with keeps following the description, a field the
+// user typed over stays as typed.
+function ilAutofill(it){
+  if(!it||!it.description)return;
+  const auto=ilParse(it.description),prev=it.il_auto||{};
+  Object.keys(auto).forEach(k=>{
+    const cur=it[k];
+    if(cur==null||cur===''||cur===prev[k])it[k]=auto[k]});
+  it.il_auto=auto}
 function startNewDocument(){setType(VISIBLE_TYPES.includes(TYPE)?TYPE:'QTN2')}
 // Which document type the form is currently showing. Each type is its own
 // sidebar entry (see DOC_VIEWS/openDocType) — the rail highlight is handled
@@ -10703,6 +10795,7 @@ function setType(t,silent){TYPE=t;
   renderStatusSeg(t);
   $('qtn2-terms-card').classList.toggle('hide',t!=='QTN2');
   $('po-terms-card').classList.toggle('hide',t!=='PO');
+  applyPoModeUI();
   $('company').classList.toggle('hide',isQtnLike(t));
   $('company-rich').classList.toggle('hide',!isQtnLike(t));
   $('clientcardtitle').textContent=t==='PO'?'Supplier':'Client / Company';
@@ -10728,6 +10821,7 @@ function setType(t,silent){TYPE=t;
 // own call, openNewDocTab()) clear those themselves; a caller restoring a
 // tab's own saved state never calls this at all.
 function resetGenericDocForm(t){
+  if(t==='PO')setPoMode('po',true);
   $('title').textContent='New '+LABEL[t];
   items=[{}];SELECTED_ITEMS.clear();renderItems();onCompany();nextNumber(true);resetDiscVat();
   setCompanyVal('');$('customer_attn').innerHTML='';$('customer_address').innerHTML='';
@@ -11075,6 +11169,7 @@ function openItemCtxMenu(i,ev){
     '<div class=cpitem style="cursor:pointer" onclick="closeCtxMenu();bulkCutSelected()"><span class=cpname>✂ Cut'+(n>1?' ('+n+')':'')+'</span></div>'+
     '<div class=cpitem style="cursor:pointer;color:var(--danger)" onclick="closeCtxMenu();bulkDeleteSelected()"><span class=cpname>🗑 Delete'+(n>1?' ('+n+')':'')+'</span></div>')}
 function renderItems(){
+  if(poListMode())items.forEach(ilAutofill);
   const cols=COLS[TYPE];
   const hasType=cols.some(c=>c[0]==='type');
   $('itemslist').innerHTML=items.map((it,i)=>itemCardHtml(it,i,cols,hasType)).join('');
@@ -16099,7 +16194,7 @@ async function runPreviewNow(){
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
   if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
-  if(TYPE==='PO')data.po_terms=collectPoTerms();
+  if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   let r;
@@ -16286,7 +16381,7 @@ function collectDocData(){
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
   if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
-  if(TYPE==='PO')data.po_terms=collectPoTerms();
+  if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   return data}
@@ -16574,6 +16669,7 @@ function populateExpForm(data){
   renderExpItems();
   recomputeExpPeriod()}
 function populateGenericDocForm(doc_type,data){
+  if(doc_type==='PO')setPoMode(data.po_mode||'po',true);
   HEAD[doc_type].forEach(f=>{const el=$('h-'+f[0]);if(el)setFieldVal(el,data[f[0]]||'')});
   setCompanyVal(data.company||'');
   items=(data.items&&data.items.length)?data.items:[{}];
@@ -18614,7 +18710,7 @@ function renderList(){
     // — Windows' own printto/print shell verbs, using the Settings >
     // Printer &amp; Scanner default when one's been picked.
     if(hasPdf)actions+='<button class=rbtn onclick="event.stopPropagation();printDocFromAllDocs(\''+pdfRel+'\',this)" title="Print this document">🖶 Print</button>';
-    actions+=hasXlsx
+    actions+=(hasXlsx&&!(isEditableHtmlDocType&&hasPdf))
       ? '<button class="rbtn cs" onclick="event.stopPropagation();openDoc(\''+xlsxRel+'\')" title="Edit in Company System">Edit</button>'
       : (isDoPdf||isEditableHtmlDocType)
         ? '<button class="rbtn cs" onclick="event.stopPropagation();openDoc(\''+pdfRel+'\')" title="Edit in Company System">Edit</button>'
@@ -18642,7 +18738,7 @@ function renderList(){
     // QTN2 shows the same short "QTN" badge as legacy QTN — they're one
     // merged "Quotation" filter now, so the badge shouldn't visibly split
     // back into two different-looking codes within it.
-    const pillText=xs?EXP_STATUS_LABEL[xs.status].toUpperCase():(r.type==='QTN2'?'QTN':(r.type||'DOC'));
+    const pillText=xs?EXP_STATUS_LABEL[xs.status].toUpperCase():(r.type==='QTN2'?'QTN':(r.type==='PO'&&r.po_mode==='list')?'ITEM LIST':(r.type||'DOC'));
     // "Generated by X" / download history — per explicit request: "it
     // will be mentioned that its created or imported or generated by
     // which user" and "if the files was downloaded that will show...

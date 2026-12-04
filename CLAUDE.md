@@ -2361,3 +2361,29 @@ Terms & Conditions builder.
   PI/RV/CN/INV made from the All Docs "Generate" menu. The finance ledger
   stores each invoice's `currency`, but Statement of Account still sums
   everything as AED.
+
+## Purchase Order: Item List mode (2026-12-04)
+
+Edy's "item list" (sent to a supplier to prepare an order or check
+availability, with a box-sticker label per item) is a mode of PO, not a new
+doc type. `#po-mode-card` (Purchase Order / Item List seg) sets `PO_MODE`;
+saved as `data.po_mode='list'` in the sidecar, restored on Edit.
+
+- List mode swaps `COLS.PO` for `COLS.PO_LIST` (Item Name, Brand, Power,
+  CCT, Size, Beam Angle, Finish, Control, IP Rating, Code, Unit, Qty; no
+  price) and hides Discount/VAT and Terms cards.
+- `ilParse(desc)` fills the `il_*` fields from the standard Product Builder
+  description format (line 1 NAME POWER FINISH, CCT/beam/IP/control on
+  line 2, SIZE:/BRAND:/CODE: lines). Brand defaults to SOLOLUCE.
+  `ilAutofill` only overwrites a field that is blank or still equals the
+  last auto value (`it.il_auto`), so hand edits survive description changes.
+- Output: landscape PDF (`templates_html/item_list.html`,
+  `html_engine.render_item_list_pdf`, dispatched from
+  `render_purchase_order_pdf`) plus an Excel copy beside it
+  (`html_engine.write_item_list_xlsx` → `engine.build_item_list_workbook`).
+  The PDF + JSON sidecar stay the editable original; the xlsx is extra and
+  is deleted/replaced with the PDF. Labels column = SOLOLUCE wordmark
+  (`static/doc_html/sololuce-wordmark.png`) + Name, Code, Power, CCT, Size,
+  IP Rating, Control, Beam Angle.
+- All Docs shows "ITEM LIST" for these rows (`/api/index` reads the sidecar
+  for PO xlsx records too) and Edit goes through the sidecar, not the xlsx.
