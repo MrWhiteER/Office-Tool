@@ -4013,6 +4013,85 @@ def api_clients_export():
                       mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 # ---------------------------------------------------------------- indexing / history
+
+# ---------------------------------------------------------------- revisions
+# Every revision of a document is its own file (the R# token in
+# BRAND_TYPE_NUMBER_R#_...). All Docs shows one row per document (its newest
+# revision) and the row's Revisions menu lists them all (Edy, 2026-12-04).
+def _rev_number_key(num):
+    num = str(num or "").strip()
+    if num.isdigit():
+        return num.lstrip("0") or "0"
+    return num.upper()
+
+def _rev_group_key(r):
+    if not r.get("parsed"):
+        return None
+    return ((r.get("type") or "").upper(), _rev_number_key(r.get("number")), (r.get("brand") or ""))
+
+_REV_FIELDS = ("rel", "rev", "date", "type", "number", "formats", "company_label", "project_label",
+               "folder_company", "status", "generated_by", "generated_at", "parsed", "po_mode")
+
+def _collapse_revisions(recs):
+    """One record per document (its highest revision), each carrying
+    `revisions`: every revision of it, newest first."""
+    groups, order = {}, []
+    for r in recs:
+        k = _rev_group_key(r) or ("__single__", id(r))
+        if k not in groups:
+            groups[k] = []
+            order.append(k)
+        groups[k].append(r)
+    out = []
+    for k in order:
+        g = sorted(groups[k], key=lambda r: (int(r.get("rev") or 0), r.get("date") or ""), reverse=True)
+        top = g[0]
+        top["revisions"] = [{f: r.get(f) for f in _REV_FIELDS if r.get(f) is not None} for r in g]
+        out.append(top)
+    return out
+
+def _doc_revisions(folder, doc_type, number, brand):
+    """[(rev, path)] of every saved revision of one document in a doc folder."""
+    found = []
+    want = (doc_type.upper(), _rev_number_key(number), (brand or "").upper())
+    if not folder or not os.path.isdir(folder):
+        return found
+    for root, _dirs, files in os.walk(folder):
+        for fn in files:
+            m = engine.parse_filename(fn)
+            if not m or m["ext"].lower() not in ("pdf", "xlsx"):
+                continue
+            if (m["type"].upper(), _rev_number_key(m["number"]), (m.get("brand") or "").upper()) == want:
+                found.append((int(m["rev"]), os.path.join(root, fn)))
+    return found
+
+def _apply_revision_rule(data, dtype, replace, folder, brand):
+    """Editing an older revision never overwrites it: when a newer revision
+    already exists, the save becomes a new revision after the newest one
+    (edit R1 while R3 exists -> saves R4). A save that changes the Rev
+    number also keeps the old revision instead of replacing it.
+    Returns (replace, new_revision_made)."""
+    if not replace:
+        return replace, False
+    _rf, old_path = resolve_rel(replace)
+    old = engine.parse_filename(os.path.basename(old_path)) if old_path else None
+    if not old or old["type"].upper() != dtype:
+        return replace, False
+    if _rev_number_key(data.get("number")) != _rev_number_key(old["number"]):
+        return replace, False   # renumbered: a different document, old behaviour
+    old_rev = int(old["rev"])
+    revs = [rv for rv, _p in _doc_revisions(folder, dtype, old["number"], old.get("brand") or brand)]
+    latest = max(revs + [old_rev])
+    if old_rev < latest:
+        data["rev"] = latest + 1
+        return "", True
+    new_rev = re.sub(r"[^0-9]", "", str(data.get("rev", 0))) or "0"
+    if int(new_rev) != old_rev:
+        if int(new_rev) in revs:
+            data["rev"] = latest + 1   # never land on top of another revision
+        return "", True
+    return replace, False
+
 @app.get("/api/index")
 def api_index():
     """Every file actually found across the QTN/INV/DO folders (recursive),
@@ -4101,6 +4180,7 @@ def api_index():
             r["in_progress"] = True
     companies = sorted({r["company_label"] for r in recs}, key=str.lower)
     projects = sorted({r["project_label"] for r in recs if r.get("project_label")}, key=str.lower)
+    recs = _collapse_revisions(recs)
     return jsonify({"records": recs, "companies": companies, "projects": projects,
                      "attns": sorted(attns), "addresses": sorted(addresses), "brand": brand})
 
@@ -4689,7 +4769,9 @@ def api_generate():
     folder = folder_for(dtype, brand=gen_brand)
     replace = (data.get("replace", "") or "").strip()
     extra_xlsx = None
+    new_revision = False
     try:
+        replace, new_revision = _apply_revision_rule(data, dtype, replace, folder, gen_brand)
         if dtype in engine.HTML_DOC_TYPES:
             stem = engine.build_filename(dtype, data.get("number"), data.get("rev", 0),
                                           data.get("company"), data.get("project", ""),
@@ -4750,6 +4832,20 @@ def api_generate():
             res = engine.generate(dtype, data, folder, brand=gen_brand, make_pdf=True)
             if dtype == "INV":
                 record_invoice_in_ledger(data, res["xlsx"], current_brand(), folder)
+                if new_revision:
+                    # the newest revision is the invoice; don't count it twice
+                    new_rel = os.path.relpath(res["xlsx"], folder).replace(os.sep, "/")
+                    brand = current_brand()
+                    entries = load_ledger(brand)
+                    mine = next((e for e in entries if e["rel"] == new_rel), None)
+                    keep = []
+                    for e in entries:
+                        if e is not mine and _rev_number_key(e.get("number")) == _rev_number_key(data.get("number")):
+                            if mine is not None and e.get("paid") and not mine.get("paid"):
+                                mine["paid"], mine["paid_date"] = True, e.get("paid_date")
+                            continue
+                        keep.append(e)
+                    save_ledger(brand, keep)
         if replace:
             _rfolder, old_xlsx = resolve_rel(replace)
             if old_xlsx and os.path.abspath(old_xlsx) != os.path.abspath(res.get("xlsx", res.get("pdf"))):
@@ -4794,6 +4890,8 @@ def api_generate():
 
         return jsonify({"ok": True, "xlsx": os.path.basename(res.get("xlsx", "")),
                         "pdf": os.path.basename(res.get("pdf", "")),
+                        "rel": rel.replace(os.sep, "/"), "rev": data.get("rev", 0),
+                        "new_revision": new_revision,
                         "preview_url": "/preview?f=" + rel})
     except Exception as e:
         traceback.print_exc()
@@ -6445,6 +6543,17 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .cplist{max-height:220px;overflow:auto;margin-bottom:8px}
 .cpitem{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;cursor:pointer}
 .cpitem:hover{background:var(--tint)}
+.revcount{display:inline-block;min-width:15px;padding:0 4px;border-radius:8px;background:var(--tint);font-size:10px;font-weight:700;text-align:center;line-height:15px}
+.revtitle{font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:2px 4px 8px}
+.revitem{display:flex;align-items:center;gap:8px;padding:7px 6px;border-radius:7px}
+.revitem:hover{background:var(--tint)}
+.revinfo{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap;overflow:hidden}
+.revinfo .muted{font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.revlatest{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--success);border:1px solid currentColor;border-radius:6px;padding:0 5px;line-height:15px}
+.revacts{display:flex;gap:4px;flex-shrink:0}
+.revacts .rbtn{padding:4px 8px;font-size:11px}
+.revdel.armed{background:var(--danger);color:#fff;border-color:var(--danger)}
+.revnote{font-size:11px;line-height:1.45;padding:8px 6px 2px;border-top:1px solid var(--line);margin-top:4px}
 .cpph,.cpitem img{width:24px;height:24px;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--tint);display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:var(--amber2)}
 .cpname{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .draftopenbadge{flex-shrink:0;font-size:9px;font-weight:700;letter-spacing:.2px;padding:1.5px 7px;border-radius:20px;background:var(--tint);color:var(--amber2);border:1px solid var(--amber)}
@@ -8678,6 +8787,10 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
     <button id=paid-clear class=btn style="width:100%;margin-top:6px" onclick="saveExpStatus('')">Clear Status (Unpaid)</button>
   </div>
 </div>
+<div class=clientpicker id=revmenu style="width:370px">
+  <div class=revtitle id=revmenu-title>Revisions</div>
+  <div class=cplist id=revmenu-list style="max-height:300px;margin-bottom:0"></div>
+</div>
 <div class=clientpicker id=qtngenmenu style="width:250px">
   <div class=cplist id=qtngen-list></div>
 </div>
@@ -8690,7 +8803,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 </div>
 <div class="editmodal hide" id=editmodal>
   <div class=editmodalbar><b id=editmodaltitle>Editing document</b><button class=btn onclick=exitEditMode()>Close ✕</button></div>
-  <div class=editwarnbanner>⚠️ You're editing a document that was already created — nothing is saved until you press Generate, and you'll be asked to confirm before it overwrites anything.</div>
+  <div class=editwarnbanner id=editwarnbanner>⚠️ You're editing a document that was already created — nothing is saved until you press Generate, and you'll be asked to confirm before it overwrites anything.</div>
   <div class=editmodalbody id=editmodalbody></div>
 </div>
 <!-- Offered from openDoc() instead of a dead-end "No saved data" alert —
@@ -16891,6 +17004,7 @@ let EDIT_SNAPSHOT=null;
 function enterDocEditMode(label){
   EDIT_MODE=true;
   $('editmodaltitle').textContent=label;
+  $('editwarnbanner').textContent=EDIT_BANNER_DEFAULT;
   $('editmodalbody').appendChild($('buildwrap'));
   $('modebar').classList.add('hide');
   $('editmodal').classList.remove('hide');
@@ -16904,6 +17018,7 @@ function enterDocEditMode(label){
 function exitEditMode(){
   EDIT_MODE=false;
   EDIT_SNAPSHOT=null;
+  EDIT_REV=null;
   // #doctabstrip now owns the true first-child slot (see its own HTML
   // comment) — buildwrap's restored position is right after it, not
   // v-build's literal firstChild anymore.
@@ -17020,9 +17135,15 @@ function requestSave(){
 function showSaveConfirmStep2(){
   $('saveconfirmtitle').textContent='Confirm';
   const overwrite=!!EDITING;
+  const cur=collectDocData(),revNow=parseInt(String(cur.rev??'').replace(/\D/g,''))||0,
+    revWas=EDIT_SNAPSHOT?(parseInt(String(EDIT_SNAPSHOT.rev??'').replace(/\D/g,''))||0):revNow;
+  const olderRev=overwrite&&EDIT_REV&&EDIT_REV.rev<EDIT_REV.latest,
+    newRev=olderRev?EDIT_REV.latest+1:(overwrite&&revNow!==revWas?revNow:null);
   $('saveconfirmbody').innerHTML=
     '<p style="font-size:13px;font-weight:700;color:var(--danger);margin:0 0 16px">'+
-    (overwrite
+    (newRev!==null
+      ?'Save these changes as a new revision, R'+newRev+'? R'+(olderRev?EDIT_REV.rev:revWas)+' stays exactly as it is.'
+      :overwrite
       ?'Are you sure you want to save these changes? This will overwrite the original file and cannot be undone.'
       :'Are you sure you want to save these changes? This will save a new document — the original file\'s layout doesn\'t match the app\'s own template, so it won\'t be modified.')+
     '</p>'+
@@ -17033,7 +17154,15 @@ function showSaveConfirmStep2(){
 function closeSaveConfirm(){$('saveconfirmmodal').classList.add('hide')}
 async function confirmAndGenerate(){
   closeSaveConfirm();
-  await generate();
+  const r=await generate();
+  if(r&&!r.error&&r.new_revision){
+    // keep editing the new revision: later saves update R(new), not the old one
+    if(r.rel)EDITING=r.xlsx?revStem(r.rel)+'.xlsx':r.rel;
+    if($('h-rev'))setFieldVal($('h-rev'),String(r.rev));
+    EDIT_REV={rev:+r.rev||0,latest:+r.rev||0};
+    $('editwarnbanner').textContent=EDIT_BANNER_DEFAULT;
+    toast('Saved as new revision R'+r.rev)}
+  if(r&&!r.error)loadIndex();
   EDIT_SNAPSHOT=JSON.parse(JSON.stringify(collectDocData()))}
 
 async function openDoc(rel){
@@ -17068,6 +17197,10 @@ async function openDoc(rel){
   fetch('/api/doc-page-count?f='+encodeURIComponent(rel)).then(r=>r.json()).catch(()=>({pages:1}))
     .then(pc=>showPreviewPages(pc.pages||1,null,rel));
   enterDocEditMode(label);
+  EDIT_REV=r.imported?null:revInfoFor(rel);
+  if(EDIT_REV&&EDIT_REV.rev<EDIT_REV.latest){
+    $('editmodaltitle').textContent=label+' — R'+EDIT_REV.rev;
+    $('editwarnbanner').textContent='⚠️ You\'re editing R'+EDIT_REV.rev+', an older revision. R'+EDIT_REV.latest+' is the latest, so saving creates R'+(EDIT_REV.latest+1)+' and R'+EDIT_REV.rev+' stays as it is.'}
   toast(r.imported
     ? 'Imported line items from '+rel.split('/').pop()+' — fill in the header details and press Generate to save it'
     : 'Loaded '+rel.split('/').pop()+' for editing')}
@@ -18125,6 +18258,78 @@ const ROW_GEN_OPTIONS={
   INV:[['RV','Payment Receipt'],['CN','Credit Note']],
 };
 let ROWGEN_REL='',ROWGEN_TYPE='';
+// ---------------------------------------------------------------- Revisions menu (All Docs rows)
+// Each revision is its own file (R# in the filename); /api/index returns one
+// row per document with `revisions` (newest first). Editing an older
+// revision saves a new one after the latest (server: _apply_revision_rule).
+let REV_ROW=null,REV_ARMED=-1,REV_ARM_T=null,EDIT_REV=null;
+const EDIT_BANNER_DEFAULT="⚠️ You're editing a document that was already created — nothing is saved until you press Generate, and you'll be asked to confirm before it overwrites anything.";
+function revList(rec){return(rec&&rec.revisions&&rec.revisions.length)?rec.revisions:(rec?[rec]:[])}
+function revStem(rel){return(rel||'').replace(/\.[^./\\]+$/,'')}
+function revInfoFor(rel){
+  const stem=revStem(rel);
+  for(const r of INDEX){
+    const l=revList(r),i=l.findIndex(v=>revStem(v.rel)===stem);
+    if(i>=0)return{rev:+l[i].rev||0,latest:+l[0].rev||0,count:l.length}}
+  return null}
+function revEdit(v){
+  const f=v.formats||[],t=(v.type||'').toUpperCase(),base=revStem(v.rel),
+    hasXlsx=f.includes('xlsx'),hasPdf=f.includes('pdf'),editableHtml=EDITABLE_HTML_DOC_TYPES.includes(t);
+  if(hasXlsx&&!(editableHtml&&hasPdf))return openDoc(base+'.xlsx');
+  if((!hasXlsx&&hasPdf&&t==='DO')||editableHtml)return openDoc(base+'.pdf');
+  return openCS(v.rel)}
+function openRevMenu(rel,ev){
+  ev.stopPropagation();
+  const rec=INDEX.find(x=>x.rel===rel);if(!rec)return;
+  const box=$('revmenu');
+  if(box.style.display==='block'&&REV_ROW===rec){closeRevMenu();return}
+  REV_ROW=rec;REV_ARMED=-1;
+  if(typeof hidePrev==='function')hidePrev();
+  const b=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(b.right)-370,window.innerWidth-378))+'px';
+  box.style.top='0px';box.style.display='block';
+  renderRevMenu();
+  const h=box.offsetHeight;
+  box.style.top=Math.round(b.bottom+6+h>window.innerHeight-8?Math.max(8,b.top-6-h):b.bottom+6)+'px'}
+function closeRevMenu(){$('revmenu').style.display='none';REV_ARMED=-1}
+document.addEventListener('click',e=>{
+  if($('revmenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#revmenu')&&!e.target.closest('.revbtn'))closeRevMenu()});
+function renderRevMenu(){
+  const rec=REV_ROW,list=revList(rec),latest=+(list[0]&&list[0].rev)||0,
+    hasRevField=(HEAD[(rec.type||'').toUpperCase()]||[]).some(f=>f[0]==='rev');
+  $('revmenu-title').textContent='Revisions — '+(rec.type==='QTN2'?'QTN':(rec.type||'Doc'))+' '+(rec.number||'');
+  $('revmenu-list').innerHTML=list.map((v,i)=>{
+    const f=v.formats||[],canOpen=f.some(x=>['pdf','xlsx','doc','docx'].includes(x)),armed=REV_ARMED===i;
+    return '<div class=revitem>'+
+      '<div class=revinfo><b>R'+(+v.rev||0)+'</b>'+(i===0?'<span class=revlatest>Latest</span>':'')+
+        '<span class=muted>'+escHtml(v.date||'')+(v.generated_by?' · by '+escHtml(v.generated_by):'')+'</span></div>'+
+      '<div class=revacts>'+
+        (armed?'':(canOpen?'<button class=rbtn onclick="revAction('+i+',\'open\')" title="Open this revision">Open</button>':'')+
+          '<button class="rbtn cs" onclick="revAction('+i+',\'edit\')" title="Edit this revision">Edit</button>')+
+        (v.parsed?'<button class="rbtn revdel'+(armed?' armed':'')+'" onclick="revAction('+i+',\'remove\')" title="Move this revision to the Recycle Bin">'+
+          (armed?(list.length>1?'Yes, remove R'+(+v.rev||0):'Yes, remove document'):'Remove')+'</button>':'')+
+      '</div></div>'}).join('')+
+    '<div class="muted revnote">'+(list.length>1
+      ?'Editing an older revision saves it as <b>R'+(latest+1)+'</b>, after the latest. Older revisions are never overwritten.'
+      :'Only one revision so far.'+(hasRevField?' To start a new one, Edit it and change Rev.':''))+'</div>'}
+async function revAction(i,act){
+  const v=revList(REV_ROW)[i];if(!v)return;
+  if(act==='open'){
+    const f=v.formats||[],base=revStem(v.rel);
+    closeRevMenu();
+    openNative(f.includes('pdf')?base+'.pdf':f.includes('xlsx')?base+'.xlsx':base+'.'+(f.includes('docx')?'docx':'doc'));return}
+  if(act==='edit'){closeRevMenu();revEdit(v);return}
+  if(act!=='remove')return;
+  clearTimeout(REV_ARM_T);
+  if(REV_ARMED!==i){
+    REV_ARMED=i;renderRevMenu();
+    REV_ARM_T=setTimeout(()=>{REV_ARMED=-1;if($('revmenu').style.display==='block')renderRevMenu()},4000);return}
+  closeRevMenu();
+  const res=await fetch('/api/alldocs-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rels:[v.rel]})})
+    .then(r=>r.json()).catch(e=>({errors:[{error:e.message}]}));
+  if(res.error||(res.errors&&res.errors.length)){toast('Could not remove: '+(res.error||res.errors[0].error));return}
+  toast('R'+(+v.rev||0)+' moved to the Recycle Bin');
+  await loadIndex()}
 function openRowGenMenu(rel,docType,ev){
   ev.stopPropagation();
   ROWGEN_REL=rel;ROWGEN_TYPE=docType;
@@ -18736,6 +18941,10 @@ function renderList(){
     // excludes Sololuce Datasheet (CAT) and Expense Report (EXP): neither
     // is part of this sales-document chain, so they have no entry in
     // ROW_GEN_OPTIONS and this stays empty/hidden for them.
+    // Revisions — every row (Edy, 2026-12-04): list every revision of this
+    // document and open / edit / remove one. See openRevMenu.
+    const revN=(r.revisions||[]).length;
+    actions+='<button class="rbtn revbtn" onclick="openRevMenu(\''+rel+'\',event)" title="Every revision of this document">Revisions'+(revN>1?' <span class=revcount>'+revN+'</span>':'')+' ▾</button>';
     const rowGenType=(r.type||'').toUpperCase();
     // Expense Report: payment status / who it was paid to (see openPaidMenu).
     const xs=(r.type==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;

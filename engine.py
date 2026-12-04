@@ -948,6 +948,7 @@ def scan_all(folder):
             rec["ext"] = ext.lstrip(".")
             rec["path"] = path
             rec["editable"] = editable
+            rec["parsed"] = bool(meta)  # convention filename: its R# is a real revision
             rec["folder_company"] = company  # the real on-disk subfolder — distinct from
                                               # "company", which for matched files is the
                                               # client name embedded in the filename

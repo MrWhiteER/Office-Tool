@@ -2397,3 +2397,23 @@ saved as `data.po_mode='list'` in the sidecar, restored on Edit.
   Older datasheets are rewritten at render time by
   `html_engine._shorten_voltage_codes` (cells + Ordering Code Example, one
   regex pass). `CAT_LAYOUT_VERSION` 12.
+
+## Revisions menu on All Docs rows (2026-12-04)
+
+- Every revision is its own file (`R#` in the filename). `/api/index` now
+  returns one row per document, its newest revision, with `revisions`
+  (every revision, newest first) via `_collapse_revisions` (grouped by type
+  + number + brand; only convention-named files, legacy ones stay single).
+  `scan_all` marks those with `parsed`.
+- Each row has a **Revisions ▾** button (`openRevMenu`/`#revmenu`): per
+  revision Open (native PDF/xlsx), Edit (same routing as the row's Edit,
+  `revEdit`) and Remove (click twice; goes to the Recycle Bin through
+  `/api/alldocs-delete`).
+- Save rule (Edy): `/api/generate` → `_apply_revision_rule`. Editing an
+  older revision when newer ones exist never overwrites it; the save becomes
+  latest+1 (edit R1 while R3 exists → R4). Changing the Rev number on the
+  latest also keeps the old file (it used to be deleted as a rename). The
+  edit banner, title and the red confirm step say which R# will be created;
+  the response carries `rev`/`new_revision`/`rel`, and the editor then keeps
+  editing the new revision. A new INV revision replaces its older ledger
+  entries (keeping a Paid flag) so income isn't counted twice.
