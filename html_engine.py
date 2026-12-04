@@ -13,6 +13,7 @@ files and swap the <link> tags in templates_html/*.html for a local
 @font-face instead.
 """
 import os, re, math, base64, datetime, json, threading, atexit
+import html as _html
 
 # Must happen before `import playwright...` (below) ever runs, and before
 # any PyInstaller-frozen build's own bundled playwright driver gets a
@@ -1881,6 +1882,79 @@ def render_expense_pdf(data, out_path, brand=None):
     template_name = EXPENSE_TEMPLATES.get(brand, EXPENSE_TEMPLATES["ARTEMIS"])
     return render_pdf(template_name, context, out_path)
 
+def render_purchase_order_pdf(data, out_path, brand=None):
+    """New doc type "PO" (Purchase Order to a supplier), ported from the
+    design handoff's Purchase Order.dc.html. Built and edited from the Build
+    tab exactly like a Quotation (QTN2): same supplier block fields (the
+    Client/Company card relabelled "Supplier"), same line items, same
+    Discount & VAT card, a status pill (Draft / Pending Approval / Approved
+    / Sent / Received / None) and Terms & Instructions (delivery / payment /
+    note). No Type/Photo columns: the design has none.
+    data keys: number, date, required_by, project, company(supplier name),
+    customer_attn, customer_address, status, items[{description,unit,qty,
+    price}], discount, vat, po_terms{delivery,payment,note}"""
+    items_in = data.get("items", []) or []
+    totals = compute_totals(items_in, data.get("discount"), data.get("vat"))
+    vat_pct = totals["vat_pct"]
+
+    rows = []
+    for i, it in enumerate(items_in):
+        qty = _f(it.get("qty"))
+        price = _f(it.get("price"))
+        amount = qty * price
+        row_vat = amount * vat_pct / 100 if (totals["vat_enabled"] and vat_pct is not None) else None
+        rows.append({
+            "no": str(i + 1).zfill(2),
+            "desc": it.get("description", ""),
+            "unit": it.get("unit", "PCS"),
+            "qty": num_display(qty),
+            "price": money(price),
+            "vat": money(row_vat) if row_vat is not None else "",
+            "amount": money(amount),
+            "rowStyle": "background:#f8fafb;" if i % 2 else "background:#ffffff;",
+        })
+
+    status = (data.get("status") or "Draft").strip()
+    terms = data.get("po_terms") or {}
+    context = {
+        "company": company_info(brand),
+        "supplier": {
+            "name": data.get("company", ""),
+            "attn": data.get("customer_attn", ""),
+            "address": data.get("customer_address", ""),
+        },
+        "po_number": data.get("number", ""),
+        "date": _fmt_date(data.get("date", "")),
+        "required_by": _fmt_date(data.get("required_by", "")) if data.get("required_by") else "",
+        "project": data.get("project", ""),
+        "show_status": status.lower() != "none",
+        "status": status,
+        "items": rows,
+        "vat_col_visible": totals["vat_enabled"] and vat_pct is not None,
+        "vat_col_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
+        "subtotal": money(totals["subtotal"]),
+        "discount_visible": totals["discount_enabled"],
+        "discount_amount": money(totals["discount_amount"]),
+        "price_after_discount": money(totals["price_after_discount"]),
+        "vat_visible": totals["vat_enabled"],
+        "vat_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
+        "vat_amount": money(totals["vat_amount"]),
+        "total": f"AED {money(totals['total'])}",
+        "amount_words": number_to_words(totals["total"]),
+        # Plain-text inputs in the form, and this Jinja env has autoescape
+        # off (rich-text fields carry real HTML), so escape these here.
+        "terms": {k: _html.escape(str(terms.get(k) if k in terms else PO_TERMS_DEFAULT[k]))
+                  for k in ("delivery", "payment", "note")},
+    }
+    return render_pdf("purchase_order.html", context, out_path)
+
+PO_TERMS_DEFAULT = {
+    "delivery": "To site as per address above, on or before required date.",
+    "payment": "30 days from receipt of a valid tax invoice.",
+    "note": "Supply strictly as per specification; substitutes require prior approval.",
+}
+
 RENDERERS = {"QTN2": render_quotation_pdf, "CAT": render_datasheet_pdf, "EXP": render_expense_pdf,
              "INV": render_invoice_pdf, "DO": render_delivery_order_pdf, "PI": render_proforma_invoice_pdf,
-             "RV": render_payment_receipt_pdf, "CN": render_credit_note_pdf}
+             "RV": render_payment_receipt_pdf, "CN": render_credit_note_pdf,
+             "PO": render_purchase_order_pdf}

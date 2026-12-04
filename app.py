@@ -1307,7 +1307,8 @@ def _brand_matches(rec, brand):
     return b == brand if b else brand == engine.DEFAULT_BRAND
 
 FOLDER_KEYS = {"INV": "inv_folder", "DO": "do_folder", "QTN2": "qtn2_folder", "PI": "pi_folder",
-               "RV": "rv_folder", "CN": "cn_folder", "CAT": "catalogue_folder", "EXP": "expense_folder"}
+               "RV": "rv_folder", "CN": "cn_folder", "CAT": "catalogue_folder", "EXP": "expense_folder",
+               "PO": "po_folder"}
 
 # Cloud-first document storage — per explicit request: "now we have
 # cloudflare connected so this all can be combined in 1 and just make
@@ -6669,6 +6670,11 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 #qtn2-statusseg-top button.on[data-s=Sent]{background:var(--info);color:#fff}
 #qtn2-statusseg-top button.on[data-s=Approved]{background:var(--success);color:#fff}
 #qtn2-statusseg-top button.on[data-s=Revised]{background:var(--warning);color:#fff}
+/* Purchase Order statuses (same segmented control, different set — see PO_STATUSES) */
+.statuspill.Pending-Approval{background:var(--warning-bg);color:var(--warning)}
+.statuspill.Received{background:var(--success-bg);color:var(--success)}
+#qtn2-statusseg-top button.on[data-s="Pending Approval"]{background:var(--warning);color:#fff}
+#qtn2-statusseg-top button.on[data-s=Received]{background:var(--success);color:#fff}
 .substeps{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .substep{border:1px solid var(--line);border-radius:8px;padding:7px 11px;font-size:11.5px;display:flex;align-items:center;gap:6px;background:var(--surface-2)}
 .substep b{font-weight:700}
@@ -7049,6 +7055,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    <button class=nav id=n-qtn2 onclick="openDocType('QTN2')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12.5 2H4a2 2 0 0 0-2 2v8.5a2 2 0 0 0 .59 1.41l9.5 9.5a2 2 0 0 0 2.82 0l7.5-7.5a2 2 0 0 0 0-2.82l-9.5-9.5A2 2 0 0 0 12.5 2Z"/><circle cx=7.5 cy=7.5 r=1.5 /></svg><span class=navlabel>Quotation</span></button>
    <button class=nav id=n-inv onclick="openDocType('INV')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/></svg><span class=navlabel>Tax Invoice</span></button>
    <button class=nav id=n-do onclick="openDocType('DO')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg><span class=navlabel>Delivery Order</span></button>
+   <button class=nav id=n-po onclick="openDocType('PO')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg><span class=navlabel>Purchase Order</span></button>
    <button class=nav id=n-exp onclick="openDocType('EXP')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M5 3h14a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2-3-2V4a1 1 0 0 1 1-1Z"/><path d="M8 8h8M8 12h5"/></svg><span class=navlabel>Expense Report</span></button>
    <button class="nav hide" id=n-catbuild onclick="openDocType('CAT')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M9 15h6M9 11h3"/></svg><span class=navlabel>Sololuce Datasheets</span></button>
    <button class="nav hide" id=n-fullcatalog onclick="launcherGoFullCatalog()"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg><span class=navlabel>Full Catalog</span></button>
@@ -7129,6 +7136,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <button class=launchertile onclick="launcherGoDoc('QTN2')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12.5 2H4a2 2 0 0 0-2 2v8.5a2 2 0 0 0 .59 1.41l9.5 9.5a2 2 0 0 0 2.82 0l7.5-7.5a2 2 0 0 0 0-2.82l-9.5-9.5A2 2 0 0 0 12.5 2Z"/><circle cx=7.5 cy=7.5 r=1.5 /></svg></span><span>Quotation</span></button>
       <button class=launchertile onclick="launcherGoDoc('INV')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="m9 15 2 2 4-4"/></svg></span><span>Tax Invoice</span></button>
       <button class=launchertile onclick="launcherGoDoc('DO')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></svg></span><span>Delivery Order</span></button>
+      <button class=launchertile onclick="launcherGoDoc('PO')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span><span>Purchase Order</span></button>
       <button class=launchertile onclick="launcherGoDoc('EXP')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M5 3h14a1 1 0 0 1 1 1v17l-3-2-3 2-3-2-3 2-3-2V4a1 1 0 0 1 1-1Z"/><path d="M8 8h8M8 12h5"/></svg></span><span>Expense Report</span></button>
     </div>
     <div class=fmtitle>Sololuce</div>
@@ -7581,8 +7589,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         </div>
       </div>
 
-      <div class=card id=clientcard><div class=ch>Client / Company <button class="btn" id=clientpickerbtn style="padding:4px 9px;font-size:12px" onclick="openClientPicker(event)">👤 Client…</button></div><div class=cb>
-        <div class=f><label>Company (made for)</label>
+      <div class=card id=clientcard><div class=ch><span id=clientcardtitle>Client / Company</span> <button class="btn" id=clientpickerbtn style="padding:4px 9px;font-size:12px" onclick="openClientPicker(event)">👤 Client…</button></div><div class=cb>
+        <div class=f><label id=companylabel>Company (made for)</label>
           <input id=company list=clients oninput="onCompany();schedulePreview()" placeholder="e.g. Resinal Developments">
           <div id=company-rich class="richbox hide" contenteditable data-placeholder="e.g. Resinal Developments" oninput="onCompany();schedulePreview()"></div>
           <datalist id=clients></datalist>
@@ -7652,6 +7660,12 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         </div>
       </div></div>
 
+      <div class="card hide" id=po-terms-card><div class=ch>Terms &amp; Instructions</div><div class=cb>
+        <div class=f><label>Delivery</label><input id=po-terms-delivery oninput=schedulePreview()></div>
+        <div class=f><label>Payment</label><input id=po-terms-payment oninput=schedulePreview()></div>
+        <div class=f><label>Note</label><input id=po-terms-note oninput=schedulePreview()></div>
+      </div></div>
+
       <div style="display:flex;gap:8px">
         <button class=btn style="flex:0 0 auto" onclick="saveDraftFromForm()" title="Save your progress without generating the final document">Save as Draft</button>
         <button class="btn dark" style="flex:1" id=genbtn onclick=onGenerateClick()>Generate Excel + PDF</button>
@@ -7692,6 +7706,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <button data-t=QTN2 onclick="setAllDocsType('QTN2')">Quotation</button>
       <button data-t=INV onclick="setAllDocsType('INV')">Tax Invoice</button>
       <button data-t=DO onclick="setAllDocsType('DO')">Delivery Order</button>
+      <button data-t=PO onclick="setAllDocsType('PO')">Purchase Order</button>
       <button data-t=CAT onclick="setAllDocsType('CAT')">Sololuce Datasheet</button>
       <button data-t=EXP onclick="setAllDocsType('EXP')">Expense Report</button>
       <button data-t=DRAFTS onclick="setAllDocsType('DRAFTS')">Drafts</button>
@@ -8569,7 +8584,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 </div>
 <div class="clientmodal hide" id=statusgatemodal>
   <div class=clientmodalbox style="max-width:420px">
-    <div class=clientmodalbar><b>Confirm Quotation Status</b><button class=btn onclick=closeStatusGate()>Close ✕</button></div>
+    <div class=clientmodalbar><b id=statusgatetitle>Confirm Quotation Status</b><button class=btn onclick=closeStatusGate()>Close ✕</button></div>
     <div class=clientmodalbody id=statusgatebody></div>
   </div>
 </div>
@@ -8762,7 +8777,7 @@ let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, hoverTime
 // kept next to TYPE/items/EDITING here since it's the same category of
 // "what document(s) are currently being worked on" state, just multiplied
 // by up to 10 instead of assumed singular.
-let DOC_TABS={QTN2:[],INV:[],DO:[],CAT:[],EXP:[]}, ACTIVE_TAB={QTN2:0,INV:0,DO:0,CAT:0,EXP:0};
+let DOC_TABS={QTN2:[],INV:[],DO:[],PO:[],CAT:[],EXP:[]}, ACTIVE_TAB={QTN2:0,INV:0,DO:0,PO:0,CAT:0,EXP:0};
 // Index of the tab that should play its .entering open-animation on the
 // VERY NEXT renderDocTabs() call, then null itself out — set by
 // openNewDocTab()/loadDraft() right before they trigger that render, so a
@@ -9306,7 +9321,7 @@ syncThemeIcon();
 // toggles, so the split is purely navigational. DOC_VIEWS is the single
 // place the type<->view mapping lives; view() and openDocType() both read
 // it rather than hardcoding the list twice.
-const DOC_VIEWS={QTN2:'qtn2',INV:'inv',DO:'do',EXP:'exp',CAT:'catbuild'};
+const DOC_VIEWS={QTN2:'qtn2',INV:'inv',DO:'do',PO:'po',EXP:'exp',CAT:'catbuild'};
 const DOC_VIEW_LIST=Object.values(DOC_VIEWS);
 function view(v){
   // Defense in depth for a restricted user — the corresponding nav
@@ -10507,6 +10522,7 @@ const HEAD={
  INV:[['number','INV Number'],['date','Date','date'],['qtn_number','QTN Number'],['lpo_number','LPO Number'],['project','Project'],['type','Type']],
  DO:[['number','DO No'],['date','Date','date'],['project','Project'],['lpo_number','LPO no']],
  QTN2:[['number','QTN Number'],['rev','Rev','0'],['date','Date','date'],['project','Project'],['area','Area']],
+ PO:[['number','PO Number'],['date','Date','date'],['required_by','Required By','date'],['project','Project']],
  CAT:[['number','Sheet No.','0'],['date','Date','date']],
  EXP:[['number','Report No.','0'],['date','Date','date'],['period_from','Period From (auto)','date','readonly'],['period_to','Period To (auto)','date','readonly']],
 };
@@ -10514,10 +10530,11 @@ const COLS={
  INV:[['photo','Photo'],['description','Item Description'],['unit','Unit','PCS'],['qty','Qty'],['price','Price']],
  DO:[['photo','Photo'],['description','Item Description'],['unit','Unit','PCS'],['lpo_qty','LPO Qty'],['prev_delivery','Prev. Delivery'],['delivered','Delivered']],
  QTN2:[['type','Type'],['photo','Photo'],['description','Item Description'],['unit','Unit','PCS'],['qty','Qty'],['price','Price']],
+ PO:[['description','Item Description'],['unit','Unit','PCS'],['qty','Qty'],['price','Unit Price']],
  CAT:[],
  EXP:[],
 };
-const LABEL={INV:'Tax Invoice',DO:'Delivery Order',QTN2:'Quotation',PI:'Proforma Invoice',RV:'Payment Receipt',CN:'Credit Note',CAT:'Sololuce Datasheet',EXP:'Expense Report'};
+const LABEL={INV:'Tax Invoice',DO:'Delivery Order',QTN2:'Quotation',PO:'Purchase Order',PI:'Proforma Invoice',RV:'Payment Receipt',CN:'Credit Note',CAT:'Sololuce Datasheet',EXP:'Expense Report'};
 
 // PI/RV/CN (Proforma Invoice, Payment Receipt, Credit Note) are
 // HTML_DOC_TYPEs (PDF-only, pixel-fidelity pipeline — see
@@ -10526,13 +10543,19 @@ const LABEL={INV:'Tax Invoice',DO:'Delivery Order',QTN2:'Quotation',PI:'Proforma
 // "Generate ▾" menu on a Quotation/Proforma Invoice/Delivery Order/Tax
 // Invoice row (see openQtnGenMenu/runRowGenerate) — no "start a blank one"
 // sidebar entry yet.
-const HTML_DOC_TYPES=['QTN2','CAT','EXP','PI','RV','CN'];
+const HTML_DOC_TYPES=['QTN2','CAT','EXP','PI','RV','CN','PO'];
 // Of those, only QTN2/CAT/EXP have a real edit FORM (HEAD/COLS entries or
 // a dedicated populate*Form()) — PI/RV/CN have neither, so routing them
 // through openDoc() would crash on HEAD[TYPE] being undefined. See the
 // isEditableHtmlDocType comment on the All Docs row actions below.
-const EDITABLE_HTML_DOC_TYPES=['QTN2','CAT','EXP'];
-const VISIBLE_TYPES=['QTN2','INV','DO','CAT','EXP'];
+const EDITABLE_HTML_DOC_TYPES=['QTN2','CAT','EXP','PO'];
+const VISIBLE_TYPES=['QTN2','INV','DO','PO','CAT','EXP'];
+// Purchase Order (PO) is built exactly like the Quotation: rich-text
+// supplier/description boxes, a status bar, the same sidecar fields
+// (collectQtn2Extra) — so every "is this the Quotation form?" check that
+// is about the FORM, not about Quotation-only workflow (Approved →
+// auto DO+INV, its Terms & Conditions builder), goes through this.
+function isQtnLike(t){t=t||TYPE;return t==='QTN2'||t==='PO'}
 function startNewDocument(){setType(VISIBLE_TYPES.includes(TYPE)?TYPE:'QTN2')}
 // Which document type the form is currently showing. Each type is its own
 // sidebar entry (see DOC_VIEWS/openDocType) — the rail highlight is handled
@@ -10547,10 +10570,14 @@ function setType(t,silent){TYPE=t;
   $('clientcard').classList.toggle('hide',isCat||isExp);
   $('itemscard').classList.toggle('hide',isCat||isExp);
   $('discvat-card').classList.toggle('hide',t==='DO'||isCat||isExp);
-  $('qtn2-statusseg-top').classList.toggle('hide',t!=='QTN2');
+  $('qtn2-statusseg-top').classList.toggle('hide',!isQtnLike(t));
+  renderStatusSeg(t);
   $('qtn2-terms-card').classList.toggle('hide',t!=='QTN2');
-  $('company').classList.toggle('hide',t==='QTN2');
-  $('company-rich').classList.toggle('hide',t!=='QTN2');
+  $('po-terms-card').classList.toggle('hide',t!=='PO');
+  $('company').classList.toggle('hide',isQtnLike(t));
+  $('company-rich').classList.toggle('hide',!isQtnLike(t));
+  $('clientcardtitle').textContent=t==='PO'?'Supplier':'Client / Company';
+  $('companylabel').textContent=t==='PO'?'Supplier (ordering from)':'Company (made for)';
   const htmlOnly=HTML_DOC_TYPES.includes(t);
   $('genbtn').textContent=htmlOnly?'Generate PDF':'Generate Excel + PDF';
   $('gencaption').textContent=htmlOnly
@@ -10576,7 +10603,7 @@ function resetGenericDocForm(t){
   items=[{}];SELECTED_ITEMS.clear();renderItems();onCompany();nextNumber(true);resetDiscVat();
   setCompanyVal('');$('customer_attn').innerHTML='';$('customer_address').innerHTML='';
   $('customer_pobox').value='';$('customer_city').value='';setCountryValue('customer','');
-  setQtn2Status('Draft');resetTerms();
+  setQtn2Status('Draft');resetTerms();resetPoTerms();
   if(t==='CAT')resetCatForm();
   if(t==='EXP')resetExpForm();
 }
@@ -10620,7 +10647,7 @@ function resetCatForm(){
   CAT_IMG={main:catImgDefaultForSlot('main'),lifestyle:catImgDefaultForSlot('lifestyle'),diagram:catImgDefaultForSlot('diagram'),extra1:catImgDefaultForSlot('extra1'),extra2:catImgDefaultForSlot('extra2'),extra3:catImgDefaultForSlot('extra3')};
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatOrdTable();renderCatImages()}
 function renderHead(){
-  const isQtn2=TYPE==='QTN2';
+  const isQtn2=isQtnLike();
   $('headfields').innerHTML='<div class=g2>'+HEAD[TYPE].map(f=>{
     if(isQtn2&&(f[0]==='project'||f[0]==='area')){
       return `<div class=f><label>${f[1]}</label><div id="h-${f[0]}" class=richbox contenteditable data-placeholder="e.g. ${f[1]}" oninput="schedulePreview()"></div></div>`}
@@ -10660,6 +10687,21 @@ function collectDiscVat(){
   if($('vat-on').checked){const p=parsePctOrFixed($('vat-value').value);vat={enabled:true,mode:p.mode,value:p.value}}
   return{discount,vat}}
 let qtn2Status='Draft';
+// Each Quotation-like type has its own status set; the one segmented
+// control (#qtn2-statusseg-top) is re-rendered for whichever is showing.
+const QTN2_STATUS_LIST=['Draft','Sent','Approved','Revised','None'];
+const PO_STATUS_LIST=['Draft','Pending Approval','Approved','Sent','Received','None'];
+function statusListFor(t){return (t||TYPE)==='PO'?PO_STATUS_LIST:QTN2_STATUS_LIST}
+function renderStatusSeg(t){
+  const seg=document.querySelector('#qtn2-statusseg-top .seg');if(!seg)return;
+  seg.innerHTML=statusListFor(t).map(s=>'<button data-s="'+s+'" class="'+(s===qtn2Status?'on':'')+'" onclick="setQtn2Status(\''+s+'\')">'+s+'</button>').join('');
+  if(!statusListFor(t).includes(qtn2Status))qtn2Status='Draft';
+  seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.s===qtn2Status))}
+const PO_TERMS_DEFAULT={delivery:'To site as per address above, on or before required date.',
+  payment:'30 days from receipt of a valid tax invoice.',
+  note:'Supply strictly as per specification; substitutes require prior approval.'};
+function resetPoTerms(t){t=t||PO_TERMS_DEFAULT;['delivery','payment','note'].forEach(k=>{$('po-terms-'+k).value=t[k]??PO_TERMS_DEFAULT[k]})}
+function collectPoTerms(){const o={};['delivery','payment','note'].forEach(k=>{o[k]=$('po-terms-'+k).value.trim()});return o}
 function setQtn2Status(s){qtn2Status=s;document.querySelectorAll('#qtn2-statusseg-top button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));schedulePreview()}
 function composedCustomerAddress(){
   const base=richText($('customer_address'));
@@ -10767,7 +10809,7 @@ function itemCardHtml(it,i,cols,hasType){
 
   const typeHtml=hasType?'<input class=itcardtype placeholder=Type value="'+escHtml(it.type??'')+'" oninput="upd('+i+',\'type\',this.value)">':'';
 
-  const descHtml=TYPE==='QTN2'
+  const descHtml=isQtnLike()
     ?'<div class="richbox itcarddesc" contenteditable data-placeholder="Item description" oninput="upd('+i+',\'description\',this.innerHTML)" onblur="matchPhotoForItem('+i+');matchDatasheetsForItem('+i+')">'+(it.description||'')+'</div>'
     :'<textarea class=itcarddesc oninput="upd('+i+',\'description\',this.value)" onblur="matchPhotoForItem('+i+');matchDatasheetsForItem('+i+')">'+escHtml(it.description)+'</textarea>';
 
@@ -15543,7 +15585,7 @@ async function loadCfg(){await fetch('/api/config').then(r=>r.json());
   nextNumber();onCompany()}
 async function nextNumber(force){const r=await fetch('/api/next-number?type='+TYPE).then(r=>r.json());const el=$('h-number');if(el&&(force||!el.value))el.value=String(r.next).padStart(4,'0')}
 
-function companyVal(){return TYPE==='QTN2'?richText($('company-rich')):$('company').value.trim()}
+function companyVal(){return isQtnLike()?richText($('company-rich')):$('company').value.trim()}
 function setCompanyVal(v){$('company').value=v;$('company-rich').textContent=v}
 // Company is the link between Build and the Clients database: typing or
 // picking a name that exactly matches a saved client (case-insensitive)
@@ -15833,7 +15875,8 @@ async function runPreviewNow(){
   const data={doc_type:TYPE,items:items.filter(x=>x.description),company:companyVal()};
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
-  if(TYPE==='QTN2')Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(TYPE==='PO')data.po_terms=collectPoTerms();
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   let r;
@@ -16019,7 +16062,8 @@ function collectDocData(){
   // it — not a design choice to skip null fields here.
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
-  if(TYPE==='QTN2')Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(TYPE==='PO')data.po_terms=collectPoTerms();
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   return data}
@@ -16312,13 +16356,14 @@ function populateGenericDocForm(doc_type,data){
   SELECTED_ITEMS.clear();
   renderItems();onCompany();
   items.forEach((it,i)=>{if(!it.photo)matchPhotoForItem(i);matchDatasheetsForItem(i)});
-  if(doc_type==='QTN2'){
+  if(isQtnLike(doc_type)){
     $('customer_attn').innerHTML=data.customer_attn||'';
     $('customer_address').innerHTML=data.customer_address_raw||'';
     $('customer_pobox').value=data.customer_po_box||'';
     $('customer_city').value=data.customer_city||'';
     setCountryValue('customer',data.customer_country||'');
     setQtn2Status(data.status||'Draft');
+    if(doc_type==='PO')resetPoTerms(data.po_terms);
     const tui=data.terms_ui||{};
     renderTermsDeliveryDefault();
     if(tui.delivery)$('terms-delivery-wrap').innerHTML=termsDeliverySelectHtml(tui.delivery);
@@ -16534,24 +16579,30 @@ function exitEditMode(){
   setType('QTN2')}
 function onGenerateClick(){
   if(EDIT_MODE){requestSave();return}
-  if(TYPE==='QTN2'){openStatusGate();return}
+  if(isQtnLike()){openStatusGate();return}
   generate()}
 // ---------------------------------------------------------------- mandatory status confirmation before generating a Quotation (New Design)
 const QTN2_STATUSES=[['Draft','Still being worked on'],['Sent','Sent to the client, awaiting response'],
   ['Approved','Client has approved — ready to deliver'],['Revised','Client requested changes'],
   ['None','No status tracking needed']];
-const STATUS_COLOR={Draft:'var(--muted)',Sent:'var(--info)',Approved:'var(--success)',Revised:'var(--warning)',None:'var(--border)'};
+const PO_STATUSES=[['Draft','Still being worked on'],['Pending Approval','Waiting for internal approval before it goes out'],
+  ['Approved','Approved internally — ready to send to the supplier'],['Sent','Sent to the supplier'],
+  ['Received','Goods received from the supplier'],['None','No status tracking needed']];
+const STATUS_COLOR={Draft:'var(--muted)',Sent:'var(--info)',Approved:'var(--success)',Revised:'var(--warning)','Pending Approval':'var(--warning)',Received:'var(--success)',None:'var(--border)'};
 function openStatusGate(){
+  $('statusgatetitle').textContent='Confirm '+LABEL[TYPE]+' Status';
   $('statusgatebody').innerHTML=
-    '<p class=muted style="font-size:12.5px;margin:0 0 12px">Confirm this quotation\'s status before generating — approving it offers to auto-generate the Delivery Order and Invoice too.</p>'+
-    QTN2_STATUSES.map(([s,desc])=>
+    (TYPE==='PO'
+      ?'<p class=muted style="font-size:12.5px;margin:0 0 12px">Confirm this purchase order\'s status before generating.</p>'
+      :'<p class=muted style="font-size:12.5px;margin:0 0 12px">Confirm this quotation\'s status before generating — approving it offers to auto-generate the Delivery Order and Invoice too.</p>')+
+    (TYPE==='PO'?PO_STATUSES:QTN2_STATUSES).map(([s,desc])=>
       '<button type=button class="btn'+(s===qtn2Status?' dark':'')+'" style="width:100%;text-align:left;margin-bottom:7px;display:block;padding:10px 12px;border-left:4px solid '+STATUS_COLOR[s]+'" onclick="confirmStatusGate(\''+s+'\')"><b>'+s+'</b><br><span class="muted" style="font-size:11px;font-weight:400">'+desc+'</span></button>'
     ).join('');
   $('statusgatemodal').classList.remove('hide')}
 function closeStatusGate(){$('statusgatemodal').classList.add('hide')}
 async function confirmStatusGate(status){
   setQtn2Status(status);
-  if(status==='Approved'){openApprovedPrompt();return}
+  if(status==='Approved'&&TYPE==='QTN2'){openApprovedPrompt();return}
   closeStatusGate();
   await generate()}
 function openApprovedPrompt(){
@@ -16833,7 +16884,7 @@ function insertProductBuilderDescription(){
   // breaks); every other type is a plain <textarea> (a literal "\n" is
   // already a real line break there) — same distinction collectQtn2Extra/
   // renderItems already draw elsewhere in this file.
-  items[PB_ITEM].description=TYPE==='QTN2'?escHtml(text).replace(/\n/g,'<br>'):text;
+  items[PB_ITEM].description=isQtnLike()?escHtml(text).replace(/\n/g,'<br>'):text;
   renderItems();schedulePreview();
   closeProductBuilder();
   matchPhotoForItem(PB_ITEM);matchDatasheetsForItem(PB_ITEM);
@@ -16958,7 +17009,7 @@ function pickProduct(name,rel){
   // never clobber text the user already typed — only drop the product name
   // in as a starting point if the description is still blank
   if(!(items[i].description||'').replace(/<[^>]*>/g,'').trim()){
-    items[i].description=TYPE==='QTN2'?escHtml(name):name}
+    items[i].description=isQtnLike()?escHtml(name):name}
   renderItems();schedulePreview();
   openProductBuilder(i,rel,name)}
 
@@ -18330,7 +18381,7 @@ function renderList(){
       '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span><span class=mono style=width:70px>'+(r.number||'—')+'</span>'+
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
-      (r.status&&r.status!=='None'?'<span class="statuspill '+r.status+'">'+r.status+'</span>':'')+
+      (r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
       (r.in_progress?'<span class="pill inprogresspill">In Progress</span>':'')+
       attrib+
       '<span class=muted style=width:100px>'+r.date+'</span>'+

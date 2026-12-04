@@ -2212,3 +2212,27 @@ v1.1.101 → v1.1.102 changed 3 (`OfficeTool.exe`, `_internal/base_library.zip`,
 - The picks are saved on the item as `items[i].build` so Edit reopens them.
   `/api/match-datasheets` also matches app-made datasheets by product name
   (whole word), so blurring the description keeps the attachment.
+## Purchase Order (PO) — built like a Quotation (2026-12-04)
+
+New doc type `PO`, its own sidebar entry / Menu tile / All Docs filter,
+ported from the design handoff's `Purchase Order.dc.html`
+(`templates_html/purchase_order.html`, `html_engine.render_purchase_order_pdf`).
+It is an `HTML_DOC_TYPE` (PDF + JSON sidecar, editable again via All Docs →
+Edit) and reuses the Quotation form almost entirely: `isQtnLike(t)` (JS) is
+true for `QTN2` and `PO` and gates the rich-text company/description boxes,
+the status bar, `collectQtn2Extra()` and the sidecar restore. Quotation-only
+workflow stays `TYPE==='QTN2'`: the Approved → auto DO+INV prompt and the
+Terms & Conditions builder.
+
+- Client/Company card is relabelled **Supplier** for PO (same fields).
+- Header: PO Number, Date, Required By, Project. No Type/Photo columns.
+- Statuses (`PO_STATUS_LIST`): Draft, Pending Approval, Approved, Sent,
+  Received, None. The one segmented control `#qtn2-statusseg-top` is
+  re-rendered per type by `renderStatusSeg()`; Generate always goes through
+  the status-confirm modal, like quotations.
+- Terms & Instructions card (`#po-terms-card`): Delivery / Payment / Note
+  plain-text inputs, sent as `po_terms`; defaults are the design's own text
+  (`PO_TERMS_DEFAULT` in both JS and html_engine). Escaped server-side since
+  the Jinja env has autoescape off.
+- All Docs status pills now take a class with spaces replaced by `-`
+  (`.statuspill.Pending-Approval`).

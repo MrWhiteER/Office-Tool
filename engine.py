@@ -65,7 +65,7 @@ TYPE_LABEL = {
 # Invoice/Delivery Order/Tax Invoice row) — same pixel-fidelity
 # design-handoff pipeline as the others, just no dedicated sidebar "start
 # blank" entry yet.
-HTML_DOC_TYPES = {"QTN2", "CAT", "EXP", "PI", "RV", "CN"}
+HTML_DOC_TYPES = {"QTN2", "CAT", "EXP", "PI", "RV", "CN", "PO"}
 
 # INV/DO are NOT in HTML_DOC_TYPES — they keep their editable .xlsx (some
 # workflows/accounting depend on it existing), so every other xlsx-pipeline
