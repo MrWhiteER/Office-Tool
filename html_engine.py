@@ -1371,17 +1371,31 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
         rows.append(row)
     # "SAME" tag (Edy, 2026-12-04): one wattage can come in two sizes and one
     # size in two wattages; each pair is its own row, kept next to each
-    # other. A Power or Size value equal to the row right above it gets a
-    # small SAME tag, so the reader sees it's the same as the row above.
-    for r in range(1, len(rows)):
-        for pos, cell in enumerate(rows[r]):
-            key = _norm_spec_label(labels[cell["col_index"]])
-            if key != "power" and not key.startswith("size"):
-                continue
-            prev = rows[r - 1][pos]
-            cur = (cell["first"] + "\n" + "\n".join(cell["rest"])).strip()
-            if cur and cur == (prev["first"] + "\n" + "\n".join(prev["rest"])).strip():
-                cell["same"] = True
+    # other. A Power or Size value equal to a neighbouring cell gets a small
+    # SAME tag whose arrow points at that cell, picked automatically: the
+    # row above first, then the cell to the left; below/right only when the matching cell
+    # isn't already tagged. The tag goes on the copy only, so a pair never
+    # gets two tags.
+    def _txt(c):
+        return (c["first"] + "\n" + "\n".join(c["rest"])).strip()
+    tagged = set()
+    for dirs in ((("up", -1, 0), ("left", 0, -1)), (("down", 1, 0), ("right", 0, 1))):
+        for r in range(len(rows)):
+            for pos, cell in enumerate(rows[r]):
+                key = _norm_spec_label(labels[cell["col_index"]])
+                if (r, pos) in tagged or (key != "power" and not key.startswith("size")):
+                    continue
+                cur = _txt(cell)
+                if not cur:
+                    continue
+                for d, dr, dp in dirs:
+                    rr, pp = r + dr, pos + dp
+                    if 0 <= rr < len(rows) and 0 <= pp < len(rows[rr]) \
+                            and (rr, pp) not in tagged and _txt(rows[rr][pp]) == cur:
+                        cell["same"] = True
+                        cell["same_dir"] = d
+                        tagged.add((r, pos))
+                        break
     # The merged cell itself: one shared cell per merged column, spanning
     # every data row (grid-row in the template) — its own DISTINCT values
     # only (first-seen order, never repeated), since the whole point is

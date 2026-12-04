@@ -2260,8 +2260,11 @@ Terms & Conditions builder.
 - One wattage can come in two sizes and one size in two wattages. Each real
   pair is its own Ordering Table row, and Edy keeps the shared ones next to
   each other. `build_ordering_table` marks a Power or Size cell whose value
-  equals the row right above it (`cell.same`); the template prints a small
-  dark "SAME" tag after it. No merging, no new colors, Cut Out untagged
+  equals a neighbouring cell (`cell.same`) and picks the arrow automatically
+  (`cell.same_dir`): row above first, then the cell to the left, then
+  below/right only if that cell isn't already tagged. Only the copy gets
+  the tag. The template prints a small dark "SAME" tag with an SVG arrow
+  rotated to that direction. No merging, no new colors, Cut Out untagged
   (it follows Size, and the tag would wrap there). `CAT_LAYOUT_VERSION` 11.
 - Edy rejected merged cells, colored edges/frames, group shading, ditto
   marks, arrows, asterisks and numbered badges first; also "SAME AS 5W"
