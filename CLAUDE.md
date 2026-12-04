@@ -8,6 +8,17 @@ Electricals. Two generation pipelines coexist: Tax Invoice/Delivery Order
 the current-standard Quotation (code `QTN2`) is a pixel-fidelity HTML design
 rendered straight to PDF — see "Pixel-fidelity HTML document pipeline" below.
 
+## Skills for UI work
+
+`.claude/skills/` holds a subset of Edy's shared skills (copied from
+`MrWhiteER/claude-skills-sync`). Use them on any UI change in `app.py`:
+`emil-design-eng` for interaction polish, `review-animations` /
+`improve-animations` / `remove-animations` / `animation-performance` for
+motion, `fix-layout-shift` for jumping content, `break-ui` for worst-case
+data (long product names, empty fields) in forms and generated documents,
+`humanizer` for user-facing text, `ponytail` for keeping changes small.
+To refresh, copy the folders again from that repo.
+
 Run with `python app.py` (or via the preview tool's `launch.json`, already
 configured). Needs LibreOffice installed (used for all xlsx→PDF/PNG
 conversions), Pillow (for openpyxl image handling), PyMuPDF (`fitz`, for
