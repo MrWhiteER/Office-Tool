@@ -1858,6 +1858,35 @@ def render_datasheet_pdf(data, out_path, brand=None):
                 context[_left + "_label"] = context[_right + "_label"]
     if context["extra_top_merged"] and context["extra_photo_1"]:
         context["extra_top_row_active"] = True
+    # Vertical merges (Edy, 2026-12-04): Top Left + Bottom Left
+    # (extra_photo_1_vmerged) and Top Right + Bottom Right
+    # (extra_photo_2_vmerged) join into one tall zone that prints the TOP
+    # photo. They share zones with the side-by-side merges above, so they
+    # only apply while neither of those is on (the editor never saves both).
+    # photo_vcols: [left column, right column] for the template; empty =
+    # the usual two-row layout.
+    context["photo_vcols"] = []
+    vleft = bool(data.get("extra_photo_1_vmerged"))
+    vright = bool(data.get("extra_photo_2_vmerged"))
+    if (vleft or vright) and not (context["extra_top_merged"] or context["extra_bottom_merged"]):
+        def _cell(key, label_key=None):
+            return {"src": context[key], "mask": context[key + "_mask"],
+                    "x": context[key + "_x"], "y": context[key + "_y"],
+                    "zoom": context[key + "_zoom"],
+                    "placeholder": context[key + "_placeholder"],
+                    "label": context.get((label_key or key) + "_label", ""),
+                    "ax": context[key + "_mask_anchor_x"],
+                    "ay": context[key + "_mask_anchor_y"]}
+        for on, top, bottom in ((vleft, "extra_photo_1", "extra_photo_3"),
+                                (vright, "extra_photo_2", "dimension_diagram")):
+            # Same fallback as the side-by-side merge: an empty top zone
+            # prints the bottom one's photo instead of an empty box.
+            if on and not context[top] and context[bottom]:
+                for _suf in ("", "_zoom", "_x", "_y", "_mask", "_mask_anchor_x", "_mask_anchor_y"):
+                    context[top + _suf] = context[bottom + _suf]
+                if not context.get(top + "_label") and context.get(bottom + "_label"):
+                    context[top + "_label"] = context[bottom + "_label"]
+            context["photo_vcols"].append({"merged": on, "top": _cell(top), "bottom": _cell(bottom)})
     context.setdefault("logo_src", _brand_logo_data_uri(brand))
     out = render_pdf("sololuce_datasheet.html", context, out_path)
     if data.get("fit_one_page"):

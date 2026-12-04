@@ -940,7 +940,25 @@
            shrink, by comparing this column's own natural height against
            Application Photo's now-fixed one) drive both directions
            through the exact same mechanism instead of two different ones. -->
-      {% if extra_top_row_active %}
+      {% if photo_vcols %}
+      <!-- Vertical merges (photo_vcols, html_engine.py): the 2x2 photo area
+           as two columns. A merged column is one tall zone (the top photo);
+           an unmerged one keeps the usual top/bottom row sizing. Same total
+           height as the two-row layout below (106+8+159). -->
+      {% set vtop_reserve = photo_vcols[0].top.label or photo_vcols[1].top.label %}
+      <div id=rspt-vblock style="width:100%;flex:1 1 273px;min-height:0;margin-top:10px;display:flex;gap:8px;">
+        {% for col in photo_vcols %}
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;">
+          {% if col.merged %}
+          <div style="flex:1 1 0px;min-height:0;display:flex;"><div style="flex:1;min-width:0;">{{ photo_cell_captioned(col.top.src, col.top.mask, col.top.x, col.top.y, col.top.zoom, '', col.top.placeholder, col.top.label, col.top.ax, col.top.ay, reserve_caption=vtop_reserve) }}</div></div>
+          {% else %}
+          <div style="{% if photo_rows_split %}flex:{{ photo_rows_split }} 1 0px;{% else %}flex-grow:9999;flex-shrink:1;flex-basis:106px;max-height:220px;{% endif %}min-height:0;display:flex;"><div style="flex:1;min-width:0;">{{ photo_cell_captioned(col.top.src, col.top.mask, col.top.x, col.top.y, col.top.zoom, '', col.top.placeholder, col.top.label, col.top.ax, col.top.ay, reserve_caption=vtop_reserve) }}</div></div>
+          <div style="{% if photo_rows_split %}flex:{{ 100 - photo_rows_split }} 1 0px;{% else %}flex-grow:1;flex-shrink:9999;flex-basis:159px;{% endif %}min-height:0;display:flex;"><div style="flex:1;min-width:0;">{{ photo_cell_captioned(col.bottom.src, col.bottom.mask, col.bottom.x, col.bottom.y, col.bottom.zoom, '', col.bottom.placeholder, col.bottom.label, col.bottom.ax, col.bottom.ay) }}</div></div>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      {% elif extra_top_row_active %}
       <div style="width:100%;flex:1 1 auto;min-height:0;margin-top:10px;display:flex;flex-direction:column;gap:8px;">
         <!-- id + data-autosize: support for autoSizeTopRowToPicture() near
              </body> — explicit request: when Top Left+Top Right are merged
@@ -1439,7 +1457,7 @@
   }
   function alignRsptBottomRow(){
     var appPhoto=document.getElementById('app-photo-box');
-    var bottomRow=document.getElementById('rspt-bottom-row');
+    var bottomRow=document.getElementById('rspt-bottom-row')||document.getElementById('rspt-vblock');
     if(!appPhoto||!bottomRow)return;
     var currentH=bottomRow.getBoundingClientRect().height;
     var appBottom=appPhoto.getBoundingClientRect().bottom;

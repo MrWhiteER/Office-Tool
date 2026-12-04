@@ -2417,3 +2417,25 @@ saved as `data.po_mode='list'` in the sidecar, restored on Edit.
   the response carries `rev`/`new_revision`/`rel`, and the editor then keeps
   editing the new revision. A new INV revision replaces its older ledger
   entries (keeping a Paid flag) so income isn't counted twice.
+
+## Datasheet photos: join arrows, incl. tall joins (2026-12-04)
+
+- The Photos section's 2x2 zones (`.catzones` grid) have a round arrow
+  button between each pair of neighbours (`#cat-join-top/bottom/left/right`,
+  `toggleCatPhotoJoin`). Click joins the two zones, click again splits. The
+  old "Merge with Top/Bottom Right" checkboxes are gone; Auto-size/Custom
+  height only show while Top Left + Top Right are joined.
+- `CAT_PHOTO_JOINS` maps each join to its master zone and flag: top/bottom
+  are the existing side-by-side merges (`extra_photo_1_merged`,
+  `extra_photo_3_merged`, master = left); left/right are new tall joins
+  (`extra_photo_1_vmerged` = Top Left + Bottom Left, `extra_photo_2_vmerged`
+  = Top Right + Bottom Right, master = top). Side-by-side and tall joins
+  share zones, so turning one kind on splits the other kind
+  (`catNormalizePhotoJoins` on load; html_engine also ignores tall joins
+  while a side-by-side one is on). An empty master takes the partner's
+  photo (`catMoveJoinPhoto`, and the same fallback at print time).
+- Print: `html_engine` builds `photo_vcols` (left/right columns) when a tall
+  join is on, and the template renders `#rspt-vblock` (two columns, same
+  273px basis and row rules as the two-row layout). `alignRsptBottomRow`
+  trims `#rspt-vblock` when there's no `#rspt-bottom-row`.
+  `CAT_LAYOUT_VERSION` 13.

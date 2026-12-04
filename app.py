@@ -6456,6 +6456,20 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 .seg button.on{background:var(--card-bg);color:var(--ink);box-shadow:var(--shadow-sm)}
 .dvcb{display:flex;flex-direction:column;gap:10px}
 .dvrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.catzones{display:grid;grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr);grid-template-rows:auto 30px auto;align-items:start}
+#cat-zone-extra1{grid-row:1;grid-column:1}#cat-zone-extra2{grid-row:1;grid-column:3}#cat-zone-extra3{grid-row:3;grid-column:1}#cat-zone-diagram{grid-row:3;grid-column:3}
+.catzone{margin:0;padding:8px;border:1px dashed transparent;border-radius:10px;transition:border-color .2s,background-color .2s}
+.catzone.joined{border-color:var(--amber);background:var(--tint)}
+.catjoinnote{font-size:10.5px;margin:0;padding:8px 0}
+.catjoin{justify-self:center;align-self:center;width:26px;height:26px;padding:0;border-radius:50%;border:1px solid var(--line);background:var(--card-bg);color:var(--muted);display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background-color .16s,border-color .16s,color .16s,transform .16s cubic-bezier(.23,1,.32,1),opacity .16s}
+.catjoin[data-dir=h]{align-self:start;margin-top:32px}
+.catjoin svg{width:14px;height:14px;display:block}
+.catjoin[data-dir=v] svg{transform:rotate(90deg)}
+.catjoin.on{background:var(--amber);border-color:var(--amber);color:#fff}
+.catjoin.clash{opacity:.45}
+.catjoin:active{transform:scale(.92)}
+.catjoin:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+@media (hover:hover) and (pointer:fine){.catjoin:hover{border-color:var(--amber);color:var(--amber2);opacity:1}.catjoin.on:hover{background:var(--amber2);border-color:var(--amber2);color:#fff}}
 .dvcheck{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink);text-transform:none;letter-spacing:0;margin:0;cursor:pointer;white-space:nowrap}
 .dvcheck input[type=checkbox]{width:auto;accent-color:var(--amber);cursor:pointer}
 .dvseg button{padding:6px 11px;font-size:12px}
@@ -7657,87 +7671,40 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
              "why"; still the dimension_diagram field under the hood) now
              sits directly opposite Bottom Left, matching the print
              preview's own bottom row exactly. -->
-        <p class="muted hide cat-photos-info" style="font-size:11px;margin:0 0 10px">Laid out the same 2x2 shape as the printed page itself — Top Left/Top Right on top, Bottom Left/Bottom Right below. Each zone's gear icon opens its Placeholder checkbox and (where applicable) an optional print caption and Reserve toggle — Reserve keeps a Top Left/Top Right zone's space even before it has a photo; Merge combines a zone with its neighbor into one wide photo, using the left one's own upload.</p>
-        <div class=g2>
-          <div class=f>
+        <p class="muted hide cat-photos-info" style="font-size:11px;margin:0 0 10px">Laid out the same 2x2 shape as the printed page itself — Top Left/Top Right on top, Bottom Left/Bottom Right below. Each zone's gear icon opens its Placeholder checkbox and (where applicable) an optional print caption and Reserve toggle — Reserve keeps a Top Left/Top Right zone's space even before it has a photo. The arrows between zones join two neighbours into one wide or tall photo (click again to split); it uses the left or top zone's photo.</p>
+        <!-- 2x2 photo zones laid out like the printed page, with a join
+             arrow between each pair of neighbours (Edy, 2026-12-04): click
+             to join two zones into one wide or tall photo, click again to
+             split. toggleCatPhotoJoin / CAT_PHOTO_JOINS. -->
+        <div class=catzones>
+          <div class="f catzone" id=cat-zone-extra1>
             <label style="margin:0 0 4px;display:flex;align-items:center">Top Left<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('extra1',this)" title="Placeholder, caption &amp; reserve options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
             <div id=cat-img-extra1></div>
-            <!-- Merge lives on Top Left specifically (not a third, separate
-                 toggle) because Top Left's own photo/zoom/pan/mask become
-                 the single wide zone's content when merged — Top Right's
-                 own upload is simply unused while this is checked, per
-                 explicit request for a photo "which will be narrow but
-                 long" that a single square-ish zone can't show well. -->
-            <!-- white-space:normal overrides .dvcheck's own nowrap, scoped
-                 to just this label (not the class globally, which plenty
-                 of shorter checkboxes elsewhere still want kept on one
-                 line) — "Merge with Top/Bottom Right (wide)" is easily the
-                 longest label in this panel, and at a narrow window width
-                 nowrap text with nothing to wrap into was forcing the
-                 whole .g2 grid wider than its own container instead of
-                 letting the label itself break onto a 2nd line — see the
-                 .f/.g2 min-width:0/minmax(0,1fr) fix (that class's own
-                 comment) for the other half of this bug. -->
-            <label class=dvcheck style="font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);gap:3px;margin-top:4px;white-space:normal" title="Combine Top Left and Top Right into one wide zone, using Top Left's own photo — for a panoramic shot too wide/short to fit either square zone alone"><input type=checkbox id=cat-img-extra1-merged onchange="setCatImgMerged('extra1',this.checked)">Merge with Top Right (wide)</label>
-            <!-- Optional, only meaningful once Merge above is on and a
-                 photo's been added — explicit request: instead of the
-                 merged box always claiming its default height, size it to
-                 match the real photo's own shape, freeing up whatever
-                 that saves for Bottom Left/Bottom Right below (see
-                 autoSizeTopRowToPicture in the template for the actual
-                 mechanics). Left visible even when Merge is off (rather
-                 than hidden/disabled) so its own state isn't lost if the
-                 user unchecks Merge temporarily — same "don't discard a
-                 setting just because it's inactive right now" reasoning
-                 as Top Right's own upload staying in memory while merged. -->
-            <label class=dvcheck style="font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);gap:3px;margin-top:4px;white-space:normal" title="Once merged, size this zone's own box to match the real photo's shape instead of its default height — a naturally short/wide photo then takes up less vertical space, which flows down to make Bottom Left/Bottom Right bigger. No effect unless Merge above is also checked and a photo has been added."><input type=checkbox id=cat-img-extra1-autosize onchange="CAT_IMG.extra1.autosize=this.checked;schedulePreview()">Auto-size to picture (frees space below)</label>
-            <!-- Manual override on top of the automatic aspect-ratio-based
-                 height — explicit request: auto-size can only ever hug the
-                 uploaded PICTURE FILE's own outer pixel dimensions, not
-                 whatever's actually drawn inside it — a vendor spec-sheet
-                 screenshot with real white margin baked around the product
-                 renders auto-sizes to include that margin too (confirmed
-                 directly: measured the real generated PDF's own image vs.
-                 box geometry and found zero letterboxing — the box already
-                 hugs the file exactly; the "extra space" is IN the file).
-                 There's no way to detect that from pixel dimensions alone,
-                 so instead of trying to be cleverer about it automatically,
-                 this just hands the user a direct lever: type a height and
-                 it wins outright over the computed one (still clamped to
-                 the same 40–220px floor/ceiling the automatic value uses,
-                 for the same reason — a typo shouldn't be able to collapse
-                 or blow out this row). Blank/0 keeps pure automatic
-                 behavior, unchanged from before this existed. -->
+            <!-- Only for the side-by-side Top Left + Top Right merge: size
+                 the wide box to the picture (autoSizeTopRowToPicture in the
+                 template), or type a height. -->
+            <div id=cat-img-extra1-topmerge-opts class=hide>
+            <label class=dvcheck style="font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);gap:3px;margin-top:4px;white-space:normal" title="Size the joined box to the photo's own shape instead of its default height, so Bottom Left/Bottom Right get the space it frees."><input type=checkbox id=cat-img-extra1-autosize onchange="CAT_IMG.extra1.autosize=this.checked;schedulePreview()">Auto-size to picture (frees space below)</label>
             <label style="display:flex;align-items:center;gap:6px;margin-top:4px">
               <span style="font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);white-space:normal">Custom height (px)</span>
               <input type=number min=0 placeholder="auto" id=cat-img-extra1-autosize-h oninput="CAT_IMG.extra1.autosizeH=this.value?parseInt(this.value,10):0;schedulePreview()" style="width:64px;flex:0 0 auto">
             </label>
             </div>
-          <div class=f>
-            <label style="margin:0 0 4px;display:flex;align-items:center">Top Right<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('extra2',this)" title="Placeholder, caption &amp; reserve options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
-            <div id=cat-img-extra2></div></div>
-        </div>
-        <!-- Bottom Left and Bottom Right — neither has a Reserve checkbox
-             of its own (both always show, unlike Top Left/Top Right which
-             are optional), so unlike the row above there's no checkbox-
-             row-height mismatch to compensate for here at all: no
-             invisible spacer needed on either side now that Bottom Left
-             is paired with Bottom Right instead of sharing a row with Top
-             Left/Top Right (the old 3-column row's real reason for
-             needing one in the first place). -->
-        <div class=g2 style="margin-top:11px">
-          <div class=f>
-            <label style="margin:0 0 4px;display:flex;align-items:center">Bottom Left<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('extra3',this)" title="Placeholder & caption options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
-            <div id=cat-img-extra3></div>
-            <!-- Same merge pattern as Top Left/Top Right above (see that
-                 checkbox's own comment) — lives on Bottom Left specifically,
-                 using its own photo/zoom/pan/mask as the combined wide
-                 zone's content, Bottom Right's own upload simply
-                 unused while this is on. -->
-            <label class=dvcheck style="font-size:9.5px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);gap:3px;margin-top:4px;white-space:normal" title="Combine Bottom Left and Bottom Right into one wide zone, using Bottom Left's own photo — for a panoramic shot too wide/short to fit either square zone alone"><input type=checkbox id=cat-img-extra3-merged onchange="setCatImgMerged('extra3',this.checked)">Merge with Bottom Right (wide)</label>
           </div>
-          <div class=f>
-            <label style="margin:0 0 4px;display:flex;align-items:center">Bottom Right<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('diagram',this)" title="Placeholder & caption options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
+          <button type=button class=catjoin id=cat-join-top data-dir=h onclick="toggleCatPhotoJoin('top')" style="grid-row:1;grid-column:2"></button>
+          <div class="f catzone" id=cat-zone-extra2>
+            <label style="margin:0 0 4px;display:flex;align-items:center">Top Right<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('extra2',this)" title="Placeholder, caption &amp; reserve options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
+            <div id=cat-img-extra2></div>
+          </div>
+          <button type=button class=catjoin id=cat-join-left data-dir=v onclick="toggleCatPhotoJoin('left')" style="grid-row:2;grid-column:1"></button>
+          <button type=button class=catjoin id=cat-join-right data-dir=v onclick="toggleCatPhotoJoin('right')" style="grid-row:2;grid-column:3"></button>
+          <div class="f catzone" id=cat-zone-extra3>
+            <label style="margin:0 0 4px;display:flex;align-items:center">Bottom Left<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('extra3',this)" title="Placeholder &amp; caption options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
+            <div id=cat-img-extra3></div>
+          </div>
+          <button type=button class=catjoin id=cat-join-bottom data-dir=h onclick="toggleCatPhotoJoin('bottom')" style="grid-row:3;grid-column:2"></button>
+          <div class="f catzone" id=cat-zone-diagram>
+            <label style="margin:0 0 4px;display:flex;align-items:center">Bottom Right<button type=button class=btn onclick="event.stopPropagation();openZoneSettings('diagram',this)" title="Placeholder &amp; caption options" style="width:16px;height:16px;padding:0;border-radius:50%;font-size:9px;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:5px">⚙</button></label>
             <div id=cat-img-diagram></div>
           </div>
         </div>
@@ -12445,13 +12412,13 @@ function pickCatImage(slot){
       // placeholder checkbox back on, or reset where its mask sits — every
       // one of these is this slot's own setting, independent of whether
       // there's currently a photo in it).
-      CAT_IMG[slot]=catImgDefaultForSlot(slot,{src:reader.result,label:CAT_IMG[slot].label||'',show:CAT_IMG[slot].show||false,merged:CAT_IMG[slot].merged||false,autosize:CAT_IMG[slot].autosize||false,autosizeH:CAT_IMG[slot].autosizeH||0,placeholder:CAT_IMG[slot].placeholder,maskAnchorX:CAT_IMG[slot].maskAnchorX,maskAnchorY:CAT_IMG[slot].maskAnchorY});
+      CAT_IMG[slot]=catImgDefaultForSlot(slot,{src:reader.result,label:CAT_IMG[slot].label||'',show:CAT_IMG[slot].show||false,merged:CAT_IMG[slot].merged||false,vmerged:CAT_IMG[slot].vmerged||false,autosize:CAT_IMG[slot].autosize||false,autosizeH:CAT_IMG[slot].autosizeH||0,placeholder:CAT_IMG[slot].placeholder,maskAnchorX:CAT_IMG[slot].maskAnchorX,maskAnchorY:CAT_IMG[slot].maskAnchorY});
       renderCatImages();schedulePreview();
       openPhotoAdjust(slot)};
     reader.readAsDataURL(f);
     uploadPhotoWithDuplicateCheck(f,slot)};
   inp.click()}
-function removeCatImage(slot){CAT_IMG[slot]=catImgDefaultForSlot(slot,{label:CAT_IMG[slot].label||'',show:CAT_IMG[slot].show||false,merged:CAT_IMG[slot].merged||false,autosize:CAT_IMG[slot].autosize||false,autosizeH:CAT_IMG[slot].autosizeH||0,placeholder:CAT_IMG[slot].placeholder,maskAnchorX:CAT_IMG[slot].maskAnchorX,maskAnchorY:CAT_IMG[slot].maskAnchorY});renderCatImages();schedulePreview()}
+function removeCatImage(slot){CAT_IMG[slot]=catImgDefaultForSlot(slot,{label:CAT_IMG[slot].label||'',show:CAT_IMG[slot].show||false,merged:CAT_IMG[slot].merged||false,vmerged:CAT_IMG[slot].vmerged||false,autosize:CAT_IMG[slot].autosize||false,autosizeH:CAT_IMG[slot].autosizeH||0,placeholder:CAT_IMG[slot].placeholder,maskAnchorX:CAT_IMG[slot].maskAnchorX,maskAnchorY:CAT_IMG[slot].maskAnchorY});renderCatImages();schedulePreview()}
 
 // ---------------------------------------------------------------- Cloud upload + duplicate check
 // Per explicit request: every picture attached via pickCatImage() above
@@ -12602,7 +12569,7 @@ function selectCloudPhoto(key){
     const dataUrl=canvas.toDataURL('image/png');
     // Same "preserve everything except the photo itself" merge as
     // pickCatImage()'s own onload — see that function's comment.
-    CAT_IMG[slot]=catImgDefaultForSlot(slot,{src:dataUrl,label:CAT_IMG[slot].label||'',show:CAT_IMG[slot].show||false,merged:CAT_IMG[slot].merged||false,autosize:CAT_IMG[slot].autosize||false,autosizeH:CAT_IMG[slot].autosizeH||0,placeholder:CAT_IMG[slot].placeholder,maskAnchorX:CAT_IMG[slot].maskAnchorX,maskAnchorY:CAT_IMG[slot].maskAnchorY});
+    CAT_IMG[slot]=catImgDefaultForSlot(slot,{src:dataUrl,label:CAT_IMG[slot].label||'',show:CAT_IMG[slot].show||false,merged:CAT_IMG[slot].merged||false,vmerged:CAT_IMG[slot].vmerged||false,autosize:CAT_IMG[slot].autosize||false,autosizeH:CAT_IMG[slot].autosizeH||0,placeholder:CAT_IMG[slot].placeholder,maskAnchorX:CAT_IMG[slot].maskAnchorX,maskAnchorY:CAT_IMG[slot].maskAnchorY});
     closeCloudPhotoPicker();
     renderCatImages();schedulePreview();openPhotoAdjust(slot)};
   img.onerror=()=>{$('cloudphoto-status').textContent='Could not download that photo — try again.'};
@@ -12612,14 +12579,11 @@ function selectCloudPhoto(key){
 // (sololuce_datasheet.html always renders the frame, image or not), not
 // here in the input form.
 function renderCatImages(){
-  const mergedEl=$('cat-img-extra1-merged');
-  if(mergedEl)mergedEl.checked=!!CAT_IMG.extra1.merged;
+  renderCatPhotoJoins();
   const autosizeEl=$('cat-img-extra1-autosize');
   if(autosizeEl)autosizeEl.checked=!!CAT_IMG.extra1.autosize;
   const autosizeHEl=$('cat-img-extra1-autosize-h');
   if(autosizeHEl)autosizeHEl.value=CAT_IMG.extra1.autosizeH||'';
-  const mergedEl3=$('cat-img-extra3-merged');
-  if(mergedEl3)mergedEl3.checked=!!CAT_IMG.extra3.merged;
   ['main','lifestyle','diagram'].concat(CAT_IMG_EXTRA_SLOTS).forEach(slot=>{
     const el=$('cat-img-'+slot);if(!el)return;
     // label is the optional print CAPTION above this zone's own box (diagram
@@ -12643,15 +12607,12 @@ function renderCatImages(){
     // photo (if it already had one from before merging was turned on)
     // stays untouched in memory, just unused, so unchecking Merge later
     // brings it right back instead of losing the upload.
-    if(slot==='extra2'&&CAT_IMG.extra1.merged){
-      el.innerHTML='<p class="muted" style="font-size:10.5px;margin:0;padding:8px 0">Merged into Top Left\'s wide photo — uncheck Merge to use this zone on its own again.</p>';
-      return}
-    // Dimension Diagram's own picker, same story as Top Right's above —
-    // replaced by a note while Bottom Left's merge is on; its own photo (if
-    // any) stays untouched in memory, just unused, so unchecking Merge
-    // brings it right back.
-    if(slot==='diagram'&&CAT_IMG.extra3.merged){
-      el.innerHTML='<p class="muted" style="font-size:10.5px;margin:0;padding:8px 0">Merged into Bottom Left\'s wide photo — uncheck Merge to use this zone on its own again.</p>';
+    // A joined partner zone shows a note instead of its picker. Its own
+    // photo (if any) stays in memory, so splitting brings it back.
+    const into=catJoinedInto(slot);
+    if(into){
+      const m=CAT_PHOTO_JOINS[into].master;
+      el.innerHTML='<p class="muted catjoinnote">Joined with '+CAT_IMG_ZONE_NAME[m]+' into one '+(CAT_PHOTO_JOINS[into].kind==='h'?'wide':'tall')+' photo. Click the arrow to split.</p>';
       return}
     const has=!!CAT_IMG[slot].src;
     el.innerHTML=has
@@ -12863,19 +12824,70 @@ function catImgTitle(slot){
 // So when the left zone is empty, the right zone's photo (with its
 // zoom/pan/mask and caption) moves over into the left one; unmerging leaves
 // it on the left. A left zone that already has its own photo is untouched.
-const CAT_IMG_MERGE_PARTNER={extra1:'extra2',extra3:'diagram'};
-function catMoveMergePhoto(left){
-  const L=CAT_IMG[left],R=CAT_IMG[CAT_IMG_MERGE_PARTNER[left]];
-  if(!L||!R||!L.merged||L.src||!R.src)return false;
-  ['src','zoom','x','y','mask','maskAnchorX','maskAnchorY'].forEach(k=>{if(R[k]!==undefined)L[k]=R[k]});
-  if(!L.label&&R.label){L.label=R.label;R.label=''}
-  const right=CAT_IMG_MERGE_PARTNER[left];
-  CAT_IMG[right]=catImgDefaultForSlot(right,{label:R.label,show:!!R.show,placeholder:R.placeholder});
+// Photo joins (Edy, 2026-12-04): the arrows between the 4 zones. Each join
+// prints its MASTER zone's photo across both zones: Top Left + Top Right
+// and Bottom Left + Bottom Right wide (master = left), Top Left + Bottom
+// Left and Top Right + Bottom Right tall (master = top). Side-by-side and
+// tall joins share zones, so turning one kind on splits the other kind.
+// flag: the CAT_IMG key that stores it (merged / vmerged on the master).
+const CAT_PHOTO_JOINS={
+  top:{master:'extra1',partner:'extra2',flag:'merged',kind:'h',name:'Top Left + Top Right'},
+  bottom:{master:'extra3',partner:'diagram',flag:'merged',kind:'h',name:'Bottom Left + Bottom Right'},
+  left:{master:'extra1',partner:'extra3',flag:'vmerged',kind:'v',name:'Top Left + Bottom Left'},
+  right:{master:'extra2',partner:'diagram',flag:'vmerged',kind:'v',name:'Top Right + Bottom Right'}};
+function catJoinOn(key){const j=CAT_PHOTO_JOINS[key];return !!(CAT_IMG[j.master]&&CAT_IMG[j.master][j.flag])}
+function catSetJoin(key,on){const j=CAT_PHOTO_JOINS[key];CAT_IMG[j.master][j.flag]=!!on}
+// The zone a joined partner hands its space to, or null.
+function catJoinedInto(slot){
+  for(const k in CAT_PHOTO_JOINS){const j=CAT_PHOTO_JOINS[k];if(j.partner===slot&&catJoinOn(k))return k}
+  return null}
+// Older/hand-edited data could hold both kinds at once; side-by-side wins,
+// same as html_engine.render_datasheet.
+function catNormalizePhotoJoins(){
+  if(catJoinOn('top')||catJoinOn('bottom')){catSetJoin('left',false);catSetJoin('right',false)}}
+// A join prints the master's photo only. If the master is empty but the
+// partner has a photo, move it over (with zoom/pan/mask, and its caption
+// if the master has none) so nothing disappears. A master that already
+// has its own photo is never replaced; the partner's photo stays put.
+function catMoveJoinPhoto(key){
+  const j=CAT_PHOTO_JOINS[key];
+  const M=CAT_IMG[j.master],P=CAT_IMG[j.partner];
+  if(!M||!P||!catJoinOn(key)||M.src||!P.src)return false;
+  ['src','zoom','x','y','mask','maskAnchorX','maskAnchorY'].forEach(k=>{if(P[k]!==undefined)M[k]=P[k]});
+  if(!M.label&&P.label){M.label=P.label;P.label=''}
+  CAT_IMG[j.partner]=catImgDefaultForSlot(j.partner,{label:P.label,show:!!P.show,placeholder:P.placeholder,merged:!!P.merged,vmerged:!!P.vmerged});
   return true}
-function setCatImgMerged(left,on){
-  CAT_IMG[left].merged=!!on;
-  catMoveMergePhoto(left);
+function toggleCatPhotoJoin(key){
+  const j=CAT_PHOTO_JOINS[key];
+  const on=!catJoinOn(key);
+  if(on)Object.keys(CAT_PHOTO_JOINS).forEach(k=>{if(CAT_PHOTO_JOINS[k].kind!==j.kind)catSetJoin(k,false)});
+  catSetJoin(key,on);
+  if(on)catMoveJoinPhoto(key);
   renderCatImages();schedulePreview()}
+// Kept for anything still calling the old checkbox handler.
+function setCatImgMerged(left,on){
+  const key=left==='extra1'?'top':'bottom';
+  if(catJoinOn(key)!==!!on)toggleCatPhotoJoin(key)}
+const CAT_JOIN_ICON_JOIN='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h5M4.5 5.5 7 8l-2.5 2.5M14.5 8h-5M11.5 5.5 9 8l2.5 2.5"/></svg>';
+const CAT_JOIN_ICON_SPLIT='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M6 8H1.5M3.5 5.5 1 8l2.5 2.5M10 8h4.5M12.5 5.5 15 8l-2.5 2.5"/></svg>';
+function renderCatPhotoJoins(){
+  const anyH=catJoinOn('top')||catJoinOn('bottom'),anyV=catJoinOn('left')||catJoinOn('right');
+  Object.keys(CAT_PHOTO_JOINS).forEach(k=>{
+    const b=$('cat-join-'+k);if(!b)return;
+    const j=CAT_PHOTO_JOINS[k],on=catJoinOn(k);
+    const clash=!on&&(j.kind==='h'?anyV:anyH);
+    b.classList.toggle('on',on);
+    b.classList.toggle('clash',clash);
+    b.innerHTML=on?CAT_JOIN_ICON_SPLIT:CAT_JOIN_ICON_JOIN;
+    b.title=on?'Split '+j.name+' back into two photos'
+      :'Join '+j.name+' into one '+(j.kind==='h'?'wide':'tall')+' photo'+(clash?' (splits the '+(j.kind==='h'?'tall':'side-by-side')+' join)':'');
+    b.setAttribute('aria-pressed',on?'true':'false')});
+  ['extra1','extra2','extra3','diagram'].forEach(slot=>{
+    const z=$('cat-zone-'+slot);if(!z)return;
+    const joined=Object.keys(CAT_PHOTO_JOINS).some(k=>catJoinOn(k)&&(CAT_PHOTO_JOINS[k].master===slot||CAT_PHOTO_JOINS[k].partner===slot));
+    z.classList.toggle('joined',joined)});
+  const opts=$('cat-img-extra1-topmerge-opts');
+  if(opts)opts.classList.toggle('hide',!catJoinOn('top'))}
 let PHOTO_ADJUST_SLOT=null;
 function openPhotoAdjust(slot){
   if(!CAT_IMG[slot].src)return;
@@ -12919,6 +12931,9 @@ function openPhotoAdjust(slot){
   // zoom>1 creates overflow to pan through regardless of box aspect).
   const merged=(slot==='extra1'||slot==='extra3')&&!!CAT_IMG[slot].merged;
   let aspect=CAT_IMG_ASPECT[slot];
+  // Tall join (Top Left + Bottom Left / Top Right + Bottom Right): one
+  // column wide, both rows (106+8+159) tall.
+  if((slot==='extra1'||slot==='extra2')&&!!CAT_IMG[slot].vmerged&&!merged)aspect=280/273;
   if(merged){
     aspect=568/106;
     if(CAT_IMG[slot].autosize){
@@ -15265,8 +15280,8 @@ function collectCatData(){
     main_photo:CAT_IMG.main.src, main_photo_zoom:CAT_IMG.main.zoom, main_photo_x:CAT_IMG.main.x, main_photo_y:CAT_IMG.main.y, main_photo_mask:CAT_IMG.main.mask, main_photo_placeholder:CAT_IMG.main.placeholder!==false,
     lifestyle_photo:CAT_IMG.lifestyle.src, lifestyle_photo_zoom:CAT_IMG.lifestyle.zoom, lifestyle_photo_x:CAT_IMG.lifestyle.x, lifestyle_photo_y:CAT_IMG.lifestyle.y, lifestyle_photo_mask:CAT_IMG.lifestyle.mask, lifestyle_photo_placeholder:CAT_IMG.lifestyle.placeholder!==false,
     dimension_diagram:CAT_IMG.diagram.src, dimension_diagram_zoom:CAT_IMG.diagram.zoom, dimension_diagram_x:CAT_IMG.diagram.x, dimension_diagram_y:CAT_IMG.diagram.y, dimension_diagram_mask:CAT_IMG.diagram.mask, dimension_diagram_mask_anchor_x:CAT_IMG.diagram.maskAnchorX, dimension_diagram_mask_anchor_y:CAT_IMG.diagram.maskAnchorY, dimension_diagram_label:CAT_IMG.diagram.label, dimension_diagram_placeholder:CAT_IMG.diagram.placeholder!==false,
-    extra_photo_1:CAT_IMG.extra1.src, extra_photo_1_zoom:CAT_IMG.extra1.zoom, extra_photo_1_x:CAT_IMG.extra1.x, extra_photo_1_y:CAT_IMG.extra1.y, extra_photo_1_mask:CAT_IMG.extra1.mask, extra_photo_1_mask_anchor_x:CAT_IMG.extra1.maskAnchorX, extra_photo_1_mask_anchor_y:CAT_IMG.extra1.maskAnchorY, extra_photo_1_label:CAT_IMG.extra1.label, extra_photo_1_show:!!CAT_IMG.extra1.show, extra_photo_1_merged:!!CAT_IMG.extra1.merged, extra_photo_1_autosize:!!CAT_IMG.extra1.autosize, extra_photo_1_placeholder:CAT_IMG.extra1.placeholder!==false,
-    extra_photo_2:CAT_IMG.extra2.src, extra_photo_2_zoom:CAT_IMG.extra2.zoom, extra_photo_2_x:CAT_IMG.extra2.x, extra_photo_2_y:CAT_IMG.extra2.y, extra_photo_2_mask:CAT_IMG.extra2.mask, extra_photo_2_mask_anchor_x:CAT_IMG.extra2.maskAnchorX, extra_photo_2_mask_anchor_y:CAT_IMG.extra2.maskAnchorY, extra_photo_2_label:CAT_IMG.extra2.label, extra_photo_2_show:!!CAT_IMG.extra2.show, extra_photo_2_placeholder:CAT_IMG.extra2.placeholder!==false,
+    extra_photo_1:CAT_IMG.extra1.src, extra_photo_1_zoom:CAT_IMG.extra1.zoom, extra_photo_1_x:CAT_IMG.extra1.x, extra_photo_1_y:CAT_IMG.extra1.y, extra_photo_1_mask:CAT_IMG.extra1.mask, extra_photo_1_mask_anchor_x:CAT_IMG.extra1.maskAnchorX, extra_photo_1_mask_anchor_y:CAT_IMG.extra1.maskAnchorY, extra_photo_1_label:CAT_IMG.extra1.label, extra_photo_1_show:!!CAT_IMG.extra1.show, extra_photo_1_merged:!!CAT_IMG.extra1.merged, extra_photo_1_vmerged:!!CAT_IMG.extra1.vmerged, extra_photo_1_autosize:!!CAT_IMG.extra1.autosize, extra_photo_1_placeholder:CAT_IMG.extra1.placeholder!==false,
+    extra_photo_2:CAT_IMG.extra2.src, extra_photo_2_zoom:CAT_IMG.extra2.zoom, extra_photo_2_x:CAT_IMG.extra2.x, extra_photo_2_y:CAT_IMG.extra2.y, extra_photo_2_mask:CAT_IMG.extra2.mask, extra_photo_2_mask_anchor_x:CAT_IMG.extra2.maskAnchorX, extra_photo_2_mask_anchor_y:CAT_IMG.extra2.maskAnchorY, extra_photo_2_label:CAT_IMG.extra2.label, extra_photo_2_show:!!CAT_IMG.extra2.show, extra_photo_2_vmerged:!!CAT_IMG.extra2.vmerged, extra_photo_2_placeholder:CAT_IMG.extra2.placeholder!==false,
     extra_photo_3:CAT_IMG.extra3.src, extra_photo_3_zoom:CAT_IMG.extra3.zoom, extra_photo_3_x:CAT_IMG.extra3.x, extra_photo_3_y:CAT_IMG.extra3.y, extra_photo_3_mask:CAT_IMG.extra3.mask, extra_photo_3_mask_anchor_x:CAT_IMG.extra3.maskAnchorX, extra_photo_3_mask_anchor_y:CAT_IMG.extra3.maskAnchorY, extra_photo_3_label:CAT_IMG.extra3.label, extra_photo_3_merged:!!CAT_IMG.extra3.merged, extra_photo_3_placeholder:CAT_IMG.extra3.placeholder!==false,
     badges:CAT_BADGES.filter(b=>b.key),
     // Luminare Efficacy deliberately stays '\n'-joined here (the normal,
@@ -16773,11 +16788,11 @@ function populateCatForm(data){
     // openPhotoAdjust forcing it live.
     lifestyle:{src:data.lifestyle_photo||'',zoom:data.lifestyle_photo_zoom||1,x:data.lifestyle_photo_x??50,y:data.lifestyle_photo_y??50,mask:100,placeholder:data.lifestyle_photo_placeholder??true},
     diagram:{src:data.dimension_diagram||'',zoom:data.dimension_diagram_zoom||1,x:data.dimension_diagram_x??50,y:data.dimension_diagram_y??50,mask:data.dimension_diagram_mask??100,maskAnchorX:data.dimension_diagram_mask_anchor_x??100,maskAnchorY:data.dimension_diagram_mask_anchor_y??100,label:data.dimension_diagram_label||'',placeholder:data.dimension_diagram_placeholder??true},
-    extra1:{src:data.extra_photo_1||'',zoom:data.extra_photo_1_zoom||1,x:data.extra_photo_1_x??50,y:data.extra_photo_1_y??50,mask:data.extra_photo_1_mask??100,maskAnchorX:data.extra_photo_1_mask_anchor_x??100,maskAnchorY:data.extra_photo_1_mask_anchor_y??100,label:data.extra_photo_1_label||'',show:!!data.extra_photo_1_show,merged:!!data.extra_photo_1_merged,autosize:!!data.extra_photo_1_autosize,placeholder:data.extra_photo_1_placeholder??true},
-    extra2:{src:data.extra_photo_2||'',zoom:data.extra_photo_2_zoom||1,x:data.extra_photo_2_x??50,y:data.extra_photo_2_y??50,mask:data.extra_photo_2_mask??100,maskAnchorX:data.extra_photo_2_mask_anchor_x??100,maskAnchorY:data.extra_photo_2_mask_anchor_y??100,label:data.extra_photo_2_label||'',show:!!data.extra_photo_2_show,placeholder:data.extra_photo_2_placeholder??true},
+    extra1:{src:data.extra_photo_1||'',zoom:data.extra_photo_1_zoom||1,x:data.extra_photo_1_x??50,y:data.extra_photo_1_y??50,mask:data.extra_photo_1_mask??100,maskAnchorX:data.extra_photo_1_mask_anchor_x??100,maskAnchorY:data.extra_photo_1_mask_anchor_y??100,label:data.extra_photo_1_label||'',show:!!data.extra_photo_1_show,merged:!!data.extra_photo_1_merged,vmerged:!!data.extra_photo_1_vmerged,autosize:!!data.extra_photo_1_autosize,placeholder:data.extra_photo_1_placeholder??true},
+    extra2:{src:data.extra_photo_2||'',zoom:data.extra_photo_2_zoom||1,x:data.extra_photo_2_x??50,y:data.extra_photo_2_y??50,mask:data.extra_photo_2_mask??100,maskAnchorX:data.extra_photo_2_mask_anchor_x??100,maskAnchorY:data.extra_photo_2_mask_anchor_y??100,label:data.extra_photo_2_label||'',show:!!data.extra_photo_2_show,vmerged:!!data.extra_photo_2_vmerged,placeholder:data.extra_photo_2_placeholder??true},
     extra3:{src:data.extra_photo_3||'',zoom:data.extra_photo_3_zoom||1,x:data.extra_photo_3_x??50,y:data.extra_photo_3_y??50,mask:data.extra_photo_3_mask??100,maskAnchorX:data.extra_photo_3_mask_anchor_x??100,maskAnchorY:data.extra_photo_3_mask_anchor_y??100,label:data.extra_photo_3_label||'',merged:!!data.extra_photo_3_merged,placeholder:data.extra_photo_3_placeholder??true}
   };
-  catMoveMergePhoto('extra1');catMoveMergePhoto('extra3');
+  catNormalizePhotoJoins();Object.keys(CAT_PHOTO_JOINS).forEach(catMoveJoinPhoto);
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatOrdTable();renderCatImages()}
 function populateExpForm(data){
   // Mirrors collectExpData()'s shape — its own function rather than folding
@@ -19604,7 +19619,7 @@ threading.Thread(target=_accounts_sync_loop, daemon=True).start()
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 12  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04)
+CAT_LAYOUT_VERSION = 13  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
