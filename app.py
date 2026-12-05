@@ -6036,6 +6036,33 @@ def _preview_click_map(pdf_path, draft):
             out.append({"words": words, "imgs": imgs})
     return out
 
+# Live preview superseding (one preview panel per tool, see pvPanel in the
+# page script): each request carries X-Preview-Slot "<window id>:<tool>"
+# and an increasing X-Preview-Seq. A render still waiting in html_engine's
+# serial worker queue is skipped once that tool has a newer request, or
+# once the same window has asked for a different tool, so the preview on
+# screen never waits behind renders nobody will see.
+_PV_LOCK = threading.Lock()
+_PV_LATEST = {}   # slot -> newest seq
+_PV_ACTIVE = {}   # window id -> slot it asked for last
+
+def _pv_register(slot, seq):
+    if not slot or seq is None:
+        return None
+    win = slot.split(":", 1)[0]
+    with _PV_LOCK:
+        if seq > _PV_LATEST.get(slot, -1):
+            _PV_LATEST[slot] = seq
+        _PV_ACTIVE[win] = slot
+        if len(_PV_LATEST) > 500:
+            _PV_LATEST.clear(); _PV_LATEST[slot] = seq
+        if len(_PV_ACTIVE) > 200:
+            _PV_ACTIVE.clear(); _PV_ACTIVE[win] = slot
+    def superseded():
+        with _PV_LOCK:
+            return _PV_LATEST.get(slot, -1) > seq or _PV_ACTIVE.get(win) != slot
+    return superseded
+
 @app.post("/api/preview-draft")
 def api_preview_draft():
     """Render the Build form's current (unsaved) state as a live preview —
@@ -6051,6 +6078,19 @@ def api_preview_draft():
     dtype = data.get("doc_type", "QTN2").upper()
     if dtype not in engine.FILLERS and dtype not in engine.HTML_DOC_TYPES:
         return jsonify({"error": "Unknown type."}), 400
+    try:
+        seq = int(request.headers.get("X-Preview-Seq", ""))
+    except ValueError:
+        seq = None
+    skip = _pv_register(request.headers.get("X-Preview-Slot", "")[:120], seq)
+    if skip is not None and skip():
+        return jsonify({"superseded": True})
+    # The brand this window is showing. Reading config.json at render time
+    # used to give the previous profile's format right after a switch.
+    brand = (data.get("brand") or "").strip().upper()
+    lock = session.get("brand_lock") or []
+    if brand not in engine.BRANDS or (lock and brand not in lock):
+        brand = current_brand()
     draft = _shrink_photos_for_preview(dict(data))
     draft["number"] = data.get("number") or "0000"
     draft["date"] = data.get("date") or datetime.date.today().isoformat()
@@ -6059,6 +6099,7 @@ def api_preview_draft():
         draft["cat_ordering_default_widths"] = load_cfg().get("cat_ordering_default_widths", {})
     req_id = uuid.uuid4().hex
     req_dir = os.path.join(DRAFT_DIR, req_id)
+    html_engine.set_render_skip_check(skip)
     try:
         os.makedirs(req_dir, exist_ok=True)
         _cleanup_stale_drafts()
@@ -6070,11 +6111,11 @@ def api_preview_draft():
         # produces the new pixel-fidelity design, visibly disagreeing.
         if dtype in engine.HTML_DOC_TYPES or dtype in engine.HTML_PDF_DOC_TYPES:
             draft_pdf = os.path.join(req_dir, "draft.pdf")
-            html_engine.RENDERERS[dtype](draft, draft_pdf, brand=current_brand())
+            html_engine.RENDERERS[dtype](draft, draft_pdf, brand=brand)
             pdf = draft_pdf
         else:
             draft_xlsx = os.path.join(req_dir, "draft.xlsx")
-            engine.FILLERS[dtype](draft, draft_xlsx, brand=current_brand())
+            engine.FILLERS[dtype](draft, draft_xlsx, brand=brand)
             pdf = engine.to_pdf(draft_xlsx, req_dir)
         pages = engine.to_png_pages(pdf, req_dir, "draft")
         try:
@@ -6082,9 +6123,14 @@ def api_preview_draft():
         except Exception:
             click_map = None  # the clickable preview is a nice-to-have; never fail the render over it
         return jsonify({"ok": True, "pages": pages, "draft_id": req_id, "click_map": click_map})
+    except html_engine.RenderSuperseded:
+        shutil.rmtree(req_dir, ignore_errors=True)
+        return jsonify({"superseded": True})
     except Exception as e:
         shutil.rmtree(req_dir, ignore_errors=True)
         return jsonify({"error": str(e)}), 500
+    finally:
+        html_engine.set_render_skip_check(None)
 
 @app.get("/draft-preview")
 def draft_preview():
@@ -6953,7 +6999,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 @keyframes pvJump{0%,40%{box-shadow:0 0 0 3px var(--amber,#e0a030);border-color:var(--amber,#e0a030)}100%{box-shadow:0 0 0 0 transparent}}
 .pvrow{display:flex;gap:14px;align-items:flex-start;justify-content:safe center;width:100%}
 .pvpage{box-shadow:0 6px 18px rgba(0,0,0,.28);background:#fff;display:block;border-radius:2px;-webkit-user-drag:none;user-select:none;flex-shrink:0;min-width:0}
-.previewpane img#previewimg{max-width:100%;height:auto;box-shadow:0 8px 24px rgba(0,0,0,.35);background:#fff;margin:0 auto;display:block;-webkit-user-drag:none;user-select:none}
+.pvtool.hide{display:none}
+.previewpane img.pvimg{max-width:100%;height:auto;box-shadow:0 8px 24px rgba(0,0,0,.35);background:#fff;margin:0 auto;display:block;-webkit-user-drag:none;user-select:none}
 .previewpane.pan-ready{cursor:grab}
 .previewpane.panning{cursor:grabbing}
 .previewpane .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--border);text-align:center;padding:20px;font-size:13px}
@@ -8048,9 +8095,10 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         </div>
       </div>
       <div id=previewbox class=previewpane>
-        <div id=previewempty class=empty>Rendering live preview…</div>
-        <img id=previewimg class=hide>
-        <div id=previewpages class="pvpages hide"></div>
+        <!-- One preview panel per tool (Quotation, Invoice, DO, PO, Datasheet,
+             Expense...), created on first use by pvPanel(). Each keeps its own
+             pages, zoom, scroll and last render, so switching tools shows that
+             tool's own preview straight away instead of the previous tool's. -->
       </div>
     </div>
    </div>
@@ -9346,8 +9394,13 @@ async function setBrand(code){
   await fetch('/api/set-brand',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brand:code})});
   BRAND=code;applyBrandUI();
   const b=BRAND_LIST.find(x=>x.code===code);toast('Switched to '+(b?b.label:code));
-  if(!EDITING)nextNumber(true);
+  pvInvalidateAll();
+  if(!EDITING)await nextNumber(true).catch(()=>{});
   onCompany();
+  // Re-render the open tool's preview in the new profile's format right
+  // away (other tools re-render when you open them: their saved previews
+  // were made for the old brand and no longer match).
+  if(!$('v-build').classList.contains('hide')&&!EDIT_MODE)runPreview();
   if(!$('v-all').classList.contains('hide'))loadIndex();else loadClients();
   if(!$('v-settings').classList.contains('hide'))loadSettings()}
 function toast(m){$('toast').textContent=m;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),2000)}
@@ -10987,7 +11040,7 @@ function startNewDocument(){setType(VISIBLE_TYPES.includes(TYPE)?TYPE:'QTN2')}
 // Which document type the form is currently showing. Each type is its own
 // sidebar entry (see DOC_VIEWS/openDocType) — the rail highlight is handled
 // by view(), so this is purely about swapping the form's own cards.
-function setType(t,silent){TYPE=t;
+function setType(t,silent){TYPE=t;pvActivate(t);
   renderHead();
   const isCat=t==='CAT', isExp=t==='EXP';
   $('headcard').classList.toggle('hide',isCat);
@@ -16202,7 +16255,7 @@ async function onCompany(){const co=companyVal();$('histslot').innerHTML='';
 
 let previewImgToken=0;
 function setPreviewImage(src){
-  const img=$('previewimg'),empty=$('previewempty'),pages=$('previewpages');
+  const img=pvImg(),empty=pvEmpty(),pages=pvPagesEl();previewSig='';
   if(!img)return;
   const token=++previewImgToken;
   previewPages=0;pages.classList.add('hide');pages.innerHTML='';updatePvButtons();
@@ -16217,6 +16270,83 @@ function setPreviewImage(src){
   img.src=src}
 
 let previewPages=0, previewMode='double', previewModeAuto=true, previewZoom=100, previewCacheBust=0, previewDraftId='', previewFileRel='';
+// previewSig: fingerprint of the form data the panel is showing right now
+// ('' when it shows a Generated file, an error, or nothing yet).
+let previewSig='';
+// ---------------------------------------------------------------- one preview panel per tool
+// There used to be ONE preview panel shared by every tool. Switching tools
+// (or brand) left the old tool's pages on screen until a fresh render came
+// back, a slow render for the tool you'd just left could land on top of
+// the new one, and every switch re-rendered from scratch. Now each tool
+// (TYPE) has its own panel: its own DOM (pages stay loaded while hidden),
+// its own zoom/mode/scroll, its own request sequence and in-flight flag,
+// and a small cache of recent renders keyed by the form's fingerprint, so
+// going back to a tool or tab you didn't change shows instantly with no
+// render at all. The globals above always hold the ACTIVE tool's state;
+// pvActivate() swaps them in and out of PV_STATE on a tool switch.
+const PV_STATE={}, PV_SEQ={}, PV_INFLIGHT={}, PV_PENDING={}, PV_CACHE={};
+const PV_CLIENT=Math.random().toString(36).slice(2)+Date.now().toString(36);
+const PV_CACHE_MAX=8, PV_CACHE_MS=4*60*1000;  // server sweeps draft renders after 5 min
+let PV_CUR=null;
+function pvPanel(t){
+  t=t||TYPE;
+  let el=document.querySelector('#previewbox > .pvtool[data-t="'+t+'"]');
+  if(el)return el;
+  el=document.createElement('div');el.className='pvtool hide';el.dataset.t=t;
+  el.innerHTML='<div class=empty>Rendering live preview…</div><img class="pvimg hide"><div class="pvpages hide"></div>';
+  $('previewbox').appendChild(el);return el}
+function pvImg(t){return pvPanel(t).querySelector('img.pvimg')}
+function pvEmpty(t){return pvPanel(t).querySelector('.empty')}
+function pvPagesEl(t){return pvPanel(t).querySelector('.pvpages')}
+function pvSaveState(t){
+  const box=$('previewbox');
+  PV_STATE[t]={previewPages,previewMode,previewModeAuto,previewZoom,previewCacheBust,previewDraftId,previewFileRel,
+    previewFitMode,previewFitIndex,previewClickMap,previewSig,needsRender:false,
+    scrollTop:box?box.scrollTop:0,scrollLeft:box?box.scrollLeft:0}}
+function pvActivate(t){
+  if(PV_CUR===t){pvPanel(t);return}
+  if(PV_CUR)pvSaveState(PV_CUR);
+  if(PV_CUR)pvPanel(PV_CUR).classList.add('hide');
+  PV_CUR=t;
+  const s=PV_STATE[t]||{previewPages:0,previewMode:'double',previewModeAuto:true,previewZoom:100,previewCacheBust:0,
+    previewDraftId:'',previewFileRel:'',previewFitMode:false,previewFitIndex:1,previewClickMap:null,previewSig:''};
+  ({previewPages,previewMode,previewModeAuto,previewZoom,previewCacheBust,previewDraftId,previewFileRel,
+    previewFitMode,previewFitIndex,previewClickMap,previewSig}=s);
+  pvPanel(t).classList.remove('hide');
+  pvHideHover();
+  if(s.needsRender){
+    pvEmpty(t).classList.add('hide');pvImg(t).classList.add('hide');pvPagesEl(t).classList.remove('hide');
+    renderPreviewPages()}
+  else updatePvButtons();
+  const box=$('previewbox');
+  if(box){box.scrollTop=s.scrollTop||0;box.scrollLeft=s.scrollLeft||0}}
+// A render for a tool that's no longer on screen finished: keep it for
+// that tool's own panel instead of dropping it (or worse, showing it).
+function pvStoreBackground(t,r,sig){
+  const s=PV_STATE[t];if(!s)return;
+  s.previewPages=r.pages||1;s.previewDraftId=r.draft_id;s.previewFileRel='';s.previewCacheBust=Date.now();
+  s.previewClickMap=r.click_map||null;s.previewSig=sig;s.needsRender=true;
+  if(s.previewModeAuto)s.previewMode=s.previewPages>1?'double':'single';
+  if(s.previewFitIndex>s.previewPages)s.previewFitIndex=Math.max(1,s.previewPages)}
+function pvHash(str){
+  let h=0x811c9dc5;
+  for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}
+  return (h>>>0).toString(36)+'-'+str.length}
+function pvCacheGet(t,sig){
+  const c=PV_CACHE[t],e=c&&c.get(sig);
+  if(!e)return null;
+  if(Date.now()-e.at>PV_CACHE_MS){c.delete(sig);return null}
+  return e}
+function pvCachePut(t,sig,r){
+  const c=PV_CACHE[t]||(PV_CACHE[t]=new Map());
+  c.delete(sig);c.set(sig,{pages:r.pages||1,draft_id:r.draft_id,click_map:r.click_map||null,at:Date.now()});
+  while(c.size>PV_CACHE_MAX)c.delete(c.keys().next().value)}
+// Brand (profile) switch: every tool's preview is now the wrong format.
+// Forget them all and render the current tool again right away.
+function pvInvalidateAll(){
+  for(const k in PV_CACHE)PV_CACHE[k].clear();
+  for(const k in PV_STATE){PV_STATE[k].previewSig='';}
+  previewSig=''}
 // Which backend serves the page images for the pane currently showing —
 // the live in-progress draft (/draft-preview, keyed by previewDraftId) or
 // an already-Generated real file on disk (/cs-thumb, keyed by
@@ -16292,7 +16422,7 @@ function updatePvButtons(){
 // Single/Double selection. Grouping in markup instead means row membership
 // is structural, not a width coincidence, so it holds at any zoom level.
 function renderPreviewPages(){
-  const wrap=$('previewpages');if(!wrap)return;
+  const wrap=pvPagesEl();if(!wrap)return;
   wrap.classList.remove('single','double');
   if(!previewPages){wrap.innerHTML='';updatePvButtons();return}
   if(previewFitMode){
@@ -16391,7 +16521,8 @@ function fcTogglePanTool(){if(fcPan)fcPan.toggle()}
 // Passing it clears previewDraftId and vice versa, so the pane is never
 // pointed at both a draft AND a file at once.
 function showPreviewPages(n,draftId,fileRel){
-  const img=$('previewimg'),empty=$('previewempty'),pages=$('previewpages');
+  const img=pvImg(),empty=pvEmpty(),pages=pvPagesEl();
+  if(fileRel)previewSig='';
   previewImgToken++;  // invalidate any in-flight setPreviewImage() callback
   img.classList.add('hide');img.src='';
   previewPages=n;previewCacheBust=Date.now();
@@ -16440,24 +16571,23 @@ function setFieldVal(el,v){if(el.classList.contains('richbox'))el.innerHTML=v??'
 // previewDraftId below) instead of one shared draft.pdf/draft_N.png, so
 // even genuinely concurrent renders can never collide over the same file.
 async function runPreview(){
-  if(previewInFlight){previewPending=true;return}
-  previewInFlight=true;
+  const t=TYPE;
+  if(PV_INFLIGHT[t]){PV_PENDING[t]=true;return}
+  PV_INFLIGHT[t]=true;
   try{await runPreviewNow()}finally{
-    previewInFlight=false;
-    if(previewPending){previewPending=false;runPreview()}
+    PV_INFLIGHT[t]=false;
+    // Only re-run while this tool is still the one on screen: the form
+    // holds the CURRENT tool's data. Coming back to t re-runs it anyway
+    // (restoreActiveTabIntoForm), and the cache makes that free if
+    // nothing changed.
+    if(PV_PENDING[t]){PV_PENDING[t]=false;if(TYPE===t)runPreview()}
   }
 }
 async function runPreviewNow(){
   clearTimeout(previewTimer);
-  const mySeq=++previewSeq;
-  // Dim (not clear) whatever's already on screen while the new one renders —
-  // clearing it here would flash an empty pane on every keystroke-triggered
-  // re-render, and leaving it fully undimmed with no rendering happening
-  // looks identical to the render being stuck/ignored, which was half of
-  // what made the underlying bug so confusing to notice.
-  const pages=$('previewpages');
-  const wasShowingPages=pages&&!pages.classList.contains('hide');
-  if(wasShowingPages)pages.classList.add('pv-loading');
+  const t=TYPE;
+  const mySeq=PV_SEQ[t]=(PV_SEQ[t]||0)+1;
+  previewSeq++;
   const data={doc_type:TYPE,items:items.filter(x=>x.description),company:companyVal()};
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
@@ -16465,20 +16595,36 @@ async function runPreviewNow(){
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
+  data.brand=BRAND;  // render in the profile this window shows, not whatever config.json says right now
+  const body=JSON.stringify(data);
+  const sig=pvHash(body);
+  // Same data as what's on screen: nothing to do.
+  if(sig===previewSig&&previewDraftId&&!previewFileRel&&previewPages)return;
+  // Rendered this exact data a moment ago (tool or tab switch back): show
+  // it from cache, no render.
+  const hit=pvCacheGet(t,sig);
+  if(hit){showPreviewPages(hit.pages,hit.draft_id);previewClickMap=hit.click_map;previewSig=sig;return}
+  // Dim (not clear) whatever's already on screen while the new one renders —
+  // clearing it would flash an empty pane on every keystroke.
+  const pages=pvPagesEl(t);
+  const wasShowingPages=pages&&!pages.classList.contains('hide');
+  if(wasShowingPages)pages.classList.add('pv-loading');
   let r;
   try{
-    r=await fetch('/api/preview-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json());
+    r=await fetch('/api/preview-draft',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Slot':PV_CLIENT+':'+t,'X-Preview-Seq':String(mySeq)},body}).then(r=>r.json());
   }catch(e){
-    if(mySeq===previewSeq&&pages)pages.classList.remove('pv-loading');
+    if(mySeq===PV_SEQ[t]&&pages)pages.classList.remove('pv-loading');
     return}
-  if(mySeq!==previewSeq)return;  // superseded by a newer request — never apply a stale response
+  if(mySeq!==PV_SEQ[t])return;  // superseded by a newer request for this tool
   if(pages)pages.classList.remove('pv-loading');
-  if(!r.error){showPreviewPages(r.pages||1,r.draft_id);previewClickMap=r.click_map||null;return}
-  // The backend genuinely failed (not a network drop — that's the catch
-  // above) — this used to fall through silently here, leaving whatever
-  // was already showing (often the "Rendering live preview…" empty
-  // state) on screen forever with zero feedback, indistinguishable from
-  // the render actually being stuck. Show the real error instead.
+  if(r.superseded)return;
+  if(!r.error)pvCachePut(t,sig,r);
+  if(TYPE!==t){
+    // The user moved to another tool while this rendered: keep it for
+    // this tool's own panel, never show it in the current one.
+    if(!r.error)pvStoreBackground(t,r,sig);
+    return}
+  if(!r.error){showPreviewPages(r.pages||1,r.draft_id);previewClickMap=r.click_map||null;previewSig=sig;return}
   showPreviewError(r.error)}
 // ---------------------------------------------------------------- clickable live preview
 // Click any text (or photo) on the live preview to jump to the box on the
@@ -16590,9 +16736,9 @@ function pvShowHover(hit,img){
   const b=hit.box,px=0.0025,py=px*210/297;  // ~2px of padding, same on both axes of an A4 page
   o.style.left=((b[0]-px)*100)+'%';o.style.top=((b[1]-py)*100)+'%';
   o.style.width=((b[2]-b[0]+2*px)*100)+'%';o.style.height=((b[3]-b[1]+2*py)*100)+'%'}
-function pvHideHover(){document.querySelectorAll('#previewpages .pvhl').forEach(o=>o.remove())}
+function pvHideHover(){document.querySelectorAll('#previewbox .pvhl').forEach(o=>o.remove())}
 (function(){
-  const wrap=$('previewpages'),box=$('previewbox');if(!wrap||!box)return;
+  const box=$('previewbox'),wrap=box;if(!box)return;
   let downX=0,downY=0;
   wrap.addEventListener('mousedown',e=>{downX=e.clientX;downY=e.clientY});
   wrap.addEventListener('mousemove',e=>{
@@ -16620,8 +16766,8 @@ async function rerenderAllDatasheets(btn){
   }catch(e){toast('Could not update the datasheets.')}
   finally{restore()}}
 function showPreviewError(msg){
-  const img=$('previewimg'),empty=$('previewempty'),pages=$('previewpages');
-  previewImgToken++;
+  const img=pvImg(),empty=pvEmpty(),pages=pvPagesEl();
+  previewImgToken++;previewSig='';
   img.classList.add('hide');img.src='';
   pages.classList.add('hide');
   empty.classList.remove('hide');

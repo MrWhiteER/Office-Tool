@@ -2456,3 +2456,35 @@ saved as `data.po_mode='list'` in the sidecar, restored on Edit.
   273px basis and row rules as the two-row layout). `alignRsptBottomRow`
   trims `#rspt-vblock` when there's no `#rspt-bottom-row`.
   `CAT_LAYOUT_VERSION` 13.
+
+## One live preview panel per tool (2026-12-05)
+
+Edy: the single shared preview panel loaded slowly and sometimes showed the
+wrong document, especially after switching tools or brand (profile).
+Causes: one panel and one request sequence for every tool, so a slow render
+for the tool you'd just left could still occupy the single serial Chromium
+worker (html_engine's render queue) or land on screen; every tool/tab switch
+re-rendered from scratch; the server rendered with `config.json`'s brand at
+render time; and switching brand never re-rendered the preview at all.
+
+- `#previewbox` now holds one `.pvtool[data-t=<TYPE>]` panel per tool,
+  created by `pvPanel(t)` (each with its own `.empty`, `img.pvimg`,
+  `.pvpages`). Use `pvImg()`/`pvEmpty()`/`pvPagesEl()`, never fixed ids.
+- The `preview*` globals always hold the ACTIVE tool's state;
+  `pvActivate(t)` (called by `setType`) swaps them with `PV_STATE[t]`,
+  including scroll position. Hidden panels keep their loaded pages.
+- `runPreview` is per tool (`PV_SEQ`/`PV_INFLIGHT`/`PV_PENDING`). Each
+  request body is fingerprinted (`pvHash` → `previewSig`); identical data
+  to what's showing does nothing, and `PV_CACHE[t]` (8 renders, 4 min, under
+  the server's 5 min draft sweep) shows a recent identical render with no
+  request. A response for a tool you've left is stored for that tool's panel
+  (`pvStoreBackground`), never shown in the current one.
+- Requests send `X-Preview-Slot` (`<window id>:<TYPE>`) and `X-Preview-Seq`.
+  `_pv_register` in app.py hands `html_engine.set_render_skip_check()` a
+  check, so a render still waiting in the worker queue is skipped
+  (`RenderSuperseded` → `{"superseded":true}`) once the tool has a newer
+  request or the window asked for another tool.
+- The payload carries `brand: BRAND`; `/api/preview-draft` renders with it
+  (falls back to `current_brand()` if unknown or outside the user's
+  `brand_lock`). `setBrand` clears every tool's cached preview and
+  re-renders the open tool.

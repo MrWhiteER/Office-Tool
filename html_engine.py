@@ -549,10 +549,26 @@ _render_job_queue = _queue.Queue()
 _render_worker_lock = threading.Lock()
 _render_worker_started = False
 
+class RenderSuperseded(Exception):
+    """A queued live-preview render was skipped because the user has
+    already moved on (typed more, switched tool or tab) — see
+    set_render_skip_check()."""
+
+# Per request thread: an optional callable that returns True once this
+# render is no longer wanted. Live previews set it so a render that's
+# still waiting in the (single, serial) worker queue is dropped instead
+# of making the preview the user is actually looking at wait behind it.
+_req_tls = threading.local()
+
+def set_render_skip_check(fn):
+    _req_tls.skip = fn
+
 def _render_worker_loop():
     while True:
-        html, out_path, result_q = _render_job_queue.get()
+        html, out_path, result_q, skip = _render_job_queue.get()
         try:
+            if skip is not None and skip():
+                raise RenderSuperseded()
             _render_html_to_pdf(html, out_path)
             result_q.put((True, out_path))
         except Exception as e:
@@ -597,7 +613,10 @@ def render_pdf(template_name, context, out_path):
     html = _jinja_env.get_template(template_name).render(**context)
     _ensure_render_worker()
     result_q = _queue.Queue()
-    _render_job_queue.put((html, out_path, result_q))
+    skip = getattr(_req_tls, "skip", None)
+    if skip is not None and skip():
+        raise RenderSuperseded()
+    _render_job_queue.put((html, out_path, result_q, skip))
     ok, payload = result_q.get()
     if not ok:
         raise payload
