@@ -19059,7 +19059,8 @@ function renderList(){
   // Sololuce Datasheets: their file numbers are not unique and run in
   // creation order, so under the series/A-Z grouping they jumped around
   // (0001, 0013, 0001, 0027...). Datasheet rows show their position in
-  // the list instead (1, 2, 3... in the order shown); the file number
+  // the whole list instead (1, 2, 3... in the order shown, continuing
+  // from one category into the next); the file number
   // stays in the tooltip and in search (Edy, 2026-12-05).
   let html='',lastCo=null,coCount=0,groupOpen=false,catSeq=0;
   rows.forEach(r=>{
@@ -19075,6 +19076,10 @@ function renderList(){
       html+='<div class=cogroup>'+g+' <span class=muted style="font-weight:400;text-transform:none;letter-spacing:0">('+totals[g]+')</span>'+pasteHere+'</div>';
       lastCo=g;coCount=0}
     coCount++;
+    // Datasheet number counts every row, shown or tucked under "+N more",
+    // so it runs on across categories and never changes when a group is
+    // expanded (Downlights 1-30, then Flood Lights 31...).
+    const catNo=r.type==='CAT'?++catSeq:0;
     if(!q&&!expanded.has(g)&&coCount>CAP){
       if(coCount===CAP+1){
         if(groupOpen){html+='</div>';groupOpen=false}
@@ -19168,7 +19173,7 @@ function renderList(){
     }
     html+='<div class="row'+(r.in_progress?' inprogress':'')+(xs?' expst xs-'+xs.status:'')+(ALLDOCS_SELECTED.has(rel)?' selected':'')+'" data-rel="'+rel+'" data-type="'+(r.type||'')+'" oncontextmenu="openAllDocsCtxMenu(\''+rel+'\',\''+folderCompany+'\',\''+label+'\',event)" onmouseenter="showPrev(event,\''+rel+'\','+canPreview+')" onmousemove=movePrev(event) onmouseleave=hidePrev()>'+
       '<input type=checkbox class=adsel onclick="event.stopPropagation()" onchange="toggleAllDocsSelect(\''+rel+'\',this.checked)"'+(ALLDOCS_SELECTED.has(rel)?' checked':'')+'>'+
-      '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(++catSeq).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
+      '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(catNo).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
       (r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
