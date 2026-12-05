@@ -2501,3 +2501,33 @@ render time; and switching brand never re-rendered the preview at all.
   re-uploads. `docSig` uses refs too, and autosave skips when nothing
   changed (`LAST_AUTOSAVE_SIG`). Generate still sends full photos. After:
   key lag under 35ms with the same photos.
+
+## Per-category document access + live permission changes (2026-12-05)
+
+- Admin Tools > Users & Access: "Blocked document types" is now a
+  **Document access** grid, one row per All Docs category (Quotations incl.
+  legacy QTN, Tax Invoices, Delivery Orders incl. scanned, Purchase Orders,
+  Sololuce Datasheets, Expense Reports, Proforma Invoices, Payment Receipts,
+  Credit Notes) with Full / Add new / View only / Hidden, plus "Set all".
+  Saved as `doc_access {TYPE: level}` (`accounts.DOC_ACCESS_LEVELS`,
+  `normalize_doc_access`); `blocked_doc_types` is still written (= the
+  Hidden ones) so older installs keep hiding them. PO was added.
+- Server enforcement (app.py `doc_access_level`/`doc_access_ok`): a
+  document's category is its folder (`cloud_documents/<BRAND>/<TYPE>`,
+  SCANNED_DO = DO). `resolve_rel(..., need=)` skips folders below the
+  needed level, so every preview/download/print/open route refuses a Hidden
+  category for free. Delete/clone/move/file-op/expense status need Full;
+  `/api/generate` needs Add new (Full when `replace` is set);
+  `/api/preview-draft` needs Add new. The Recycle Bin list/restore/purge
+  follow the deleted document's category. `/api/index` rows carry
+  `access`; All Docs shows View instead of Edit and hides revision
+  Edit/Remove and Set Status for non-Full rows. Rail buttons / Menu tiles
+  need Add new; All Docs tabs hide for Hidden.
+- Live changes: `_sync_session_perms()` re-reads the account (local cache,
+  refreshed from R2 every 8s) on every request and on `/api/current-user`;
+  a removed account is logged out, a new brand lock moves the PC to an
+  allowed brand. The page polls `/api/current-user` every 10s
+  (`checkAccessChanged`) and re-applies the UI, leaving any screen the user
+  just lost. `accounts.load_accounts` caches by mtime+size, and
+  `_write_json` now writes temp + `os.replace` (retried on Windows locks)
+  so a mid-write read can't log anyone out.

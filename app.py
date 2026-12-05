@@ -97,6 +97,8 @@ def _require_login():
     user = session.get("user")
     if not user:
         return jsonify({"error": "Not logged in."}), 401
+    if not _sync_session_perms():
+        return jsonify({"error": "Your account was removed. Please log in again."}), 401
     # Admin Tools > User Activity: a remembered login that survived an app
     # restart counts as a new session on this PC (see activity.py).
     if path != "/api/logout":
@@ -130,6 +132,33 @@ def _require_login():
         if tool in (session.get("blocked_tools") or []) and any(path.startswith(p) for p in prefixes):
             return jsonify({"error": "You don't have access to this."}), 403
 
+def _sync_session_perms():
+    """Re-read this user's role and limits from the accounts cache on every
+    request, so an admin's change applies right away on every PC instead of
+    at the user's next login (Edy, 2026-12-05). The cache is refreshed from
+    R2 every 8s (_accounts_sync_loop). Returns False if the account no
+    longer exists (the session is then cleared)."""
+    u = accounts.find_user(session.get("user"))
+    if not u:
+        activity_id = session.get("activity_id")
+        if activity_id:
+            activity.end(activity_id, "account removed")
+        session.clear()
+        return False
+    pub = accounts._public(u)
+    lock_before = session.get("brand_lock") or []
+    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access"):
+        if session.get(k) != pub[k]:
+            session[k] = pub[k]
+    # Newly locked out of the brand this PC is on: move to an allowed one,
+    # same as at login.
+    if pub["brand_lock"] and pub["brand_lock"] != lock_before:
+        cfg = load_cfg()
+        if cfg.get("brand") not in pub["brand_lock"]:
+            cfg["brand"] = pub["brand_lock"][0]
+            save_cfg(cfg)
+    return True
+
 def _establish_session(u, remember=True, how="password"):
     """Shared by /api/login and the Google Sign-In finish step
     (api_oauth_google_finish()) — same session fields, same brand-lock
@@ -144,6 +173,7 @@ def _establish_session(u, remember=True, how="password"):
     session["brand_lock"] = u["brand_lock"]
     session["blocked_tools"] = u["blocked_tools"]
     session["blocked_doc_types"] = u.get("blocked_doc_types", [])
+    session["doc_access"] = u.get("doc_access") or {}
     # "Remember me" checkbox (defaults checked): permanent=True gives the
     # cookie a real expiry (PERMANENT_SESSION_LIFETIME, set below to 30
     # days) so it survives closing/reopening the app; unchecked makes it a
@@ -287,11 +317,15 @@ def api_current_user():
     # accounts.find_user() reads the local accounts cache, which the
     # background sync loop (see bottom of this file) already refreshes
     # every 8 seconds on its own, so this just rides that for free.
+    if not _sync_session_perms():
+        return jsonify({"logged_in": False, "removed": True})
     activity.ensure(session)  # public path, so _require_login() didn't run it
     u = accounts.find_user(session["user"])
     return jsonify({"logged_in": True, "username": session["user"], "role": session["role"],
                      "brand_lock": session.get("brand_lock"), "blocked_tools": session.get("blocked_tools") or [],
                      "blocked_doc_types": session.get("blocked_doc_types") or [],
+                     "doc_access": session.get("doc_access") or {},
+                     "brand": current_brand(),
                      "settings": ((u.get("settings") or {}) if u else {}),
                      "google_email": ((u.get("google_email") or "") if u else "")})
 
@@ -398,7 +432,8 @@ def api_accounts_list():
     return jsonify({"users": accounts.list_users(), "brands": list(engine.BRANDS.keys()),
                      "pending_publish": accounts.has_pending_changes(),
                      "blockable_tools": list(accounts.BLOCKABLE_TOOLS),
-                     "blockable_doc_types": list(accounts.BLOCKABLE_DOC_TYPES)})
+                     "blockable_doc_types": list(accounts.BLOCKABLE_DOC_TYPES),
+                     "doc_access_levels": list(accounts.DOC_ACCESS_LEVELS)})
 
 @app.post("/api/accounts-save")
 def api_accounts_save():
@@ -407,7 +442,8 @@ def api_accounts_save():
         u = accounts.upsert_user(data.get("username", ""), data.get("role", "user"),
                                   data.get("brand_lock") or None, data.get("blocked_tools") or [],
                                   password=data.get("password") or None,
-                                  blocked_doc_types=data.get("blocked_doc_types") or [])
+                                  blocked_doc_types=data.get("blocked_doc_types") or [],
+                                  doc_access=data.get("doc_access"))
         return jsonify({"ok": True, "user": u})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -1565,10 +1601,48 @@ def all_doc_folders(brand=None):
         out.append(sololuce_cat)
     return out
 
-def resolve_rel(rel, brand=None):
+# ---- Per-category document access (Edy, 2026-12-05) — see
+# accounts.DOC_ACCESS_LEVELS. A document's category is the folder it lives
+# in (cloud_documents/<BRAND>/<TYPE>, SCANNED_DO counts as DO), which is
+# also how resolve_rel() finds it, so the check can't be dodged by a file
+# whose name guesses a different type.
+_ACCESS_RANK = {"none": 0, "view": 1, "create": 2, "full": 3}
+
+def _doc_category(dtype):
+    t = (dtype or "").upper()
+    if t == "QTN":
+        return "QTN2"
+    if t == "SCANNED_DO":
+        return "DO"
+    return t
+
+def doc_access_level(dtype):
+    """This session's access level for one document category."""
+    if session.get("role") == "admin":
+        return "full"
+    lvl = (session.get("doc_access") or {}).get(_doc_category(dtype))
+    if lvl in _ACCESS_RANK:
+        return lvl
+    return "none" if _doc_category(dtype) in (session.get("blocked_doc_types") or []) else "full"
+
+def doc_access_ok(dtype, need):
+    return _ACCESS_RANK[doc_access_level(dtype)] >= _ACCESS_RANK[need]
+
+def _folder_category(folder):
+    return _doc_category(os.path.basename(os.path.normpath(folder or "")))
+
+_NO_ACCESS_MSG = {"view": "You don't have access to this document type.",
+                  "create": "You can't make new documents of this type.",
+                  "full": "You can only view this document type, not change it."}
+
+def resolve_rel(rel, brand=None, need="view"):
     """Find which of a brand's configured document folders a relative path
-    actually lives under. Returns (folder, abs_path) or (None, None)."""
+    actually lives under. Returns (folder, abs_path) or (None, None).
+    Folders whose category this user can't reach at `need` level are
+    skipped, so a blocked document reads as not found."""
     for folder in all_doc_folders(brand):
+        if not doc_access_ok(_folder_category(folder), need):
+            continue
         path = os.path.join(folder, rel)
         if os.path.isdir(folder) and os.path.abspath(path).startswith(os.path.abspath(folder)) and os.path.exists(path):
             return folder, path
@@ -4236,7 +4310,6 @@ def api_index():
     # All Docs may still have specific types hidden from it. QTN2 covers
     # legacy QTN too, matching the same merge /api/index's brand filter
     # and the frontend's own type filter already do.
-    blocked_doc_types = set(session.get("blocked_doc_types") or [])
     recs = []
     attns, addresses = set(), set()
     for folder in folders:
@@ -4244,8 +4317,11 @@ def api_index():
             continue
         for r in engine.scan_all(folder):
             rtype = (r.get("type") or "").upper()
-            if (rtype in blocked_doc_types) or (rtype == "QTN" and "QTN2" in blocked_doc_types):
+            if not doc_access_ok(rtype, "view") or not doc_access_ok(_folder_category(folder), "view"):
                 continue
+            # What this user may do with the row (All Docs hides Edit /
+            # Delete / Move for a view-only or create-only category).
+            r["access"] = doc_access_level(_folder_category(folder))
             # Sololuce Datasheets are always generated under SOLOLUCE (see
             # all_doc_folders' comment) — they must stay visible in All Docs
             # regardless of whichever brand is currently active elsewhere in
@@ -4495,16 +4571,23 @@ def _trash_purge_document(item):
 _TRASH_RESTORE = {"document": _trash_restore_document, "photo": _trash_restore_photo, "draft": _trash_restore_draft}
 _TRASH_PURGE = {"document": _trash_purge_document, "photo": _trash_purge_photo, "draft": _trash_purge_draft}
 
+def _trash_item_ok(item, need):
+    """Deleted documents keep their category's access rule in the bin."""
+    if item.get("kind") != "document":
+        return True
+    return doc_access_ok((item.get("restore_info") or {}).get("doctype"), need)
+
 @app.get("/api/trash-list")
 def api_trash_list():
     trash = load_trash()
+    trash["items"] = [it for it in trash.get("items", []) if _trash_item_ok(it, "view")]
     return jsonify(trash)
 
 @app.post("/api/trash-restore")
 def api_trash_restore():
     tid = (request.json or {}).get("id", "")
     trash = load_trash()
-    item = next((it for it in trash["items"] if it["id"] == tid), None)
+    item = next((it for it in trash["items"] if it["id"] == tid and _trash_item_ok(it, "full")), None)
     if not item:
         return jsonify({"error": "That item isn't in the Recycle Bin (it may already have been restored or purged)."}), 404
     restore_fn = _TRASH_RESTORE.get(item["kind"])
@@ -4525,7 +4608,7 @@ def api_trash_purge():
     waiting for it to age past retention."""
     tid = (request.json or {}).get("id", "")
     trash = load_trash()
-    item = next((it for it in trash["items"] if it["id"] == tid), None)
+    item = next((it for it in trash["items"] if it["id"] == tid and _trash_item_ok(it, "full")), None)
     if not item:
         return jsonify({"error": "That item isn't in the Recycle Bin."}), 404
     purge_fn = _TRASH_PURGE.get(item["kind"])
@@ -4540,11 +4623,15 @@ def api_trash_purge():
 def api_trash_empty():
     """Empty Recycle Bin — permanently purges every item at once."""
     trash = load_trash()
+    kept = []
     for item in trash["items"]:
+        if not _trash_item_ok(item, "full"):
+            kept.append(item)   # someone else's category: not this user's to empty
+            continue
         purge_fn = _TRASH_PURGE.get(item["kind"])
         if purge_fn:
             purge_fn(item)
-    trash["items"] = []
+    trash["items"] = kept
     save_trash(trash)
     return jsonify({"ok": True})
 
@@ -4567,8 +4654,14 @@ def _resolve_alldocs_rel(rel, brand):
     """All Docs rows are already resolved against the current brand
     elsewhere (see resolve_rel) — bulk actions take the same rel strings
     those rows already carry, scoped to the brand the request specifies
-    (defaults to whichever brand is currently active)."""
-    return resolve_rel(rel, brand)
+    (defaults to whichever brand is currently active). Every bulk action
+    (delete/clone/move) changes documents, so it needs full access."""
+    return resolve_rel(rel, brand, need="full")
+
+def _missing_msg(rel, brand=None):
+    """"File not found." unless the file is there and this user can only
+    view it."""
+    return _NO_ACCESS_MSG["full"] if resolve_rel(rel, brand)[1] else "File not found."
 
 @app.post("/api/alldocs-delete")
 def api_alldocs_delete():
@@ -4585,7 +4678,7 @@ def api_alldocs_delete():
     for rel in rels:
         folder, path = _resolve_alldocs_rel(rel, brand)
         if not path:
-            errors.append({"rel": rel, "error": "File not found."})
+            errors.append({"rel": rel, "error": _missing_msg(rel, brand)})
             continue
         try:
             meta = engine.parse_filename(os.path.basename(path))
@@ -4612,7 +4705,7 @@ def api_alldocs_clone():
     for rel in rels:
         folder, path = _resolve_alldocs_rel(rel, brand)
         if not path:
-            errors.append({"rel": rel, "error": "File not found."})
+            errors.append({"rel": rel, "error": _missing_msg(rel, brand)})
             continue
         meta = engine.parse_filename(os.path.basename(path))
         if not meta:
@@ -4650,7 +4743,7 @@ def api_alldocs_move():
     for rel in rels:
         folder, path = _resolve_alldocs_rel(rel, brand)
         if not path:
-            errors.append({"rel": rel, "error": "File not found."})
+            errors.append({"rel": rel, "error": _missing_msg(rel, brand)})
             continue
         meta = engine.parse_filename(os.path.basename(path))
         if not meta:
@@ -4888,6 +4981,11 @@ def api_generate():
     # Generate (new build, resumed draft, reopened record) having correctly
     # force-switched the active brand first.
     gen_brand = "SOLOLUCE" if dtype == "CAT" else current_brand()
+    # Per-category access: changing an existing document needs full
+    # access, making a new one needs at least "create".
+    need = "full" if (data.get("replace") or "").strip() else "create"
+    if not doc_access_ok(dtype, need):
+        return jsonify({"error": _NO_ACCESS_MSG[need]}), 403
     # folder_for() now auto-creates its target — no more "set your folder
     # first" gate here at all (see folder_for()'s own comment on the
     # cloud-first storage model this replaced).
@@ -5500,9 +5598,9 @@ def api_doc_exp_status():
     sees the status badge in All Docs."""
     data = request.json or {}
     rel = data.get("rel", "")
-    folder, path = resolve_rel(rel)
+    folder, path = resolve_rel(rel, need="full")
     if not path:
-        return jsonify({"ok": False, "error": "File not found."}), 404
+        return jsonify({"ok": False, "error": _missing_msg(rel)}), 404
     rec = engine.parse_filename(os.path.basename(path)) or {}
     if (rec.get("type") or "").upper() != "EXP":
         return jsonify({"ok": False, "error": "Only Expense Reports have a payment status."}), 400
@@ -6177,6 +6275,8 @@ def api_preview_draft():
     dtype = data.get("doc_type", "QTN2").upper()
     if dtype not in engine.FILLERS and dtype not in engine.HTML_DOC_TYPES:
         return jsonify({"error": "Unknown type."}), 400
+    if not doc_access_ok(dtype, "create"):
+        return jsonify({"error": _NO_ACCESS_MSG["create"]}), 403
     try:
         seq = int(request.headers.get("X-Preview-Seq", ""))
     except ValueError:
@@ -6384,9 +6484,9 @@ def api_file_op():
     data = request.json or {}
     op = data.get("op", "")
     rel = data.get("rel", "")
-    folder, src_path = resolve_rel(rel)
+    folder, src_path = resolve_rel(rel, need="full")
     if not src_path:
-        return jsonify({"error": "File not found."}), 404
+        return jsonify({"error": _missing_msg(rel)}), 404
     stem = os.path.splitext(src_path)[0]
     siblings = [f for f in glob.glob(glob.escape(stem) + ".*") if os.path.isfile(f)]
 
@@ -7028,6 +7128,18 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    only the drop TARGET (a zone, not another row) and the pop-in
    animation on state change are new here. */
 .permswap{display:flex;gap:10px;align-items:stretch}
+/* Per-category All Docs access grid (Users & Access) */
+.docacc{display:flex;flex-direction:column;gap:4px}
+.docaccrow{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.docaccrow>span{font-size:12.5px;font-weight:600;min-width:0}
+.docaccrow .seg{padding:2px;flex-wrap:nowrap}
+.docaccrow .seg button{padding:4px 9px;font-size:11.5px}
+.docaccrow .seg button.on[data-l=create]{color:#1d5fbf}
+.docaccrow .seg button.on[data-l=view]{color:#a86400}
+.docaccrow .seg button.on[data-l=none]{color:var(--danger)}
+.docaccall{border-bottom:1px solid var(--line);padding-bottom:5px;margin-bottom:2px}
+.docaccall>span{font-weight:500;color:var(--muted)}
+.noaccess{display:none!important}
 .permzone{flex:1;min-width:0}
 .permzonelabel{font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:5px}
 .permzonebody{display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start;min-height:40px;padding:8px;border:1.5px dashed var(--border);border-radius:10px;background:var(--surface-2);transition:background .15s ease,border-color .15s ease}
@@ -8719,8 +8831,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
           <p class=muted style="font-size:10.5px;margin:4px 0 0">Empty = sees the brand switcher, works in any brand. Drag brand(s) into "Locked" to restrict this user to just those.</p>
         </div>
         <div class=f><label>Blocked tools</label><div id=user-blocked-tools></div></div>
-        <div class=f><label>Blocked document types (All Docs)</label><div id=user-blocked-doctypes></div>
-          <p class=muted style="font-size:10.5px;margin:4px 0 0">Finer-grained than blocking All Docs entirely above — e.g. this user can open All Docs but not see Invoices.</p></div>
+        <div class=f><label>Document access (each category in All Docs)</label><div id=user-doc-access class=docacc></div>
+          <p class=muted style="font-size:10.5px;margin:4px 0 0"><b>Full</b>: see, edit, delete and make new. <b>Add new</b>: see and make new, but can't edit or delete existing ones. <b>View only</b>: see and download. <b>Hidden</b>: not shown at all and can't be made. Changes reach the user within a few seconds, no need to log in again.</p></div>
       </div>
       <div style="display:flex;gap:8px;margin-top:8px">
         <button class="btn dark" style="flex:1" onclick=saveUserForm()>+ Add / Save User</button>
@@ -9877,6 +9989,9 @@ function view(v){
 // re-click still just refreshes the strip (cheap, keeps tab titles
 // current) without touching the live form at all.
 function openDocType(t){
+  if(!canMakeDoc(t)){
+    if(!$('v-build').classList.contains('hide'))view('menu');
+    toast("Your account can't make new "+(DOCTYPE_LABEL[t]||t));return}
   view(DOC_VIEWS[t]);
   const changing=TYPE!==t;
   if(changing){snapshotActiveTab();setType(t,true)}
@@ -18786,7 +18901,8 @@ document.addEventListener('click',e=>{
   if($('revmenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#revmenu')&&!e.target.closest('.revbtn'))closeRevMenu()});
 function renderRevMenu(){
   const rec=REV_ROW,list=revList(rec),latest=+(list[0]&&list[0].rev)||0,
-    hasRevField=(HEAD[(rec.type||'').toUpperCase()]||[]).some(f=>f[0]==='rev');
+    hasRevField=(HEAD[(rec.type||'').toUpperCase()]||[]).some(f=>f[0]==='rev'),
+    revFull=!rec.access||rec.access==='full';
   $('revmenu-title').textContent='Revisions — '+(rec.type==='QTN2'?'QTN':(rec.type||'Doc'))+' '+(rec.number||'');
   $('revmenu-list').innerHTML=list.map((v,i)=>{
     const f=v.formats||[],canOpen=f.some(x=>['pdf','xlsx','doc','docx'].includes(x)),armed=REV_ARMED===i;
@@ -18795,8 +18911,8 @@ function renderRevMenu(){
         '<span class=muted>'+escHtml(v.date||'')+(v.generated_by?' · by '+escHtml(v.generated_by):'')+'</span></div>'+
       '<div class=revacts>'+
         (armed?'':(canOpen?'<button class=rbtn onclick="revAction('+i+',\'open\')" title="Open this revision">Open</button>':'')+
-          '<button class="rbtn cs" onclick="revAction('+i+',\'edit\')" title="Edit this revision">Edit</button>')+
-        (v.parsed?'<button class="rbtn revdel'+(armed?' armed':'')+'" onclick="revAction('+i+',\'remove\')" title="Move this revision to the Recycle Bin">'+
+          (revFull?'<button class="rbtn cs" onclick="revAction('+i+',\'edit\')" title="Edit this revision">Edit</button>':''))+
+        (v.parsed&&revFull?'<button class="rbtn revdel'+(armed?' armed':'')+'" onclick="revAction('+i+',\'remove\')" title="Move this revision to the Recycle Bin">'+
           (armed?(list.length>1?'Yes, remove R'+(+v.rev||0):'Yes, remove document'):'Remove')+'</button>':'')+
       '</div></div>'}).join('')+
     '<div class="muted revnote">'+(list.length>1
@@ -19429,7 +19545,11 @@ function renderList(){
     // — Windows' own printto/print shell verbs, using the Settings >
     // Printer &amp; Scanner default when one's been picked.
     if(hasPdf)actions+='<button class=rbtn onclick="event.stopPropagation();printDocFromAllDocs(\''+pdfRel+'\',this)" title="Print this document">🖶 Print</button>';
-    actions+=(hasXlsx&&!(isEditableHtmlDocType&&hasPdf))
+    // View-only / Add-new categories (per-user document access): no Edit,
+    // the button previews instead. The server refuses changes either way.
+    const rowFull=!r.access||r.access==='full';
+    if(!rowFull)actions+='<button class="rbtn cs" onclick="event.stopPropagation();openCS(\''+rel+'\')" title="Preview (your account can view this document type, not edit it)">View</button>';
+    else actions+=(hasXlsx&&!(isEditableHtmlDocType&&hasPdf))
       ? '<button class="rbtn cs" onclick="event.stopPropagation();openDoc(\''+xlsxRel+'\')" title="Edit in Company System">Edit</button>'
       : (isDoPdf||isEditableHtmlDocType)
         ? '<button class="rbtn cs" onclick="event.stopPropagation();openDoc(\''+pdfRel+'\')" title="Edit in Company System">Edit</button>'
@@ -19448,7 +19568,7 @@ function renderList(){
     const rowGenType=(r.type||'').toUpperCase();
     // Expense Report: payment status / who it was paid to (see openPaidMenu).
     const xs=(r.type==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;
-    if(rowGenType==='EXP')
+    if(rowGenType==='EXP'&&rowFull)
       actions+='<button class="rbtn xsbtn'+(xs?' on xs-'+xs.status:'')+'" onclick="openPaidMenu(\''+rel+'\',event)" title="Set the payment status">'+(xs?escHtml(xs.label)+' ▾':'Set Status ▾')+'</button>';
     if(ROW_GEN_OPTIONS[rowGenType])
       actions+='<button class="rbtn qtngenbtn" onclick="openRowGenMenu(\''+rel+'\',\''+rowGenType+'\',event)" title="Generate the next document in this chain">Generate ▾</button>';
@@ -19517,6 +19637,16 @@ async function deleteDraftFromAllDocs(id){
 // initResizer()'s own calls stay outside: they only wire up drag behavior
 // on static DOM elements, no API calls, safe to run immediately.
 let LOGGED_IN=false, CURRENT_USER=null, CURRENT_ROLE=null, BRAND_LOCK=null, BLOCKED_TOOLS=[], CURRENT_SETTINGS={}, CURRENT_GOOGLE_EMAIL='';
+let DOC_ACCESS={};
+// Per-category access for this user ('full'|'create'|'view'|'none'; a
+// missing category is full). Admins always get full. Legacy QTN counts
+// as Quotations. The server enforces the same rules; this only hides
+// buttons that would be refused.
+function docAccessLevel(t){
+  if(CURRENT_ROLE==='admin')return 'full';
+  t=(t||'').toUpperCase();if(t==='QTN')t='QTN2';
+  return DOC_ACCESS[t]||'full'}
+function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'}
 function bootApp(){
   loadUnits().then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadBrands();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
@@ -19569,6 +19699,7 @@ function hideSplash(){
   },wait)}
 function applySession(u){
   LOGGED_IN=true;CURRENT_USER=u.username;CURRENT_ROLE=u.role;BRAND_LOCK=u.brand_lock;BLOCKED_TOOLS=u.blocked_tools||[];CURRENT_SETTINGS=u.settings||{};CURRENT_GOOGLE_EMAIL=u.google_email||'';
+  DOC_ACCESS=docAccessFrom(u);ACCESS_SIG=accessSig(u);startAccessWatch();
   // Per-user theme — "let the theme be linked to the user account": this
   // account's own saved choice (settings.theme, synced via the same R2
   // connection as the rest of the account) wins over whatever this ONE
@@ -19581,7 +19712,7 @@ function applySession(u){
     syncThemeIcon()
   }
   applyAccessRestrictions()}
-function applyAccessRestrictions(){
+function applyAccessRestrictions(live){
   // Brand lock: hide the switcher only when there's nothing to switch
   // TO (0 or 1 allowed brand) — a multi-brand lock still needs the
   // switcher, just filtered to those brands (see /api/brands, which
@@ -19594,13 +19725,53 @@ function applyAccessRestrictions(){
   const navByTool={settings:['n-settings','t-settings','t-settings-title'],clients:['n-clients','t-clients'],submissions:['n-submissions','t-submissions','t-scanner'],statement:['n-statement','t-statement'],alldocs:['n-all','t-all']};
   Object.entries(navByTool).forEach(([tool,ids])=>ids.forEach(id=>{
     const el=$(id);if(el)el.classList.toggle('hide',BLOCKED_TOOLS.includes(tool))}));
+  applyDocAccessUI();
   // Admin Tools is a sub-page WITHIN Settings (not its own rail item) —
   // just the entry card's visibility, per explicit request. Always land
   // back on the main Settings panel on login, in case a previous session
   // left the admin sub-page showing.
   $('admin-tools-btn').style.display=CURRENT_ROLE==='admin'?'':'none';
-  showSettingsMainPanel();
+  if(!live)showSettingsMainPanel();
   updateAvatarBadge()}
+// Rail buttons, Menu tiles and All Docs tabs per document category:
+// "make new" entries need Full/Add new, the All Docs tab needs anything
+// but Hidden.
+function applyDocAccessUI(){
+  Object.entries(DOC_VIEWS).forEach(([t,v])=>{const n=$('n-'+v);if(n)n.classList.toggle('noaccess',!canMakeDoc(t))});
+  document.querySelectorAll('.launchertile').forEach(b=>{
+    const oc=b.getAttribute('onclick')||'',m=oc.match(/launcherGoDoc\('(\w+)'\)/);
+    const t=m?m[1]:(oc.includes('launcherGoSololuce')?'CAT':null);
+    if(t)b.classList.toggle('noaccess',!canMakeDoc(t))});
+  document.querySelectorAll('#alldocstypeseg button').forEach(b=>{
+    const t=b.dataset.t;if(t&&t!=='all'&&t!=='DRAFTS')b.classList.toggle('noaccess',docAccessLevel(t)==='none')});
+  if(typeof ALLDOCS_TYPE!=='undefined'&&ALLDOCS_TYPE!=='all'&&ALLDOCS_TYPE!=='DRAFTS'&&docAccessLevel(ALLDOCS_TYPE)==='none')setAllDocsType('all')}
+function docAccessFrom(u){
+  const m={...(u.doc_access||{})};(u.blocked_doc_types||[]).forEach(t=>{if(!m[t])m[t]='none'});return m}
+// ---- Live permission changes (Edy, 2026-12-05): an admin's change to
+// this user's role, brand lock, blocked tools or document access applies
+// within ~10s, without logging in again. The server already re-reads the
+// account on every request (_sync_session_perms); this polls
+// /api/current-user so the screen catches up too.
+let ACCESS_SIG='',ACCESS_WATCH=null;
+function accessSig(u){return JSON.stringify([u.role,u.brand_lock||[],u.blocked_tools||[],docAccessFrom(u)])}
+function startAccessWatch(){if(!ACCESS_WATCH)ACCESS_WATCH=setInterval(checkAccessChanged,10000)}
+async function checkAccessChanged(){
+  if(!LOGGED_IN)return;
+  const r=await fetch('/api/current-user').then(r=>r.json()).catch(()=>null);
+  if(!r)return;
+  if(!r.logged_in){location.reload();return}
+  const sig=accessSig(r);if(sig===ACCESS_SIG)return;
+  const lockChanged=JSON.stringify(r.brand_lock||[])!==JSON.stringify(BRAND_LOCK||[]);
+  ACCESS_SIG=sig;CURRENT_ROLE=r.role;BRAND_LOCK=r.brand_lock;BLOCKED_TOOLS=r.blocked_tools||[];DOC_ACCESS=docAccessFrom(r);
+  applyAccessRestrictions(true);
+  if(lockChanged){const before=BRAND;await loadBrands();if(BRAND!==before){pvInvalidateAll();loadClients()}}
+  // Move off a screen this user just lost.
+  const shown=['all','clients','settings','submissions','statement'].find(v=>!$('v-'+v).classList.contains('hide'));
+  if(shown&&BLOCKED_TOOLS.includes(shown==='all'?'alldocs':shown))view('menu');
+  else if(!$('v-build').classList.contains('hide')&&!EDIT_MODE&&!canMakeDoc(TYPE))view('menu');
+  else if(shown==='all')loadIndex();
+  if(!$('v-settings').classList.contains('hide')&&CURRENT_ROLE!=='admin')showSettingsMainPanel();
+  toast('An admin changed your access')}
 // Renders either the uploaded profile picture (if one's set) or a
 // lettered initial into an avatar container — the rail's small 3:4
 // .avatarslot AND the profile popup's own bigger circular .avatarcircle
@@ -19776,8 +19947,27 @@ async function changeOwnPassword(btn){
 // ---- Admin: Users & Access (Settings) ----
 let USERS_LIST=[],USERS_BLOCKABLE=[],USERS_BRANDS=[],EDITING_USERNAME=null;
 const TOOL_LABEL={settings:'Settings',clients:'Clients',submissions:'Submissions',statement:'Statement',alldocs:'All Docs'};
-const DOCTYPE_LABEL={INV:'Tax Invoices',DO:'Delivery Orders',QTN2:'Quotations',PI:'Proforma Invoices',RV:'Payment Receipts',CN:'Credit Notes',EXP:'Expense Reports',CAT:'Sololuce Datasheets'};
+const DOCTYPE_LABEL={QTN2:'Quotations',INV:'Tax Invoices',DO:'Delivery Orders',PO:'Purchase Orders',CAT:'Sololuce Datasheets',EXP:'Expense Reports',PI:'Proforma Invoices',RV:'Payment Receipts',CN:'Credit Notes'};
 let USERS_BLOCKABLE_DOCTYPES=[];
+// ---- Per-category document access (Users & Access) — one row per All
+// Docs category with a Full / Add new / View only / Hidden switch. Saved
+// as doc_access {TYPE: level}; see accounts.DOC_ACCESS_LEVELS.
+const DOC_ACCESS_LEVELS=[['full','Full'],['create','Add new'],['view','View only'],['none','Hidden']];
+let USER_DOC_ACCESS={};
+function setUserDocAccess(map){
+  USER_DOC_ACCESS={};USERS_BLOCKABLE_DOCTYPES.forEach(t=>USER_DOC_ACCESS[t]=(map&&map[t])||'full');
+  renderUserDocAccess()}
+function setUserDocLevel(t,l){
+  if(t==='*')USERS_BLOCKABLE_DOCTYPES.forEach(x=>USER_DOC_ACCESS[x]=l);else USER_DOC_ACCESS[t]=l;
+  renderUserDocAccess()}
+function renderUserDocAccess(){
+  const el=$('user-doc-access');if(!el)return;
+  const seg=(t,cur)=>'<div class=seg>'+DOC_ACCESS_LEVELS.map(([l,lab])=>
+    '<button type=button data-l='+l+(cur===l?' class=on':'')+' onclick="setUserDocLevel(\''+t+'\',\''+l+'\')">'+lab+'</button>').join('')+'</div>';
+  const vals=USERS_BLOCKABLE_DOCTYPES.map(t=>USER_DOC_ACCESS[t]);
+  const allSame=vals.length&&vals.every(v=>v===vals[0])?vals[0]:'';
+  el.innerHTML='<div class="docaccrow docaccall"><span>Set all</span>'+seg('*',allSame)+'</div>'+
+    USERS_BLOCKABLE_DOCTYPES.map(t=>'<div class=docaccrow><span>'+escHtml(DOCTYPE_LABEL[t]||t)+'</span>'+seg(t,USER_DOC_ACCESS[t])+'</div>').join('')}
 // ---- Drag-and-drop two-zone permission pickers (brand lock / blocked
 // tools / blocked doc types) — per explicit request: "make it small
 // boxes so it will look symetrical also the admin pannel role
@@ -19838,7 +20028,7 @@ async function loadUsersAdmin(){
   if(r.pending_publish){const n=$('users-publish-note');n.style.color='var(--danger)';n.textContent='This PC has older user changes that never reached the cloud, so other PCs can\'t see them yet.'}USERS_BRANDS=r.brands;USERS_BLOCKABLE_DOCTYPES=r.blockable_doc_types||[];
   permSetup('brand',USERS_BRANDS,engineBrandLabel,'user-brand-lock','Available (unrestricted)','Locked to');
   permSetup('tools',USERS_BLOCKABLE,t=>TOOL_LABEL[t]||t,'user-blocked-tools','Allowed','Blocked');
-  permSetup('doctypes',USERS_BLOCKABLE_DOCTYPES,t=>DOCTYPE_LABEL[t]||t,'user-blocked-doctypes','Allowed','Blocked');
+  if(!EDITING_USERNAME)setUserDocAccess({});
   renderUsersList()}
 function engineBrandLabel(code){
   const b=BRAND_LIST.find(x=>x.code===code);return b?b.label:code}
@@ -19857,7 +20047,7 @@ function editUser(username){
   $('user-role').value=u.role;
   permSetSelected('brand',u.brand_lock||[]);
   permSetSelected('tools',u.blocked_tools||[]);
-  permSetSelected('doctypes',u.blocked_doc_types||[]);
+  setUserDocAccess(u.doc_access||{});
   renderUserRoleFields()}
 function resetUserForm(){
   EDITING_USERNAME=null;
@@ -19866,7 +20056,7 @@ function resetUserForm(){
   $('user-role').value='user';
   permSetSelected('brand',[]);
   permSetSelected('tools',[]);
-  permSetSelected('doctypes',[]);
+  setUserDocAccess({});
   renderUserRoleFields()}
 function renderUserRoleFields(){
   $('user-restrict-fields').style.display=$('user-role').value==='admin'?'none':''}
@@ -19875,9 +20065,10 @@ async function saveUserForm(){
   if(!username){toast('Username required');return}
   const brandLock=[...(PERM_GROUPS.brand?PERM_GROUPS.brand.selected:[])];
   const blocked=[...(PERM_GROUPS.tools?PERM_GROUPS.tools.selected:[])];
-  const blockedDocTypes=[...(PERM_GROUPS.doctypes?PERM_GROUPS.doctypes.selected:[])];
+  const docAccess={...USER_DOC_ACCESS};
   const body={username,password:$('user-password').value||undefined,role:$('user-role').value,
-    brand_lock:brandLock,blocked_tools:blocked,blocked_doc_types:blockedDocTypes};
+    brand_lock:brandLock,blocked_tools:blocked,doc_access:docAccess,
+    blocked_doc_types:Object.keys(docAccess).filter(t=>docAccess[t]==='none')};
   const r=await fetch('/api/accounts-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
   const note=$('users-publish-note');
   if(!r.ok){note.style.color='var(--danger)';note.textContent=r.error||'Could not save user';toast('Could not save '+username+' — see the note below');return}

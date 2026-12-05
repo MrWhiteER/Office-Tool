@@ -58,6 +58,7 @@ Each user record:
 """
 import json
 import os
+import time
 
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -92,7 +93,29 @@ BLOCKABLE_TOOLS = ("settings", "clients", "submissions", "statement", "alldocs")
 # both the current Quotation pipeline and legacy QTN (see /api/index's
 # own "QTN2 matches both" comment) — one entry for what's conceptually
 # one filter tab in the UI.
-BLOCKABLE_DOC_TYPES = ("INV", "DO", "QTN2", "PI", "RV", "CN", "EXP", "CAT")
+BLOCKABLE_DOC_TYPES = ("QTN2", "INV", "DO", "PO", "CAT", "EXP", "PI", "RV", "CN")
+# Per-category access level (Edy, 2026-12-05), finer than blocked_doc_types:
+#   full   - see, download, edit, delete, move, make new
+#   create - see and download, make new; can't edit/delete/move existing ones
+#   view   - see and download only
+#   none   - hidden: not listed, can't be opened or made
+# Stored as doc_access {TYPE: level}; a type missing from it is "full".
+# blocked_doc_types is still written (= the "none" types) so PCs on an
+# older version keep hiding them.
+DOC_ACCESS_LEVELS = ("full", "create", "view", "none")
+
+
+def normalize_doc_access(u):
+    """{TYPE: level} for every blockable type, from doc_access, falling
+    back to the older blocked_doc_types list."""
+    raw = (u or {}).get("doc_access")
+    out = {}
+    for t in BLOCKABLE_DOC_TYPES:
+        lvl = raw.get(t) if isinstance(raw, dict) else None
+        if lvl not in DOC_ACCESS_LEVELS:
+            lvl = "none" if t in ((u or {}).get("blocked_doc_types") or []) else "full"
+        out[t] = lvl
+    return out
 BRAND_CODES = tuple(engine.BRANDS.keys())
 
 
@@ -120,9 +143,22 @@ def _read_json(path):
 
 
 def _write_json(path, data):
+    # Temp file + rename, so a request reading the cache mid-write (every
+    # request does now, see load_accounts) never sees half a file.
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+    # Windows refuses the rename while another thread has the file open
+    # for a read; those reads take microseconds, so retry briefly.
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 class CloudSyncError(Exception):
@@ -287,11 +323,29 @@ def refresh_from_cloud():
     return True
 
 
+_LOAD_CACHE = {"key": None, "data": None}
+
+
 def load_accounts():
-    data = _read_json(LOCAL_CACHE)
-    if data is None or not isinstance(data.get("users"), list):
-        data = _default_accounts()
-    return data
+    """Reads the local cache. Every request now re-checks the logged-in
+    user's permissions (app.py's _sync_session_perms), so the parsed file
+    is reused until its size/mtime changes. Callers get a deep copy, since
+    some mutate what they get back."""
+    try:
+        st = os.stat(LOCAL_CACHE)
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = "missing"
+    if key != _LOAD_CACHE["key"]:
+        data = _read_json(LOCAL_CACHE)
+        if data is None or not isinstance(data.get("users"), list):
+            if _LOAD_CACHE["data"] is not None and key != "missing":
+                # unreadable right now (locked by antivirus, say): keep the
+                # last good copy rather than logging everyone out
+                return json.loads(json.dumps(_LOAD_CACHE["data"]))
+            data = _default_accounts()
+        _LOAD_CACHE["key"], _LOAD_CACHE["data"] = key, data
+    return json.loads(json.dumps(_LOAD_CACHE["data"]))
 
 
 def save_accounts(data):
@@ -347,7 +401,8 @@ def _public(u):
         "role": u.get("role", "user"),
         "brand_lock": _normalize_brand_lock(u.get("brand_lock")),
         "blocked_tools": u.get("blocked_tools", []),
-        "blocked_doc_types": u.get("blocked_doc_types", []),
+        "blocked_doc_types": [t for t, l in normalize_doc_access(u).items() if l == "none"],
+        "doc_access": normalize_doc_access(u),
         # Per-user preferences (currently just "theme") — see
         # save_user_setting() below. Included here so login and
         # /api/current-user hand it to the frontend for free, no extra
@@ -365,7 +420,7 @@ def list_users():
     return [_public(u) for u in load_accounts().get("users", [])]
 
 
-def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocked_doc_types=None):
+def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocked_doc_types=None, doc_access=None):
     """Create or update a user. password=None on an edit keeps the
     existing hash. brand_lock: a list of brand codes (or a single bare
     string, accepted for backward compatibility — see
@@ -379,7 +434,11 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
         raise ValueError("Invalid role.")
     brand_lock = [b for b in _normalize_brand_lock(brand_lock) if b in BRAND_CODES]
     blocked_tools = [t for t in (blocked_tools or []) if t in BLOCKABLE_TOOLS]
-    blocked_doc_types = [t for t in (blocked_doc_types or []) if t in BLOCKABLE_DOC_TYPES]
+    if isinstance(doc_access, dict):
+        doc_access = normalize_doc_access({"doc_access": doc_access})
+    else:
+        doc_access = normalize_doc_access({"blocked_doc_types": blocked_doc_types or []})
+    blocked_doc_types = [t for t, l in doc_access.items() if l == "none"]
     def mutate(data):
         users = data.setdefault("users", [])
         existing = next((u for u in users if u.get("username", "").lower() == username.lower()), None)
@@ -388,6 +447,7 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
             existing["brand_lock"] = brand_lock
             existing["blocked_tools"] = blocked_tools
             existing["blocked_doc_types"] = blocked_doc_types
+            existing["doc_access"] = doc_access
             if password:
                 existing["password_hash"] = generate_password_hash(password)
             return _public(existing)
@@ -400,6 +460,7 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
             "brand_lock": brand_lock,
             "blocked_tools": blocked_tools,
             "blocked_doc_types": blocked_doc_types,
+            "doc_access": doc_access,
         })
         return _public(users[-1])
     # Saved straight to R2 (see _apply_change()) — raises CloudSyncError
