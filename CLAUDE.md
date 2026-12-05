@@ -2488,3 +2488,16 @@ render time; and switching brand never re-rendered the preview at all.
   (falls back to `current_brand()` if unknown or outside the user's
   `brand_lock`). `setBrand` clears every tool's cached preview and
   re-renders the open tool.
+- **Typing froze while the preview updated** (Edy, same day). With a few
+  big photos, every preview request and every 5s draft autosave sent the
+  whole form with full base64 photos (~46 MB with three 11 MB JPEGs). The
+  browser copies that body on its main thread, about 0.8s per send, so keys
+  landed seconds late (measured up to 5s). Photos are now uploaded once
+  (`pvRefPhotos`/`pvPhotoId` → `POST /api/photo-cache?id=&h=<data URI
+  header>`, raw bytes into `DATA_BASE/_cs_photos/`, swept after 3 days) and
+  payloads carry `pvphoto:<id>`. `/api/preview-draft` and `/api/drafts`
+  swap refs back with `_resolve_photo_refs` (drafts get the byte-identical
+  original); unknown ids return `{"missing_photos":[...]}` and the page
+  re-uploads. `docSig` uses refs too, and autosave skips when nothing
+  changed (`LAST_AUTOSAVE_SIG`). Generate still sends full photos. After:
+  key lag under 35ms with the same photos.

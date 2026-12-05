@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 _cs_cache/
 _cs_draft/
+_cs_photos/
 _cs_import/
 config.json
 drafts/

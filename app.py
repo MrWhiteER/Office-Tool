@@ -3805,6 +3805,10 @@ def api_save_draft():
     if doc_type not in engine.DOC_TYPES:
         return jsonify({"error": "Unknown document type."}), 400
     data = body.get("data") or {}
+    missing = set()
+    data = _resolve_photo_refs(data, missing)
+    if missing:
+        return jsonify({"missing_photos": sorted(missing)})
     company = (data.get("company") or "").strip()
     if not company:
         return jsonify({"error": "Enter the company name before saving a draft."}), 400
@@ -5961,6 +5965,101 @@ def _shrink_photos_for_preview(value):
         return [_shrink_photos_for_preview(v) for v in value]
     return value
 
+# Photo references (2026-12-05). Sending every embedded photo inside every
+# live-preview request and every 5s draft autosave froze the window for ~1s
+# each time with a few big photos (the browser has to copy tens of MB of
+# base64 on its main thread to send it), so typing stalled and keys landed
+# late. The page now uploads each photo ONCE (/api/photo-cache, raw bytes)
+# and sends "pvphoto:<id>" in its place; the server swaps the reference back
+# for the photo here. Originals live on disk (a draft saved from a reference
+# must keep the full photo); previews use the shrunk copy.
+PHOTO_CACHE_DIR = os.path.join(engine.DATA_BASE, "_cs_photos")  # scratch, safe to delete
+PHOTO_CACHE_KEEP_SECS = 3 * 24 * 3600
+_PHOTO_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_photo_cache_last_sweep = [0.0]
+
+def _photo_cache_paths(pid):
+    return os.path.join(PHOTO_CACHE_DIR, pid + ".bin"), os.path.join(PHOTO_CACHE_DIR, pid + ".hdr")
+
+def _sweep_photo_cache():
+    now = time.time()
+    if now - _photo_cache_last_sweep[0] < 600:
+        return
+    _photo_cache_last_sweep[0] = now
+    try:
+        for name in os.listdir(PHOTO_CACHE_DIR):
+            path = os.path.join(PHOTO_CACHE_DIR, name)
+            try:
+                if now - os.path.getmtime(path) > PHOTO_CACHE_KEEP_SECS:
+                    os.remove(path)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+@app.post("/api/photo-cache")
+def api_photo_cache():
+    pid = request.args.get("id", "")
+    header = request.args.get("h", "")
+    if not _PHOTO_ID_RE.match(pid) or not header.startswith("data:") or len(header) > 200:
+        return jsonify({"error": "Bad photo id."}), 400
+    raw = request.get_data()
+    if not raw:
+        return jsonify({"error": "Empty photo."}), 400
+    os.makedirs(PHOTO_CACHE_DIR, exist_ok=True)
+    bin_path, hdr_path = _photo_cache_paths(pid)
+    tmp = bin_path + "." + uuid.uuid4().hex[:8]
+    with open(tmp, "wb") as f:
+        f.write(raw)
+    os.replace(tmp, bin_path)
+    with open(hdr_path, "w", encoding="utf-8") as f:
+        f.write(header)
+    _sweep_photo_cache()
+    return jsonify({"ok": True})
+
+_photo_uri_mem = {}  # pid -> full data URI (small LRU, avoids re-reading/encoding on every preview)
+_photo_uri_lock = threading.Lock()
+
+def _photo_uri(pid):
+    with _photo_uri_lock:
+        hit = _photo_uri_mem.get(pid)
+    if hit is not None:
+        return hit
+    bin_path, hdr_path = _photo_cache_paths(pid)
+    try:
+        with open(hdr_path, encoding="utf-8") as f:
+            header = f.read().strip()
+        with open(bin_path, "rb") as f:
+            raw = f.read()
+        os.utime(bin_path, None)
+    except OSError:
+        return None
+    uri = header + "," + (base64.b64encode(raw).decode("ascii") if header.endswith(";base64") else raw.decode("utf-8", "replace"))
+    with _photo_uri_lock:
+        if len(_photo_uri_mem) >= 12:
+            _photo_uri_mem.pop(next(iter(_photo_uri_mem)))
+        _photo_uri_mem[pid] = uri
+    return uri
+
+def _resolve_photo_refs(value, missing):
+    """Swaps every "pvphoto:<id>" string back for the full photo data URI.
+    Ids the server doesn't have (cache swept, app restarted on a new data
+    folder) are collected in `missing` so the page can upload them again."""
+    if isinstance(value, str):
+        if value.startswith("pvphoto:"):
+            pid = value[8:]
+            uri = _photo_uri(pid) if _PHOTO_ID_RE.match(pid) else None
+            if uri is None:
+                missing.add(pid)
+                return ""
+            return uri
+        return value
+    if isinstance(value, dict):
+        return {k: _resolve_photo_refs(v, missing) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_photo_refs(v, missing) for v in value]
+    return value
+
 # Clickable live preview: the preview is a PNG of the real PDF, so the PDF
 # itself is the source of truth for WHERE things landed. Words come straight
 # from PyMuPDF (with block/line ids so the client can rebuild the whole line
@@ -6085,6 +6184,10 @@ def api_preview_draft():
     skip = _pv_register(request.headers.get("X-Preview-Slot", "")[:120], seq)
     if skip is not None and skip():
         return jsonify({"superseded": True})
+    missing = set()
+    data = _resolve_photo_refs(data, missing)
+    if missing:
+        return jsonify({"missing_photos": sorted(missing)})
     # The brand this window is showing. Reading config.json at render time
     # used to give the previous profile's format right after a switch.
     brand = (data.get("brand") or "").strip().upper()
@@ -16343,6 +16446,46 @@ function pvCachePut(t,sig,r){
   while(c.size>PV_CACHE_MAX)c.delete(c.keys().next().value)}
 // Brand (profile) switch: every tool's preview is now the wrong format.
 // Forget them all and render the current tool again right away.
+// ---------------------------------------------------------------- photo references
+// Big photos used to travel inside every live-preview request and every 5s
+// draft autosave. Sending tens of MB of base64 blocks the window's main
+// thread for about a second each time, so typing froze and keys landed
+// late. Each photo is now uploaded once (/api/photo-cache) and the payload
+// carries "pvphoto:<id>" instead; the server swaps it back.
+const PV_PHOTO_MIN=4096;
+const PV_PHOTO_ID=new Map(), PV_PHOTO_SRC=new Map(), PV_PHOTO_UP=new Map();
+function pvNewPhotoId(){
+  const a=new Uint8Array(16);(window.crypto||{}).getRandomValues?crypto.getRandomValues(a):a.forEach((_,i)=>a[i]=Math.random()*256|0);
+  return [...a].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function pvUploadPhoto(id,src){
+  const blob=await fetch(src).then(r=>r.blob());
+  const r=await fetch('/api/photo-cache?id='+id+'&h='+encodeURIComponent(src.slice(0,src.indexOf(','))),
+    {method:'POST',headers:{'Content-Type':blob.type||'application/octet-stream'},body:blob});
+  if(!r.ok)throw new Error('photo upload failed')}
+function pvStartUpload(id){
+  const src=PV_PHOTO_SRC.get(id);if(!src)return;
+  const pr=pvUploadPhoto(id,src).catch(e=>{PV_PHOTO_UP.delete(id);throw e});
+  pr.catch(()=>{});PV_PHOTO_UP.set(id,pr)}
+function pvPhotoId(src){
+  let id=PV_PHOTO_ID.get(src);
+  if(!id){
+    id=pvNewPhotoId();PV_PHOTO_ID.set(src,id);PV_PHOTO_SRC.set(id,src);
+    if(PV_PHOTO_ID.size>200){const old=PV_PHOTO_ID.keys().next().value;const oid=PV_PHOTO_ID.get(old);PV_PHOTO_ID.delete(old);PV_PHOTO_SRC.delete(oid);PV_PHOTO_UP.delete(oid)}}
+  if(!PV_PHOTO_UP.has(id))pvStartUpload(id);
+  return id}
+// Copy of v with every embedded photo replaced by its reference; ids used
+// are added to `ids` when given.
+function pvRefPhotos(v,ids){
+  if(typeof v==='string'){
+    if(v.length>=PV_PHOTO_MIN&&v.startsWith('data:')&&v.indexOf(',')>0){const id=pvPhotoId(v);if(ids)ids.add(id);return 'pvphoto:'+id}
+    return v}
+  if(Array.isArray(v))return v.map(x=>pvRefPhotos(x,ids));
+  if(v&&typeof v==='object'){const o={};for(const k in v)o[k]=pvRefPhotos(v[k],ids);return o}
+  return v}
+async function pvPhotosReady(ids){
+  for(const id of ids)if(!PV_PHOTO_UP.has(id))pvStartUpload(id);
+  try{await Promise.all([...ids].map(id=>PV_PHOTO_UP.get(id)))}catch(e){}}
+function pvForgetPhotos(list){(list||[]).forEach(id=>PV_PHOTO_UP.delete(id))}
 function pvInvalidateAll(){
   for(const k in PV_CACHE)PV_CACHE[k].clear();
   for(const k in PV_STATE){PV_STATE[k].previewSig='';}
@@ -16596,7 +16739,8 @@ async function runPreviewNow(){
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   data.brand=BRAND;  // render in the profile this window shows, not whatever config.json says right now
-  const body=JSON.stringify(data);
+  const photoIds=new Set();
+  const body=JSON.stringify(pvRefPhotos(data,photoIds));
   const sig=pvHash(body);
   // Same data as what's on screen: nothing to do.
   if(sig===previewSig&&previewDraftId&&!previewFileRel&&previewPages)return;
@@ -16611,13 +16755,18 @@ async function runPreviewNow(){
   if(wasShowingPages)pages.classList.add('pv-loading');
   let r;
   try{
-    r=await fetch('/api/preview-draft',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Slot':PV_CLIENT+':'+t,'X-Preview-Seq':String(mySeq)},body}).then(r=>r.json());
+    const send=()=>fetch('/api/preview-draft',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Slot':PV_CLIENT+':'+t,'X-Preview-Seq':String(mySeq)},body}).then(r=>r.json());
+    await pvPhotosReady(photoIds);
+    if(mySeq!==PV_SEQ[t]){if(pages)pages.classList.remove('pv-loading');return}
+    r=await send();
+    if(r.missing_photos){pvForgetPhotos(r.missing_photos);await pvPhotosReady(photoIds);r=await send()}
   }catch(e){
     if(mySeq===PV_SEQ[t]&&pages)pages.classList.remove('pv-loading');
     return}
   if(mySeq!==PV_SEQ[t])return;  // superseded by a newer request for this tool
   if(pages)pages.classList.remove('pv-loading');
   if(r.superseded)return;
+  if(r.missing_photos&&!r.error)r.error='A photo could not be sent to the preview. Try again.';
   if(!r.error)pvCachePut(t,sig,r);
   if(TYPE!==t){
     // The user moved to another tool while this rendered: keep it for
@@ -16860,7 +17009,7 @@ let DRAFTS=[];
 // still matches it. GENERATING pauses autosave during Generate, and GEN_SEQ
 // catches an autosave that was already on its way when Generate finished.
 // (CLEAN_SIG/GENERATING/GEN_SEQ are declared with the other globals at the top of the script)
-function docSig(data){const d=Object.assign({},data);delete d.replace;return JSON.stringify(d)}
+function docSig(data){const d=Object.assign({},data);delete d.replace;return JSON.stringify(pvRefPhotos(d))}
 function formIsClean(data){return !!CLEAN_SIG&&docSig(data)===CLEAN_SIG}
 async function saveDraftFromForm(){
   const data=collectDocData();
@@ -16941,13 +17090,23 @@ async function deleteDraft(id,skipTrash){
 // still update EDITING_DRAFT. pagehide fires for an actual close/navigate,
 // where a normal fetch isn't reliably given time to complete, so that one
 // uses sendBeacon instead, which is purpose-built to survive it.
+// Last autosave that went through (type + draft id + form with photo refs):
+// the 5s loop skips while nothing changed, instead of re-sending the form.
+let LAST_AUTOSAVE_SIG='';
 async function autosaveDraft(){
   if(GENERATING)return;
   const data=collectDocData();
   if(!data.company||formIsClean(data))return;
-  const body={id:EDITING_DRAFT||'',doc_type:TYPE,data};
+  const photoIds=new Set();
+  const refd=pvRefPhotos(data,photoIds);
+  const sig=TYPE+'|'+(EDITING_DRAFT||'')+'|'+JSON.stringify(refd);
+  if(EDITING_DRAFT&&sig===LAST_AUTOSAVE_SIG)return;
+  const body={id:EDITING_DRAFT||'',doc_type:TYPE,data:refd};
   const seq=GEN_SEQ;
+  await pvPhotosReady(photoIds);
   const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+  if(r.missing_photos){pvForgetPhotos(r.missing_photos);return}  // re-uploaded on the next tick
+  if(r.draft)LAST_AUTOSAVE_SIG=TYPE+'|'+r.draft.id+'|'+JSON.stringify(refd);
   // Generate finished while this save was in flight: what it saved is now
   // a real document, so drop it again instead of leaving a stray draft.
   if(seq!==GEN_SEQ){if(r.draft&&r.draft.id!==EDITING_DRAFT)deleteDraft(r.draft.id,true);return}
