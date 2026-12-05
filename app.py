@@ -4135,10 +4135,18 @@ def _rev_number_key(num):
         return num.lstrip("0") or "0"
     return num.upper()
 
+def _cat_product_key(dtype, company):
+    """Sololuce Datasheet numbers are not unique (several products share
+    0001, 0013, ...), so a CAT document is its number AND its product name.
+    Without this, All Docs folded different products into one row and hid
+    them (Edy, 2026-12-05)."""
+    return (company or "").upper() if (dtype or "").upper() == "CAT" else ""
+
 def _rev_group_key(r):
     if not r.get("parsed"):
         return None
-    return ((r.get("type") or "").upper(), _rev_number_key(r.get("number")), (r.get("brand") or ""))
+    t = (r.get("type") or "").upper()
+    return (t, _rev_number_key(r.get("number")), (r.get("brand") or ""), _cat_product_key(t, r.get("company")))
 
 _REV_FIELDS = ("rel", "rev", "date", "type", "number", "formats", "company_label", "project_label",
                "folder_company", "status", "generated_by", "generated_at", "parsed", "po_mode")
@@ -4161,10 +4169,10 @@ def _collapse_revisions(recs):
         out.append(top)
     return out
 
-def _doc_revisions(folder, doc_type, number, brand):
+def _doc_revisions(folder, doc_type, number, brand, company=""):
     """[(rev, path)] of every saved revision of one document in a doc folder."""
     found = []
-    want = (doc_type.upper(), _rev_number_key(number), (brand or "").upper())
+    want = (doc_type.upper(), _rev_number_key(number), (brand or "").upper(), _cat_product_key(doc_type, company))
     if not folder or not os.path.isdir(folder):
         return found
     for root, _dirs, files in os.walk(folder):
@@ -4172,7 +4180,7 @@ def _doc_revisions(folder, doc_type, number, brand):
             m = engine.parse_filename(fn)
             if not m or m["ext"].lower() not in ("pdf", "xlsx"):
                 continue
-            if (m["type"].upper(), _rev_number_key(m["number"]), (m.get("brand") or "").upper()) == want:
+            if (m["type"].upper(), _rev_number_key(m["number"]), (m.get("brand") or "").upper(), _cat_product_key(m["type"], m.get("company"))) == want:
                 found.append((int(m["rev"]), os.path.join(root, fn)))
     return found
 
@@ -4191,7 +4199,7 @@ def _apply_revision_rule(data, dtype, replace, folder, brand):
     if _rev_number_key(data.get("number")) != _rev_number_key(old["number"]):
         return replace, False   # renumbered: a different document, old behaviour
     old_rev = int(old["rev"])
-    revs = [rv for rv, _p in _doc_revisions(folder, dtype, old["number"], old.get("brand") or brand)]
+    revs = [rv for rv, _p in _doc_revisions(folder, dtype, old["number"], old.get("brand") or brand, old.get("company"))]
     latest = max(revs + [old_rev])
     if old_rev < latest:
         data["rev"] = latest + 1
@@ -19048,7 +19056,12 @@ function renderList(){
   // opened lazily on the first visible row of a group, closed when the group
   // changes or when the "+N more" cap is hit, so the "+N more" prompt itself
   // sits outside/below the cluster as its own distinct affordance.
-  let html='',lastCo=null,coCount=0,groupOpen=false;
+  // Sololuce Datasheets: their file numbers are not unique and run in
+  // creation order, so under the series/A-Z grouping they jumped around
+  // (0001, 0013, 0001, 0027...). Datasheet rows show their position in
+  // the list instead (1, 2, 3... in the order shown); the file number
+  // stays in the tooltip and in search (Edy, 2026-12-05).
+  let html='',lastCo=null,coCount=0,groupOpen=false,catSeq=0;
   rows.forEach(r=>{
     const g=allDocsGroupKey(r);
     if(g!==lastCo){
@@ -19155,7 +19168,7 @@ function renderList(){
     }
     html+='<div class="row'+(r.in_progress?' inprogress':'')+(xs?' expst xs-'+xs.status:'')+(ALLDOCS_SELECTED.has(rel)?' selected':'')+'" data-rel="'+rel+'" data-type="'+(r.type||'')+'" oncontextmenu="openAllDocsCtxMenu(\''+rel+'\',\''+folderCompany+'\',\''+label+'\',event)" onmouseenter="showPrev(event,\''+rel+'\','+canPreview+')" onmousemove=movePrev(event) onmouseleave=hidePrev()>'+
       '<input type=checkbox class=adsel onclick="event.stopPropagation()" onchange="toggleAllDocsSelect(\''+rel+'\',this.checked)"'+(ALLDOCS_SELECTED.has(rel)?' checked':'')+'>'+
-      '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span><span class=mono style=width:70px>'+(r.number||'—')+'</span>'+
+      '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(++catSeq).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
       (r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
