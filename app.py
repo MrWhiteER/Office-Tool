@@ -4136,11 +4136,13 @@ def _rev_number_key(num):
     return num.upper()
 
 def _cat_product_key(dtype, company):
-    """Sololuce Datasheet numbers are not unique (several products share
-    0001, 0013, ...), so a CAT document is its number AND its product name.
-    Without this, All Docs folded different products into one row and hid
-    them (Edy, 2026-12-05)."""
-    return (company or "").upper() if (dtype or "").upper() == "CAT" else ""
+    """A revision belongs to the same document only when the number AND the
+    name match: the product for a datasheet, the company for every other
+    type. Datasheet numbers repeat (AQUA, AZZURRI and SANZIO-RT are all
+    0001), and All Docs folded different products into one row and listed
+    them as each other's revisions (Edy, 2026-12-05: "make sure the
+    revisions are for the same exact product, quotation, invoice")."""
+    return re.sub(r"[^A-Z0-9]", "", (company or "").upper())
 
 def _rev_group_key(r):
     if not r.get("parsed"):
