@@ -15,6 +15,9 @@ import update_checker
 import runtime_manager
 import accounts
 import activity
+import audit
+import backup
+import pc_health
 import photo_store
 import google_oauth
 import scanner
@@ -62,7 +65,9 @@ _PUBLIC_PATHS = {"/", "/api/login", "/api/current-user", "/api/check-update", "/
                   # the user's SYSTEM browser, a completely different
                   # cookie jar with no session on it at all — see
                   # google_oauth.py's own module docstring.
-                  "/api/oauth/google-configured", "/api/oauth/google-start", "/api/oauth/google-callback", "/api/oauth/google-finish"}
+                  "/api/oauth/google-configured", "/api/oauth/google-start", "/api/oauth/google-callback", "/api/oauth/google-finish",
+                  # Forgot password (login page): request, check, finish.
+                  "/api/password-reset-request", "/api/password-reset-status", "/api/password-reset-complete"}
 # Tool-block enforcement: which URL prefixes are hard-blocked server-side
 # for each blockable view (see accounts.py's BLOCKABLE_TOOLS). This list is
 # deliberately narrow — audited call-site by call-site — because this
@@ -89,6 +94,65 @@ _TOOL_PREFIXES = {
     "alldocs": ("/api/alldocs-clone", "/api/alldocs-delete", "/api/alldocs-move"),
 }
 
+# ---- Audit log hooks (audit.py): one place that records every
+# successful document / account / settings action, from the request and
+# the response, so the routes themselves stay unchanged.
+def _doc_label(rel):
+    m = engine.parse_filename(os.path.basename(rel or "")) or {}
+    return {"rel": rel, "doc_type": (m.get("type") or "").upper() or None,
+            "number": m.get("number"), "company": (m.get("company") or "").replace("-", " ") or None}
+
+@app.after_request
+def _audit_after(resp):
+    try:
+        if request.method != "POST" or resp.status_code >= 400 or not session.get("user"):
+            return resp
+        path, user = request.path, session.get("user")
+        body = request.get_json(silent=True) or {}
+        out = resp.get_json(silent=True) if resp.is_json else None
+        out = out if isinstance(out, dict) else {}
+        if out.get("ok") is False:
+            return resp
+        if path == "/api/generate":
+            rel = out.get("rel") or out.get("pdf") or out.get("file") or ""
+            audit.log("doc_edited" if (body.get("replace") or "").strip() else "doc_created", user,
+                      doc_type=(body.get("doc_type") or "").upper(), number=str(body.get("number") or ""),
+                      company=re.sub(r"<[^>]*>", "", str(body.get("company") or ""))[:120], rel=rel,
+                      brand=current_brand())
+        elif path == "/api/alldocs-delete":
+            for rel in out.get("deleted") or []:
+                audit.log("doc_deleted", user, **_doc_label(rel))
+        elif path == "/api/alldocs-clone":
+            for rel in out.get("cloned") or []:
+                audit.log("doc_cloned", user, **_doc_label(rel))
+        elif path == "/api/alldocs-move":
+            for rel in out.get("moved") or []:
+                audit.log("doc_moved", user, to=body.get("target_company"), **_doc_label(rel))
+        elif path == "/api/file-op":
+            act = {"delete": "doc_deleted", "move": "doc_moved", "copy": "doc_cloned"}.get(body.get("op"))
+            if act:
+                audit.log(act, user, to=body.get("dest_company"), **_doc_label(body.get("rel")))
+        elif path == "/api/doc-download":
+            audit.log("doc_downloaded", user, **_doc_label(body.get("rel")))
+        elif path == "/api/print-document":
+            audit.log("doc_printed", user, **_doc_label(body.get("rel")))
+        elif path == "/api/doc-exp-status":
+            audit.log("exp_status", user, status=body.get("status") or "cleared", **_doc_label(body.get("rel")))
+        elif path == "/api/finance/mark-paid":
+            audit.log("invoice_paid", user, paid=bool(body.get("paid")), **_doc_label(body.get("rel")))
+        elif path in ("/api/trash-restore", "/api/trash-purge"):
+            audit.log("trash_restored" if path.endswith("restore") else "trash_purged", user, item=body.get("id"))
+        elif path == "/api/trash-empty":
+            audit.log("trash_purged", user, item="all")
+        elif path == "/api/settings":
+            audit.log("settings_changed", user, fields=sorted(body.keys())[:20])
+    except Exception:
+        pass
+    return resp
+
+_MUST_CHANGE_OK = ("/api/change-password", "/api/logout", "/api/current-user", "/api/user-settings",
+                   "/api/profile-picture", "/api/brands", "/api/ping")
+
 @app.before_request
 def _require_login():
     path = request.path
@@ -98,12 +162,16 @@ def _require_login():
     if not user:
         return jsonify({"error": "Not logged in."}), 401
     if not _sync_session_perms():
-        return jsonify({"error": "Your account was removed. Please log in again."}), 401
+        return jsonify({"error": "You were signed out by an admin. Please log in again."}), 401
+    # Admin set a temporary password: nothing else works until the user
+    # picks their own (the page shows the change-password box).
+    if session.get("must_change_password") and path not in _MUST_CHANGE_OK:
+        return jsonify({"error": "Please set a new password first.", "must_change_password": True}), 403
     # Admin Tools > User Activity: a remembered login that survived an app
     # restart counts as a new session on this PC (see activity.py).
     if path != "/api/logout":
         activity.ensure(session)
-    if path.startswith("/api/accounts") and session.get("role") != "admin":
+    if (path.startswith("/api/accounts") or path.startswith("/api/admin/")) and session.get("role") != "admin":
         return jsonify({"error": "Admin access required."}), 403
     # Cloudflare/R2 settings are admin-only to even SEE, not just change
     # (explicit request) — non-admins get zero fields, silently using the
@@ -146,8 +214,17 @@ def _sync_session_perms():
         session.clear()
         return False
     pub = accounts._public(u)
+    # Suspended, or "sign out everywhere" since this session started.
+    if pub["suspended"] or pub["session_epoch"] > int(session.get("session_epoch") or 0):
+        activity_id = session.get("activity_id")
+        if activity_id:
+            activity.end(activity_id, "suspended" if pub["suspended"] else "signed out by admin")
+        session.clear()
+        return False
+    if session.get("must_change_password") != pub["must_change_password"]:
+        session["must_change_password"] = pub["must_change_password"]
     lock_before = session.get("brand_lock") or []
-    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access"):
+    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access", "own_only", "max_discount"):
         if session.get(k) != pub[k]:
             session[k] = pub[k]
     # Newly locked out of the brand this PC is on: move to an allowed one,
@@ -174,6 +251,11 @@ def _establish_session(u, remember=True, how="password"):
     session["blocked_tools"] = u["blocked_tools"]
     session["blocked_doc_types"] = u.get("blocked_doc_types", [])
     session["doc_access"] = u.get("doc_access") or {}
+    session["own_only"] = u.get("own_only") or []
+    session["max_discount"] = u.get("max_discount")
+    session["session_epoch"] = int(u.get("session_epoch") or 0)
+    session["must_change_password"] = bool(u.get("must_change_password"))
+    audit.log("login", u["username"], how=how)
     # "Remember me" checkbox (defaults checked): permanent=True gives the
     # cookie a real expiry (PERMANENT_SESSION_LIFETIME, set below to 30
     # days) so it survives closing/reopening the app; unchecked makes it a
@@ -194,19 +276,49 @@ def _establish_session(u, remember=True, how="password"):
 @app.post("/api/login")
 def api_login():
     data = request.json or {}
+    uname = (data.get("username") or "").strip().lower()
+    wait = _login_locked_for(uname)
+    if wait:
+        return jsonify({"ok": False, "error": f"Too many wrong passwords. Try again in {wait} minute{'s' if wait != 1 else ''}."}), 429
     u = accounts.verify_login(data.get("username", ""), data.get("password", ""))
+    if u and u.get("suspended"):
+        audit.log("login_failed", u["username"], reason="suspended")
+        return jsonify({"ok": False, "error": "This account is suspended. Ask an admin to turn it back on."}), 403
     if not u:
+        _login_failed(uname)
+        audit.log("login_failed", data.get("username", "")[:60], reason="wrong password")
         # A user added (or a password changed) on another PC only exists
         # here once this PC has pulled the newest accounts.json — say so
         # when that pull failed, instead of a misleading bare "wrong".
         if accounts.LAST_REFRESH_ERROR:
             return jsonify({"ok": False, "error": "Wrong username or password — or this PC couldn't reach the cloud to check for new or changed accounts. Check the internet connection and try again."}), 401
         return jsonify({"ok": False, "error": "Wrong username or password."}), 401
+    _LOGIN_FAILS.pop(uname, None)
     _establish_session(u, remember=data.get("remember", True))
     return jsonify({"ok": True, **u})
 
+# Password lockout: 5 wrong passwords for one username locks it on this PC
+# for 15 minutes (per PC, in memory; every failure is also in the audit log).
+_LOGIN_FAILS = {}   # username -> [timestamps]
+_LOCK_AFTER, _LOCK_MINUTES = 5, 15
+
+def _login_failed(uname):
+    now = time.time()
+    fails = [t for t in _LOGIN_FAILS.get(uname, []) if now - t < _LOCK_MINUTES * 60]
+    fails.append(now)
+    _LOGIN_FAILS[uname] = fails
+
+def _login_locked_for(uname):
+    now = time.time()
+    fails = [t for t in _LOGIN_FAILS.get(uname, []) if now - t < _LOCK_MINUTES * 60]
+    if len(fails) < _LOCK_AFTER:
+        return 0
+    return max(1, int((_LOCK_MINUTES * 60 - (now - fails[-_LOCK_AFTER])) // 60) + 1)
+
 @app.post("/api/logout")
 def api_logout():
+    if session.get("user"):
+        audit.log("logout", session.get("user"))
     if session.get("activity_id"):
         activity.end(session["activity_id"], "logout")
     session.clear()
@@ -284,6 +396,8 @@ def api_oauth_google_finish():
         u = accounts.find_user_by_google_email(email)
         if not u:
             return jsonify({"ok": False, "error": "No Office Tool account is linked to " + email + " yet. Sign in with your username and password, then connect Google from your account (the avatar icon)."}), 404
+        if u.get("suspended"):
+            return jsonify({"ok": False, "error": "This account is suspended. Ask an admin to turn it back on."}), 403
         _establish_session(u, remember=True, how="google")
         return jsonify({"ok": True, **u})
     else:  # intent == "link" — username was pinned at start_flow() time, not re-derived here
@@ -325,9 +439,13 @@ def api_current_user():
                      "brand_lock": session.get("brand_lock"), "blocked_tools": session.get("blocked_tools") or [],
                      "blocked_doc_types": session.get("blocked_doc_types") or [],
                      "doc_access": session.get("doc_access") or {},
+                     "own_only": session.get("own_only") or [],
+                     "max_discount": session.get("max_discount"),
+                     "must_change_password": bool(session.get("must_change_password")),
                      "brand": current_brand(),
                      "settings": ((u.get("settings") or {}) if u else {}),
-                     "google_email": ((u.get("google_email") or "") if u else "")})
+                     "google_email": ((u.get("google_email") or "") if u else ""),
+                     "admin_alerts": admin_alerts() if session.get("role") == "admin" else None})
 
 @app.get("/api/user-settings")
 def api_get_user_settings():
@@ -358,6 +476,9 @@ def api_change_password():
         return jsonify({"ok": False, "error": "Not logged in."}), 401
     data = request.json or {}
     result = accounts.change_own_password(session["user"], data.get("current_password"), data.get("new_password"))
+    if result.get("ok"):
+        session["must_change_password"] = False
+        audit.log("password_changed", session["user"])
     return jsonify(result), (200 if result.get("ok") else 400)
 
 # ---- Profile picture (account avatar popup) — any logged-in user, only
@@ -438,12 +559,29 @@ def api_accounts_list():
 @app.post("/api/accounts-save")
 def api_accounts_save():
     data = request.json or {}
+    before = accounts.find_user(data.get("username", ""))
+    before = accounts._public(before) if before else None
     try:
         u = accounts.upsert_user(data.get("username", ""), data.get("role", "user"),
                                   data.get("brand_lock") or None, data.get("blocked_tools") or [],
                                   password=data.get("password") or None,
                                   blocked_doc_types=data.get("blocked_doc_types") or [],
-                                  doc_access=data.get("doc_access"))
+                                  doc_access=data.get("doc_access"),
+                                  own_only=data.get("own_only"), max_discount=data.get("max_discount"),
+                                  must_change_password=data.get("must_change_password", True),
+                                  role_template=data.get("role_template"))
+        changes = []
+        for k in ("role", "brand_lock", "blocked_tools", "own_only", "max_discount", "role_template"):
+            if not before or before.get(k) != u.get(k):
+                changes.append(f"{k}: {before.get(k) if before else '-'} -> {u.get(k)}")
+        for t, lvl in (u.get("doc_access") or {}).items():
+            old_lvl = (before or {}).get("doc_access", {}).get(t, "full") if before else "-"
+            if old_lvl != lvl:
+                changes.append(f"{t}: {old_lvl} -> {lvl}")
+        if data.get("password"):
+            changes.append("password reset")
+        audit.log("user_saved", session.get("user"), target=u["username"],
+                  new=not before, changes=changes[:40])
         return jsonify({"ok": True, "user": u})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
@@ -457,11 +595,40 @@ def api_accounts_delete():
         return jsonify({"ok": False, "error": "You can't delete your own account while logged in."}), 400
     try:
         accounts.delete_user(data.get("username", ""))
+        audit.log("user_deleted", session.get("user"), target=data.get("username", ""))
         return jsonify({"ok": True})
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except accounts.CloudSyncError as e:
         return jsonify({"ok": False, "error": str(e).rstrip(".") + ". The user was NOT removed."}), 502
+
+@app.post("/api/accounts-suspend")
+def api_accounts_suspend():
+    data = request.json or {}
+    name = (data.get("username") or "").strip()
+    if name.lower() == (session.get("user") or "").lower():
+        return jsonify({"ok": False, "error": "You can't suspend your own account."}), 400
+    try:
+        u = accounts.set_suspended(name, bool(data.get("suspended")))
+        audit.log("user_suspended" if u["suspended"] else "user_unsuspended", session.get("user"), target=name)
+        return jsonify({"ok": True, "user": u})
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    except accounts.CloudSyncError as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+
+@app.post("/api/accounts-signout")
+def api_accounts_signout():
+    data = request.json or {}
+    name = (data.get("username") or "").strip()
+    try:
+        u = accounts.sign_out_everywhere(name)
+        audit.log("user_signed_out", session.get("user"), target=name)
+        return jsonify({"ok": True, "user": u})
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    except accounts.CloudSyncError as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
 
 @app.post("/api/accounts-publish")
 def api_accounts_publish():
@@ -1628,6 +1795,18 @@ def doc_access_level(dtype):
 def doc_access_ok(dtype, need):
     return _ACCESS_RANK[doc_access_level(dtype)] >= _ACCESS_RANK[need]
 
+def own_doc_ok(category, path):
+    """"Own documents only": a user limited to their own documents in a
+    category only sees files whose meta says they made them."""
+    if session.get("role") == "admin" or _doc_category(category) not in (session.get("own_only") or []):
+        return True
+    me = (session.get("user") or "").lower()
+    stem = os.path.splitext(path)[0]
+    for p in (path, stem + ".pdf", stem + ".xlsx"):
+        if os.path.exists(p) and (_read_doc_meta(p).get("generated_by") or "").lower() == me:
+            return True
+    return False
+
 def _folder_category(folder):
     return _doc_category(os.path.basename(os.path.normpath(folder or "")))
 
@@ -1645,6 +1824,8 @@ def resolve_rel(rel, brand=None, need="view"):
             continue
         path = os.path.join(folder, rel)
         if os.path.isdir(folder) and os.path.abspath(path).startswith(os.path.abspath(folder)) and os.path.exists(path):
+            if not own_doc_ok(_folder_category(folder), path):
+                continue
             return folder, path
     return None, None
 
@@ -4358,6 +4539,8 @@ def api_index():
             # Expense Report status (see /api/doc-exp-status).
             if meta.get("exp_status"):
                 r["exp_status"] = meta["exp_status"]
+            if not own_doc_ok(_folder_category(folder), r["path"]):
+                continue
             r.pop("path", None)
             recs.append(r)
     # A DO/INV counts as "in progress" (highlighted red in All Docs) for as
@@ -4959,7 +5142,11 @@ def _next_number_for(dtype, brand):
         for r in engine.index_folder(folder):
             if r["type"].upper() == dtype and str(r["number"]).isdigit() and _brand_matches(r, brand):
                 n = max(n, int(r["number"]))
-    return n + 1
+    try:
+        start = int(_numbering_rule(dtype, brand).get("start") or 0)
+    except (TypeError, ValueError):
+        start = 0
+    return max(n + 1, start)
 
 @app.get("/api/next-number")
 def next_number():
@@ -4986,6 +5173,18 @@ def api_generate():
     need = "full" if (data.get("replace") or "").strip() else "create"
     if not doc_access_ok(dtype, need):
         return jsonify({"error": _NO_ACCESS_MSG[need]}), 403
+    # Numbering lock: a new document must take the next number (or an
+    # existing number of the same company, i.e. a new revision).
+    if not (data.get("replace") or "").strip() and session.get("role") != "admin":
+        err = _numbering_lock_error(dtype, gen_brand, data)
+        if err:
+            return jsonify({"error": err, "numbering_locked": True}), 409
+    # Approval rules (discount limit per user, amount limit per type).
+    reasons, a_total, a_pct = _approval_check(dtype, data)
+    if reasons:
+        return jsonify({"error": "This needs an admin's approval first: " + "; ".join(reasons) + ".",
+                        "needs_approval": True, "reasons": reasons, "total": a_total,
+                        "discount_pct": a_pct}), 403
     # folder_for() now auto-creates its target — no more "set your folder
     # first" gate here at all (see folder_for()'s own comment on the
     # cloud-first storage model this replaced).
@@ -7600,6 +7799,32 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .updateprogress-fill::after{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.4) 50%,transparent 70%);background-size:200% 100%;animation:loginUpdateSheen 1.6s linear infinite}
 @keyframes loginUpdateSheen{from{background-position:200% 0}to{background-position:-200% 0}}
 .updateprogress-text{margin-top:9px;text-align:center;font-size:12.5px;color:var(--ink);font-weight:600}
+.admkpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:10px}
+.admkpi{border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.admkpi .k{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.admkpi .v{font-size:19px;font-weight:800;font-variant-numeric:tabular-nums;margin-top:2px}
+.admkpi.warn .v{color:var(--danger)}
+.admtable{width:100%;border-collapse:collapse;font-size:11.5px}
+.admtable th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:5px 6px;border-bottom:1px solid var(--line)}
+.admtable td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
+.admtable .num{text-align:right;font-variant-numeric:tabular-nums}
+.admscroll{max-height:340px;overflow:auto}
+.admchip{display:inline-block;font-size:10.5px;padding:1px 7px;border-radius:6px;margin:1px 3px 1px 0;background:var(--tint)}
+.admchip.bad{background:rgba(224,70,79,.12);color:#c0303a}
+.admchip.ok{background:rgba(31,157,85,.12);color:#1f8a4c}
+.admchip.warn{background:rgba(217,140,20,.14);color:#a86a06}
+.admrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px}
+.admrow:last-child{border-bottom:0}
+.admbtns{display:flex;gap:6px;margin-left:auto}
+.admbtns .btn{padding:4px 10px;font-size:11px}
+.admbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.admbar select,.admbar input{width:auto;min-width:0;padding:5px 8px;font-size:12px}
+.admbadge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:#e0464f;color:#fff;font-size:10.5px;font-weight:800;margin-left:6px}
+.docaccown{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--muted);white-space:nowrap;margin-left:6px}
+.docaccown input{width:auto;margin:0}
+.userbadge.susp{background:rgba(224,70,79,.14);color:#c0303a}
+.forgotlink{background:none;border:0;color:var(--muted);font-size:12px;cursor:pointer;margin-top:10px;text-decoration:underline;padding:0}
+.forgotbox{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:11px;font-size:12.5px}
 .usercard{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;border:1px solid var(--line);margin-bottom:6px}
 .usercard b{font-size:13px;flex:1}
 .userbadge{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:6px;background:var(--tint);color:var(--muted)}
@@ -7666,6 +7891,10 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
     <label class=dvcheck style="text-transform:none;font-size:12.5px;margin:2px 0 10px"><input type=checkbox id=login-remember checked> Remember me on this PC for 30 days</label>
     <p id=login-error class="muted hide" style="color:#e0464f;font-size:12.5px;margin:2px 0 10px"></p>
     <button class="btn dark" style="width:100%" type=submit id=login-submit>Sign In</button>
+    <!-- Forgot password: request -> admin approves -> this PC gets a
+         "Reset my password" button (see /api/password-reset-*). -->
+    <div style="text-align:center"><button type=button class=forgotlink id=forgot-link onclick="pwResetShow()">Forgot password?</button></div>
+    <div id=forgotbox class="forgotbox hide"></div>
     <!-- Hidden until /api/oauth/google-configured says the admin has set
          this up (Admin Tools > Google Sign-In, see google_oauth.py) —
          most installs never see this row at all. -->
@@ -7770,7 +7999,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
            still additionally gated to role==='admin' by
            applyAccessRestrictions(), so a non-admin viewing Settings sees
            only the Update button. -->
-      <button type=button class=btn id=admin-tools-btn style="display:none" onclick=openAdminTools()>Admin Tools</button>
+      <button type=button class=btn id=admin-tools-btn style="display:none" onclick=openAdminTools()>Admin Tools<span id=admin-tools-badge></span></button>
     </div>
   </div>
 
@@ -8788,6 +9017,56 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         Settings page since every install, admin or not, needs those. -->
    <div id=settings-admin-panel class=hide>
     <button type=button class=btn style="margin-bottom:16px" onclick="showSettingsMainPanel()">← Back to Settings</button>
+    <!-- Admin Tools additions (2026-12-05): requests waiting for an admin,
+         dashboard, audit log, backups, PC health, numbering, approval
+         limits, e-invoicing check and accountant export. -->
+    <div class=card id=adm-inbox-card><div class=ch>Waiting for You<span id=adm-inbox-count></span></div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 6px">Password reset requests from the login page, and documents that need your approval (over a user's discount limit or over the amount limit below).</p>
+      <div id=adm-inbox></div>
+    </div></div>
+    <div class=card><div class=ch>Dashboard</div><div class=cb>
+      <div class=admbar><span class=muted style="font-size:11.5px">This brand, made in the app.</span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadAdminDashboard(this)">Refresh</button></div>
+      <div id=adm-dash><p class=muted style="font-size:12px">Loading…</p></div>
+    </div></div>
+    <div class=card><div class=ch>Audit Log</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">Every login, document made, edited, deleted, downloaded or printed, and every admin change, from every PC.</p>
+      <div class=admbar>
+        <select id=aud-days onchange="loadAuditLog()"><option value=7>Last 7 days</option><option value=30 selected>Last 30 days</option><option value=90>Last 90 days</option><option value=365>Last year</option></select>
+        <select id=aud-user onchange="renderAuditLog()"><option value="">All users</option></select>
+        <select id=aud-action onchange="renderAuditLog()"><option value="">All actions</option></select>
+        <input id=aud-search placeholder="Search…" oninput="renderAuditLog()" style="flex:1;min-width:110px">
+        <button type=button class=btn style="padding:5px 10px;font-size:11px" onclick="exportAuditLog()">Export to Excel</button>
+      </div>
+      <div id=aud-list class=admscroll></div>
+    </div></div>
+    <div class=card><div class=ch>Backups</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC makes one backup a day by itself: user accounts, clients, settings, the Recycle Bin and a list of every document, plus this PC's ledger, submissions and drafts. Kept for 30 days in the cloud. Restoring makes a fresh backup first, so it can be undone.</p>
+      <div class=admbar><span id=bk-status class=muted style="font-size:11.5px"></span><button type=button class="btn dark" style="margin-left:auto;padding:5px 10px;font-size:11px" onclick="backupNow(this)">Back Up Now</button></div>
+      <div id=bk-list class=admscroll></div>
+    </div></div>
+    <div class=card><div class=ch>PC Health</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC running the app reports its version, cloud connection, uploads waiting, disk space and who's logged in, every 5 minutes.</p>
+      <div class=admbar><span class=muted style="font-size:11.5px" id=pc-summary></span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadPcHealth(this)">Refresh</button></div>
+      <div id=pc-list></div>
+    </div></div>
+    <div class=card><div class=ch>Document Numbering</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">Set where each document type's numbers continue from. <b>Locked</b> means other users must use the next number (or an existing number of the same client, for a new revision). Also lists numbers used twice and skipped numbers.</p>
+      <div id=num-list></div>
+    </div></div>
+    <div class=card><div class=ch>Approval Limits</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">A non-admin needs your approval before making a document whose total is over this amount. Leave blank for no limit. Each user's discount limit is set on the user below.</p>
+      <div id=appr-rules></div>
+      <button type=button class=btn style="width:100%;margin-top:8px" onclick="saveApprovalRules(this)">Save Approval Limits</button>
+    </div></div>
+    <div class=card><div class=ch>E-Invoicing Readiness</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">UAE e-invoicing starts in phases from 2026. This checks the last year's Tax Invoices, Proformas, Credit Notes and Receipts for what an e-invoice will need: buyer TRN and address, a unique number, a date, quantities and prices, and VAT.</p>
+      <div class=admbar><span id=einv-summary class=muted style="font-size:11.5px"></span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadEinvoiceCheck(this)">Run Check</button></div>
+      <div id=einv-list class=admscroll></div>
+    </div></div>
+    <div class=card><div class=ch>Accountant Export</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">One Excel file for the accountant: every document of this brand, the invoice ledger (paid / unpaid) and expense reports with their status.</p>
+      <button type=button class=btn style="width:100%" onclick="window.location.href='/api/admin/export-accountant'">Download Accountant Export (Excel)</button>
+    </div></div>
     <!-- ONE Cloudflare R2 key, admin-managed — used both by this machine
          directly AND bundled into future builds for everyone else (see
          photo_store.py's own comment). Only this admin-only page can see
@@ -8810,10 +9089,11 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <p class=muted id=goauth-bundle-note style="font-size:11px;margin:6px 0 0"></p>
     </div></div>
     <div class=card><div class=ch>Users &amp; Access</div><div class=cb>
-      <p class=muted style="font-size:11.5px;margin:0 0 4px">Who can open this app, and — for non-admins — which brand and which tools they're limited to. Changes take effect for that user next time they log in.</p>
+      <p class=muted style="font-size:11.5px;margin:0 0 4px">Who can open this app, and — for non-admins — which brand, tools and documents they're limited to. Changes reach the user within a few seconds. Passwords need at least 8 characters, and 5 wrong tries lock the account for 15 minutes on that PC.</p>
       <div id=users-list></div>
       <div class=f style="margin-top:10px"><label>Username</label><input id=user-username></div>
       <div class=f><label id=user-password-label>Password</label><input id=user-password type=password placeholder="Leave blank to keep current password when editing"></div>
+      <label class=dvcheck style="text-transform:none;font-size:12px;margin:-4px 0 8px"><input type=checkbox id=user-mustchange checked> Ask them to pick their own password at next login</label>
       <div class=f><label>Role</label><select id=user-role onchange="renderUserRoleFields()"><option value=user>Limited user</option><option value=admin>Admin (full access)</option></select></div>
       <!-- Drag-and-drop permission pickers — per explicit report/request:
            the old wrapping-checkbox-label grid ("this should be normal
@@ -8826,13 +9106,18 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
            other reorderable list in this app already uses — see
            permSetup()/permRender() in the page script. -->
       <div id=user-restrict-fields>
+        <div class=f><label>Start from a role template</label>
+          <div style="display:flex;gap:6px"><select id=user-template onchange="applyRoleTemplate(this.value)" style="flex:1"></select>
+          <button type=button class=btn style="padding:4px 10px;font-size:11px" onclick="saveRoleTemplate(this)">Save as Template</button></div>
+          <p class=muted style="font-size:10.5px;margin:4px 0 0">Fills in tools, document access and discount limit below. You can still change anything after.</p></div>
+        <div class=f><label>Max discount without approval (%)</label><input id=user-maxdisc type=number min=0 max=100 step=0.5 placeholder="No limit"></div>
         <div class=f><label>Locked to brand(s)</label>
           <div id=user-brand-lock></div>
           <p class=muted style="font-size:10.5px;margin:4px 0 0">Empty = sees the brand switcher, works in any brand. Drag brand(s) into "Locked" to restrict this user to just those.</p>
         </div>
         <div class=f><label>Blocked tools</label><div id=user-blocked-tools></div></div>
         <div class=f><label>Document access (each category in All Docs)</label><div id=user-doc-access class=docacc></div>
-          <p class=muted style="font-size:10.5px;margin:4px 0 0"><b>Full</b>: see, edit, delete and make new. <b>Add new</b>: see and make new, but can't edit or delete existing ones. <b>View only</b>: see and download. <b>Hidden</b>: not shown at all and can't be made. Changes reach the user within a few seconds, no need to log in again.</p></div>
+          <p class=muted style="font-size:10.5px;margin:4px 0 0"><b>Full</b>: see, edit, delete and make new. <b>Add new</b>: see and make new, but can't edit or delete existing ones. <b>View only</b>: see and download. <b>Hidden</b>: not shown at all and can't be made. <b>Own only</b>: they only see the ones they made themselves. Changes reach the user within a few seconds, no need to log in again.</p></div>
       </div>
       <div style="display:flex;gap:8px;margin-top:8px">
         <button class="btn dark" style="flex:1" onclick=saveUserForm()>+ Add / Save User</button>
@@ -9199,6 +9484,25 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <p class=muted style="font-size:12.5px;margin:0 0 10px">Pick up where you left off, or dismiss to start fresh.</p>
       <div class="finisheddrafts hide" id=rd-finished></div>
       <div class=cplist id=resumedrafts-list></div>
+    </div>
+  </div>
+</div>
+<div class="clientmodal hide" id=apprmodal>
+  <div class=clientmodalbox style="max-width:460px">
+    <div class=clientmodalbar><b id=apprtitle>Needs approval</b><button class=btn onclick="$('apprmodal').classList.add('hide')">Close ✕</button></div>
+    <div class=clientmodalbody id=apprbody></div>
+  </div>
+</div>
+<div class="clientmodal hide" id=forcepwmodal style="z-index:900">
+  <div class=clientmodalbox style="max-width:400px">
+    <div class=clientmodalbar><b>Pick your own password</b><button class=btn onclick="doLogout()">Log out</button></div>
+    <div class=clientmodalbody>
+      <p class=muted style="font-size:12.5px;margin:0 0 10px">An admin set a temporary password for you. Choose your own to continue (at least 8 characters).</p>
+      <div class=f><label>Current (temporary) password</label><input id=fpw-current type=password autocomplete=current-password></div>
+      <div class=f><label>New password</label><input id=fpw-new type=password autocomplete=new-password></div>
+      <div class=f><label>New password again</label><input id=fpw-confirm type=password autocomplete=new-password></div>
+      <p id=fpw-note class=muted style="font-size:12px;color:var(--danger);margin:0 0 8px"></p>
+      <button class="btn dark" style="width:100%" onclick="saveForcedPassword(this)">Save Password</button>
     </div>
   </div>
 </div>
@@ -10133,7 +10437,7 @@ function openAdminTools(){view('settings');showSettingsAdminPanel()}
 function showSettingsAdminPanel(){
   $('settings-main-panel').classList.add('hide');
   $('settings-admin-panel').classList.remove('hide');
-  loadUsersAdmin();loadUserActivity();loadPhotoStoreList();loadPhotoStoreAdminSettings();loadGoogleOAuthAdminSettings()}
+  loadUsersAdmin();loadUserActivity();loadPhotoStoreList();loadPhotoStoreAdminSettings();loadGoogleOAuthAdminSettings();loadAdminCards()}
 function showSettingsMainPanel(){
   $('settings-admin-panel').classList.add('hide');
   $('settings-main-panel').classList.remove('hide')}
@@ -17094,6 +17398,7 @@ async function generate(){
   try{r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json())}
   finally{GENERATING=false}
   restoreGenBtn();
+  if(r.needs_approval||r.numbering_locked){showApprovalNeeded(r,data);return r}
   if(r.error){alert(r.error);return r}
   EDITING=r.xlsx||null;
   // The form now matches a real saved document, so autosave stays quiet
@@ -19664,7 +19969,7 @@ async function checkLogin(){
   const r=await fetch('/api/current-user').then(r=>r.json()).catch(()=>({logged_in:false}));
   if(r.logged_in){applySession(r);$('loginoverlay').classList.add('hide');bootApp()}
   else{
-    $('loginoverlay').classList.remove('hide');setTimeout(()=>$('login-username').focus(),50);
+    $('loginoverlay').classList.remove('hide');setTimeout(()=>$('login-username').focus(),50);pwResetInit();
     // Hidden until we know the admin has actually set up Google Sign-In
     // (Admin Tools > Google Sign-In) — see google_oauth.py.
     fetch('/api/oauth/google-configured').then(r=>r.json()).then(r=>{
@@ -19700,6 +20005,7 @@ function hideSplash(){
 function applySession(u){
   LOGGED_IN=true;CURRENT_USER=u.username;CURRENT_ROLE=u.role;BRAND_LOCK=u.brand_lock;BLOCKED_TOOLS=u.blocked_tools||[];CURRENT_SETTINGS=u.settings||{};CURRENT_GOOGLE_EMAIL=u.google_email||'';
   DOC_ACCESS=docAccessFrom(u);ACCESS_SIG=accessSig(u);startAccessWatch();
+  checkForcedPassword(u);if(u.role==='admin')applyAdminAlerts(u.admin_alerts);
   // Per-user theme — "let the theme be linked to the user account": this
   // account's own saved choice (settings.theme, synced via the same R2
   // connection as the rest of the account) wins over whatever this ONE
@@ -19760,6 +20066,7 @@ async function checkAccessChanged(){
   const r=await fetch('/api/current-user').then(r=>r.json()).catch(()=>null);
   if(!r)return;
   if(!r.logged_in){location.reload();return}
+  checkForcedPassword(r);if(r.role==='admin')applyAdminAlerts(r.admin_alerts);
   const sig=accessSig(r);if(sig===ACCESS_SIG)return;
   const lockChanged=JSON.stringify(r.brand_lock||[])!==JSON.stringify(BRAND_LOCK||[]);
   ACCESS_SIG=sig;CURRENT_ROLE=r.role;BRAND_LOCK=r.brand_lock;BLOCKED_TOOLS=r.blocked_tools||[];DOC_ACCESS=docAccessFrom(r);
@@ -19967,7 +20274,8 @@ function renderUserDocAccess(){
   const vals=USERS_BLOCKABLE_DOCTYPES.map(t=>USER_DOC_ACCESS[t]);
   const allSame=vals.length&&vals.every(v=>v===vals[0])?vals[0]:'';
   el.innerHTML='<div class="docaccrow docaccall"><span>Set all</span>'+seg('*',allSame)+'</div>'+
-    USERS_BLOCKABLE_DOCTYPES.map(t=>'<div class=docaccrow><span>'+escHtml(DOCTYPE_LABEL[t]||t)+'</span>'+seg(t,USER_DOC_ACCESS[t])+'</div>').join('')}
+    USERS_BLOCKABLE_DOCTYPES.map(t=>'<div class=docaccrow><span style="flex:1">'+escHtml(DOCTYPE_LABEL[t]||t)+'</span>'+seg(t,USER_DOC_ACCESS[t])+
+      '<label class=docaccown title="Only see the ones they made themselves"><input type=checkbox'+(USER_OWN_ONLY.has(t)?' checked':'')+(USER_DOC_ACCESS[t]==='none'?' disabled':'')+' onchange="toggleUserOwnOnly(\''+t+'\',this.checked)"> Own only</label></div>').join('')}
 // ---- Drag-and-drop two-zone permission pickers (brand lock / blocked
 // tools / blocked doc types) — per explicit request: "make it small
 // boxes so it will look symetrical also the admin pannel role
@@ -20036,9 +20344,26 @@ function renderUsersList(){
   $('users-list').innerHTML=USERS_LIST.map(u=>
     '<div class=usercard><b>'+escHtml(u.username)+'</b>'+
       '<span class="userbadge'+(u.role==='admin'?' admin':'')+'">'+(u.role==='admin'?'Admin':((u.brand_lock&&u.brand_lock.length)?escHtml(u.brand_lock.map(engineBrandLabel).join(', ')):'All brands'))+'</span>'+
+      (u.suspended?'<span class="userbadge susp">Suspended</span>':'')+(u.must_change_password?'<span class=userbadge title="Must pick a new password at next login">New password due</span>':'')+
+      '<span style="margin-left:auto"></span>'+
+      (u.username.toLowerCase()!==(CURRENT_USER||'').toLowerCase()?
+        '<button type=button class=btn style="padding:4px 9px;font-size:11px" title="Log this user out on every PC" onclick="signOutUserEverywhere(\''+escHtml(u.username).replace(/'/g,"\\'")+'\',this)">Sign out</button>'+
+        '<button type=button class=btn style="padding:4px 9px;font-size:11px" onclick="setUserSuspended(\''+escHtml(u.username).replace(/'/g,"\\'")+'\','+(!u.suspended)+',this)">'+(u.suspended?'Unsuspend':'Suspend')+'</button>':'')+
       '<button type=button class=btn style="padding:4px 9px;font-size:11px" onclick="editUser(\''+escHtml(u.username).replace(/'/g,"\\'")+'\')">Edit</button>'+
       '<button type=button class=btn style="padding:4px 9px;font-size:11px" onclick="deleteUserConfirm(\''+escHtml(u.username).replace(/'/g,"\\'")+'\',this)">✕</button></div>').join('')
     || '<p class=muted style="font-size:12px">No users yet.</p>'}
+async function setUserSuspended(username,suspended,btn){
+  if(suspended&&btn.dataset.confirm!=='1'){
+    btn.dataset.confirm='1';btn.textContent='Sure?';
+    setTimeout(()=>{if(btn.dataset.confirm==='1'){btn.dataset.confirm='';btn.textContent='Suspend'}},2500);return}
+  const restore=startBtnLoading(btn,'…');
+  const r=await fetch('/api/accounts-suspend',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,suspended})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();toast(r.ok?(suspended?username+' is suspended and was signed out everywhere':username+' can log in again'):(r.error||'Could not save'));
+  loadUsersAdmin()}
+async function signOutUserEverywhere(username,btn){
+  const restore=startBtnLoading(btn,'…');
+  const r=await fetch('/api/accounts-signout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();toast(r.ok?username+' will be signed out on every PC within a few seconds':(r.error||'Could not sign out'))}
 function editUser(username){
   const u=USERS_LIST.find(x=>x.username===username);if(!u)return;
   EDITING_USERNAME=username;
@@ -20047,7 +20372,10 @@ function editUser(username){
   $('user-role').value=u.role;
   permSetSelected('brand',u.brand_lock||[]);
   permSetSelected('tools',u.blocked_tools||[]);
+  USER_OWN_ONLY=new Set(u.own_only||[]);
   setUserDocAccess(u.doc_access||{});
+  $('user-maxdisc').value=(u.max_discount===null||u.max_discount===undefined)?'':u.max_discount;
+  renderRoleTemplateSelect(u.role_template||'');
   renderUserRoleFields()}
 function resetUserForm(){
   EDITING_USERNAME=null;
@@ -20056,7 +20384,10 @@ function resetUserForm(){
   $('user-role').value='user';
   permSetSelected('brand',[]);
   permSetSelected('tools',[]);
+  USER_OWN_ONLY=new Set();
   setUserDocAccess({});
+  $('user-maxdisc').value='';$('user-mustchange').checked=true;
+  renderRoleTemplateSelect('');
   renderUserRoleFields()}
 function renderUserRoleFields(){
   $('user-restrict-fields').style.display=$('user-role').value==='admin'?'none':''}
@@ -20068,7 +20399,11 @@ async function saveUserForm(){
   const docAccess={...USER_DOC_ACCESS};
   const body={username,password:$('user-password').value||undefined,role:$('user-role').value,
     brand_lock:brandLock,blocked_tools:blocked,doc_access:docAccess,
-    blocked_doc_types:Object.keys(docAccess).filter(t=>docAccess[t]==='none')};
+    blocked_doc_types:Object.keys(docAccess).filter(t=>docAccess[t]==='none'),
+    own_only:[...USER_OWN_ONLY].filter(t=>docAccess[t]!=='none'),
+    max_discount:$('user-maxdisc').value===''?null:Number($('user-maxdisc').value),
+    must_change_password:$('user-mustchange').checked,
+    role_template:$('user-template').value||null};
   const r=await fetch('/api/accounts-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
   const note=$('users-publish-note');
   if(!r.ok){note.style.color='var(--danger)';note.textContent=r.error||'Could not save user';toast('Could not save '+username+' — see the note below');return}
@@ -20087,6 +20422,360 @@ async function actuallyDeleteUser(username){
   if(!r.ok){note.style.color='var(--danger)';note.textContent=r.error||'Could not delete user';toast('Could not remove '+username+' — see the note below');return}
   note.style.color='var(--success)';note.textContent='Removed '+username+' from the cloud.';
   toast('Removed '+username);loadUsersAdmin()}
+// ==== Admin Tools additions (2026-12-05) ====
+// Role templates: built-in presets plus custom ones saved in the cloud
+// (/api/admin/role-templates). Applying one only fills the form.
+const BUILTIN_ROLE_TEMPLATES=[
+  {name:'Sales',builtin:true,blocked_tools:['statement','settings'],max_discount:10,own_only:[],
+   doc_access:{QTN2:'full',PO:'view',INV:'view',DO:'view',CAT:'view',EXP:'create',PI:'full',RV:'none',CN:'none'}},
+  {name:'Accountant',builtin:true,blocked_tools:['settings'],max_discount:null,own_only:[],
+   doc_access:{QTN2:'view',INV:'full',DO:'view',PO:'full',CAT:'none',EXP:'full',PI:'full',RV:'full',CN:'full'}},
+  {name:'Storekeeper',builtin:true,blocked_tools:['statement','settings','clients'],max_discount:null,own_only:[],
+   doc_access:{QTN2:'none',INV:'none',DO:'full',PO:'view',CAT:'view',EXP:'create',PI:'none',RV:'none',CN:'none'}},
+  {name:'Viewer',builtin:true,blocked_tools:['settings','submissions','statement','clients'],max_discount:null,own_only:[],
+   doc_access:{QTN2:'view',INV:'view',DO:'view',PO:'view',CAT:'view',EXP:'view',PI:'view',RV:'view',CN:'view'}}];
+let CUSTOM_ROLE_TEMPLATES=[],USER_OWN_ONLY=new Set();
+function allRoleTemplates(){return BUILTIN_ROLE_TEMPLATES.concat(CUSTOM_ROLE_TEMPLATES)}
+function renderRoleTemplateSelect(cur){
+  const sel=$('user-template');if(!sel)return;
+  sel.innerHTML='<option value="">Choose…</option>'+allRoleTemplates().map(t=>
+    '<option value="'+escHtml(t.name)+'"'+(t.name===cur?' selected':'')+'>'+escHtml(t.name)+(t.builtin?'':' (yours)')+'</option>').join('')}
+function applyRoleTemplate(name){
+  const t=allRoleTemplates().find(x=>x.name===name);if(!t)return;
+  permSetSelected('tools',(t.blocked_tools||[]).filter(x=>USERS_BLOCKABLE.includes(x)));
+  setUserDocAccess(t.doc_access||{});
+  USER_OWN_ONLY=new Set(t.own_only||[]);renderUserDocAccess();
+  $('user-maxdisc').value=(t.max_discount===null||t.max_discount===undefined)?'':t.max_discount;
+  toast('Filled in from "'+name+'"')}
+function saveRoleTemplate(btn){prompt_inline_template()}
+function prompt_inline_template(){
+  // Inline name box (window.prompt is unreliable here).
+  const sel=$('user-template');if($('user-template-name'))return '';
+  const wrap=document.createElement('div');wrap.style.cssText='display:flex;gap:6px;margin-top:6px';
+  wrap.innerHTML='<input id=user-template-name placeholder="Template name, e.g. Site Engineer" style="flex:1"><button type=button class="btn dark" style="padding:4px 10px;font-size:11px">Save</button><button type=button class=btn style="padding:4px 10px;font-size:11px">Cancel</button>';
+  sel.parentNode.after(wrap);$('user-template-name').focus();
+  const [save,cancel]=wrap.querySelectorAll('button');
+  cancel.onclick=()=>wrap.remove();
+  save.onclick=async()=>{
+    const name=$('user-template-name').value.trim();if(!name){toast('Type a name');return}
+    if(BUILTIN_ROLE_TEMPLATES.some(t=>t.name.toLowerCase()===name.toLowerCase())){toast('That name is a built-in template, pick another');return}
+    const body={name,blocked_tools:[...(PERM_GROUPS.tools?PERM_GROUPS.tools.selected:[])],doc_access:{...USER_DOC_ACCESS},
+      own_only:[...USER_OWN_ONLY],max_discount:$('user-maxdisc').value===''?null:Number($('user-maxdisc').value)};
+    const r=await fetch('/api/admin/role-templates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+    if(!r.ok){toast(r.error||'Could not save the template');return}
+    CUSTOM_ROLE_TEMPLATES=r.role_templates||[];renderRoleTemplateSelect(name);wrap.remove();toast('Saved template "'+name+'"')};
+  return ''}
+function toggleUserOwnOnly(t,on){if(on)USER_OWN_ONLY.add(t);else USER_OWN_ONLY.delete(t)}
+
+// ---- Forced password change (admin set a temporary password)
+function checkForcedPassword(u){
+  const m=$('forcepwmodal');if(!m)return;
+  m.classList.toggle('hide',!u.must_change_password);
+  if(u.must_change_password)setTimeout(()=>$('fpw-current').focus(),50)}
+async function saveForcedPassword(btn){
+  const cur=$('fpw-current').value,nw=$('fpw-new').value,cf=$('fpw-confirm').value,note=$('fpw-note');
+  if(!cur||!nw){note.textContent='Fill in both password fields.';return}
+  if(nw!==cf){note.textContent='New passwords don\'t match.';return}
+  const restore=startBtnLoading(btn,'Saving…');
+  const r=await fetch('/api/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current_password:cur,new_password:nw})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();
+  if(!r.ok){note.textContent=r.error||'Could not save the password.';return}
+  toast('Password saved');setTimeout(()=>location.reload(),600)}
+
+// ---- Admin alert badge (password resets + approvals waiting)
+let ADMIN_ALERT_TOTAL=null;
+function applyAdminAlerts(a){
+  const b=$('admin-tools-badge');if(!b)return;
+  const n=a?((a.password_resets||0)+(a.approvals||0)):0;
+  b.innerHTML=n?'<span class=admbadge>'+n+'</span>':'';
+  if(ADMIN_ALERT_TOTAL!==null&&n>ADMIN_ALERT_TOTAL){
+    const parts=[];if(a.password_resets)parts.push(a.password_resets+' password reset'+(a.password_resets>1?'s':''));
+    if(a.approvals)parts.push(a.approvals+' approval'+(a.approvals>1?'s':''));
+    toast('Waiting for you in Admin Tools: '+parts.join(', '));
+    if(!$('settings-admin-panel').classList.contains('hide'))loadAdminInbox()}
+  ADMIN_ALERT_TOTAL=n}
+
+// ---- Forgot password (login page)
+let PWRESET_TIMER=null;
+function pwResetSaved(){try{return JSON.parse(localStorage.getItem('cs_pwreset')||'null')}catch(e){return null}}
+function pwResetSave(v){try{v?localStorage.setItem('cs_pwreset',JSON.stringify(v)):localStorage.removeItem('cs_pwreset')}catch(e){}}
+function pwResetShow(){
+  const box=$('forgotbox');box.classList.remove('hide');$('forgot-link').classList.add('hide');
+  const saved=pwResetSaved();
+  if(saved){pwResetCheck();return}
+  box.innerHTML='<b>Forgot your password?</b><p class=muted style="margin:4px 0 8px;font-size:12px">An admin gets your request. Once they approve it, a "Reset my password" button shows up here on this PC.</p>'+
+    '<div class=f><label>Your username</label><input id=fpr-user value="'+escHtml($('login-username').value||'')+'"></div>'+
+    '<div style="display:flex;gap:6px"><button type=button class="btn dark" style="flex:1" onclick="pwResetRequest(this)">Send Request to Admin</button><button type=button class=btn onclick="pwResetHide()">Cancel</button></div>'+
+    '<p id=fpr-note class=muted style="font-size:12px;margin:6px 0 0"></p>';
+  setTimeout(()=>$('fpr-user').focus(),30)}
+function pwResetHide(){$('forgotbox').classList.add('hide');$('forgot-link').classList.remove('hide');clearInterval(PWRESET_TIMER);PWRESET_TIMER=null}
+async function pwResetRequest(btn){
+  const u=$('fpr-user').value.trim(),note=$('fpr-note');
+  if(!u){note.style.color='var(--danger)';note.textContent='Type your username.';return}
+  const restore=startBtnLoading(btn,'Sending…');
+  const r=await fetch('/api/password-reset-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();
+  if(!r.ok){note.style.color='var(--danger)';note.textContent=r.error||'Could not send the request.';return}
+  pwResetSave({id:r.id,token:r.token,username:u});pwResetCheck()}
+async function pwResetCheck(btn){
+  const saved=pwResetSaved();if(!saved){pwResetShow();return}
+  const box=$('forgotbox');box.classList.remove('hide');$('forgot-link').classList.add('hide');
+  const restore=btn?startBtnLoading(btn,'Checking…'):null;
+  const r=await fetch('/api/password-reset-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:saved.id,token:saved.token})}).then(r=>r.json()).catch(()=>null);
+  if(restore)restore();
+  if(!r){box.innerHTML='<b>Password reset</b><p class=muted style="font-size:12px">Couldn\'t reach the app. <button type=button class=forgotlink onclick="pwResetCheck(this)">Try again</button></p>';return}
+  const who='<b>'+escHtml(saved.username)+'</b>';
+  const startOver='<button type=button class=forgotlink onclick="pwResetSave(null);pwResetShow()">Send a new request</button>';
+  if(!PWRESET_TIMER&&r.status==='pending')PWRESET_TIMER=setInterval(()=>{if(!$('forgotbox').classList.contains('hide'))pwResetCheck()},15000);
+  if(r.status!=='pending'){clearInterval(PWRESET_TIMER);PWRESET_TIMER=null}
+  if(r.status==='pending'){
+    box.innerHTML='<b>Request sent</b><p class=muted style="margin:4px 0 8px;font-size:12px">Waiting for an admin to approve the password reset for '+who+'. This checks again by itself every 15 seconds.</p>'+
+      '<div style="display:flex;gap:6px"><button type=button class=btn style="flex:1" onclick="pwResetCheck(this)">Check Now</button><button type=button class=btn onclick="pwResetHide()">Hide</button></div><div style="margin-top:6px">'+startOver+'</div>'}
+  else if(r.status==='approved'){
+    box.innerHTML='<b>Approved</b><p class=muted style="margin:4px 0 8px;font-size:12px">An admin approved the reset for '+who+'.'+(r.note?' Note: '+escHtml(r.note):'')+'</p>'+
+      '<button type=button class="btn dark" style="width:100%" onclick="pwResetForm()">Reset My Password</button>'}
+  else if(r.status==='rejected'){
+    box.innerHTML='<b>Request declined</b><p class=muted style="margin:4px 0 8px;font-size:12px">An admin declined the reset for '+who+'.'+(r.note?' Note: '+escHtml(r.note):'')+' Ask them directly.</p>'+startOver}
+  else{
+    pwResetSave(null);
+    box.innerHTML='<b>Request expired</b><p class=muted style="margin:4px 0 8px;font-size:12px">This request is no longer valid (approvals last 24 hours).</p>'+startOver}}
+function pwResetForm(){
+  const saved=pwResetSaved();if(!saved)return;
+  $('forgotbox').innerHTML='<b>New password for '+escHtml(saved.username)+'</b>'+
+    '<div class=f style="margin-top:8px"><label>New password (at least 8 characters)</label><input id=fpr-new type=password autocomplete=new-password></div>'+
+    '<div class=f><label>New password again</label><input id=fpr-confirm type=password autocomplete=new-password></div>'+
+    '<button type=button class="btn dark" style="width:100%" onclick="pwResetFinish(this)">Save New Password</button>'+
+    '<p id=fpr-note class=muted style="font-size:12px;margin:6px 0 0;color:var(--danger)"></p>';
+  setTimeout(()=>$('fpr-new').focus(),30)}
+async function pwResetFinish(btn){
+  const saved=pwResetSaved();if(!saved)return;
+  const a=$('fpr-new').value,b=$('fpr-confirm').value,note=$('fpr-note');
+  if(a.length<8){note.textContent='Use at least 8 characters.';return}
+  if(a!==b){note.textContent='The two passwords don\'t match.';return}
+  const restore=startBtnLoading(btn,'Saving…');
+  const r=await fetch('/api/password-reset-complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:saved.id,token:saved.token,password:a})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();
+  if(!r.ok){note.textContent=r.error||'Could not save the password.';return}
+  pwResetSave(null);
+  $('login-username').value=r.username||saved.username;$('login-password').value='';
+  $('forgotbox').innerHTML='<b style="color:var(--success)">Password changed.</b><p class=muted style="margin:4px 0 0;font-size:12px">Sign in above with your new password.</p>';
+  setTimeout(()=>$('login-password').focus(),30)}
+function pwResetInit(){if(pwResetSaved())pwResetCheck()}
+
+// ---- Approval request when Generate is over a limit
+function showApprovalNeeded(r,data){
+  const m=$('apprmodal');
+  if(r.numbering_locked){
+    $('apprtitle').textContent='Number is locked';
+    $('apprbody').innerHTML='<p style="font-size:13px;margin:0 0 10px">'+escHtml(r.error)+'</p><button class=btn style="width:100%" onclick="$(\'apprmodal\').classList.add(\'hide\')">OK</button>';
+    m.classList.remove('hide');return}
+  $('apprtitle').textContent='Needs an admin\'s approval';
+  $('apprbody').innerHTML='<ul style="margin:0 0 10px;padding-left:18px;font-size:13px">'+(r.reasons||[]).map(x=>'<li>'+escHtml(x)+'</li>').join('')+'</ul>'+
+    '<p class=muted style="font-size:12px;margin:0 0 8px">Send it to an admin. Once they approve, press Generate again with the same number, client and amounts (or lower).</p>'+
+    '<div class=f><label>Note for the admin (optional)</label><input id=appr-note placeholder="e.g. Client asked for a special price"></div>'+
+    '<div style="display:flex;gap:6px"><button class="btn dark" style="flex:1" id=appr-send>Send for Approval</button><button class=btn onclick="$(\'apprmodal\').classList.add(\'hide\')">Cancel</button></div>'+
+    '<p id=appr-msg class=muted style="font-size:12px;margin:8px 0 0"></p>';
+  $('appr-send').onclick=async()=>{
+    const btn=$('appr-send');const restore=startBtnLoading(btn,'Sending…');
+    const body=Object.assign({},data,{note:$('appr-note').value});
+    const res=await fetch('/api/approvals-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+    restore();
+    const msg=$('appr-msg');
+    if(!res.ok){msg.style.color='var(--danger)';msg.textContent=res.error||'Could not send.';return}
+    if(res.not_needed){msg.style.color='var(--success)';msg.textContent='Already approved. Press Generate again.';return}
+    msg.style.color='var(--success)';msg.textContent='Sent. You\'ll see a message here when an admin decides.';
+    btn.disabled=true;watchMyApproval(res.request.id)};
+  m.classList.remove('hide')}
+function watchMyApproval(id){
+  let tries=0;
+  const t=setInterval(async()=>{
+    if(++tries>120){clearInterval(t);return}
+    const r=await fetch('/api/approvals-mine').then(r=>r.json()).catch(()=>null);
+    const a=r&&(r.approvals||[]).find(x=>x.id===id);
+    if(!a||a.status==='pending')return;
+    clearInterval(t);
+    if(a.status==='approved')toast('Approved by '+a.decided_by+': '+a.doc_type+' '+a.number+'. Press Generate again.');
+    else toast('Declined by '+a.decided_by+': '+a.doc_type+' '+a.number+(a.decision_note?' ('+a.decision_note+')':''))},15000)}
+
+// ---- Admin Tools cards
+function admFmtDate(iso){return iso?actFmt(iso.endsWith('Z')||iso.includes('+')?iso:iso):''}
+function admMoney(v){return Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
+function loadAdminCards(){loadAdminInbox();loadAdminDashboard();loadAuditLog();loadBackups();loadPcHealth();loadNumbering();loadApprovalRules()}
+async function loadAdminInbox(){
+  const [p,a]=await Promise.all([fetch('/api/admin/password-resets').then(r=>r.json()).catch(()=>({resets:[]})),
+    fetch('/api/admin/approvals').then(r=>r.json()).catch(()=>({approvals:[]}))]);
+  const resets=(p.resets||[]).filter(r=>r.status==='pending');
+  const apprs=(a.approvals||[]).filter(r=>r.status==='pending');
+  const n=resets.length+apprs.length;
+  $('adm-inbox-count').innerHTML=n?'<span class=admbadge>'+n+'</span>':'';
+  const recent=[...(p.resets||[]),...(a.approvals||[])].filter(r=>r.status!=='pending'&&r.status!=='replaced').slice(0,0);
+  let h='';
+  resets.forEach(r=>{h+='<div class=admrow><span class="admchip warn">Password reset</span><b>'+escHtml(r.username)+'</b>'+
+    (r.known===false?'<span class="admchip bad">No such user</span>':'')+
+    '<span class=muted>'+escHtml(r.pc||'')+' · '+admFmtDate(r.requested_at)+'</span>'+
+    '<div class=admbtns><button type=button class="btn dark" onclick="decideReset(\''+r.id+'\',true,this)"'+(r.known===false?' disabled':'')+'>Approve</button><button type=button class=btn onclick="decideReset(\''+r.id+'\',false,this)">Decline</button></div></div>'});
+  apprs.forEach(r=>{h+='<div class=admrow><span class="admchip warn">Approval</span><b>'+escHtml(r.requested_by)+'</b>'+
+    '<span>'+escHtml((DOCTYPE_LABEL[r.doc_type]||r.doc_type).replace(/s$/,''))+' '+escHtml(r.number)+' · '+escHtml(r.company)+'</span>'+
+    '<span class=muted>'+escHtml(r.currency||'AED')+' '+admMoney(r.total)+(r.discount_pct?' · '+r.discount_pct+'% off':'')+'</span>'+
+    '<div class=admbtns><button type=button class="btn dark" onclick="decideApproval(\''+r.id+'\',true,this)">Approve</button><button type=button class=btn onclick="decideApproval(\''+r.id+'\',false,this)">Decline</button></div>'+
+    '<div style="flex-basis:100%;font-size:11.5px" class=muted>'+escHtml((r.reasons||[]).join('; '))+(r.note?' · "'+escHtml(r.note)+'"':'')+'</div></div>'});
+  $('adm-inbox').innerHTML=h||'<p class=muted style="font-size:12px;margin:0">Nothing waiting.</p>';
+  applyAdminAlerts({password_resets:resets.length,approvals:apprs.length})}
+async function decideReset(id,approve,btn){
+  const restore=startBtnLoading(btn,approve?'Approving…':'Declining…');
+  const r=await fetch('/api/admin/password-resets-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,approve})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();if(!r.ok){toast(r.error||'Could not save');return}
+  toast(approve?'Approved. '+r.reset.username+' can now set a new password on their PC (for 24 hours).':'Declined');loadAdminInbox()}
+async function decideApproval(id,approve,btn){
+  const restore=startBtnLoading(btn,approve?'Approving…':'Declining…');
+  const r=await fetch('/api/admin/approvals-decide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,approve})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();if(!r.ok){toast(r.error||'Could not save');return}
+  toast(approve?'Approved':'Declined');loadAdminInbox()}
+async function loadAdminDashboard(btn){
+  const restore=btn?startBtnLoading(btn,'Loading…'):null;
+  const d=await fetch('/api/admin/dashboard').then(r=>r.json()).catch(()=>null);
+  if(restore)restore();
+  if(!d||d.error){$('adm-dash').innerHTML='<p class=muted style="font-size:12px">'+escHtml((d&&d.error)||'Could not load the dashboard.')+'</p>';return}
+  const sum=o=>Object.values(o||{}).reduce((a,b)=>a+b,0);
+  const unpaid=Object.entries(d.unpaid_by_currency||{}).map(([c,v])=>c+' '+admMoney(v)).join(', ')||'0';
+  const kpi=(k,v,warn)=>'<div class="admkpi'+(warn?' warn':'')+'"><div class=k>'+k+'</div><div class=v>'+v+'</div></div>';
+  let h='<div class=admkpis>'+kpi('Made this week',sum(d.made_week))+kpi('Made this month',sum(d.made_month))+
+    kpi('Quote win rate',d.win_rate===null?'–':d.win_rate+'%')+kpi('Unpaid invoices',d.unpaid_count,d.unpaid_count>0)+
+    kpi('Expenses to pay',d.expenses_waiting,d.expenses_waiting>0)+kpi('Online now',d.online?d.online.length:'–')+
+    kpi('Waiting for you',d.pending_approvals,d.pending_approvals>0)+
+    kpi('Last backup',d.last_backup?admFmtDate(d.last_backup.made_at).replace(/^Today /,''):'–')+'</div>';
+  if(d.unpaid_count)h+='<p class=muted style="font-size:11.5px;margin:0 0 6px">Unpaid: '+escHtml(unpaid)+'</p>';
+  const types=Object.keys(DOCTYPE_LABEL);
+  const users=Object.keys(d.by_user_month||{});
+  if(users.length){
+    h+='<div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin:8px 0 4px">This month, by user</div><div class=admscroll><table class=admtable><tr><th>User</th>'+
+      types.filter(t=>users.some(u=>d.by_user_month[u][t])).map(t=>'<th class=num>'+escHtml(DOCTYPE_LABEL[t])+'</th>').join('')+'<th class=num>Total</th></tr>'+
+      users.map(u=>'<tr><td><b>'+escHtml(u)+'</b></td>'+types.filter(t=>users.some(x=>d.by_user_month[x][t])).map(t=>'<td class=num>'+(d.by_user_month[u][t]||'')+'</td>').join('')+'<td class=num><b>'+sum(d.by_user_month[u])+'</b></td></tr>').join('')+'</table></div>'}
+  const mx=Math.max(1,...(d.by_month||[]).map(m=>m.count));
+  h+='<div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;margin:10px 0 4px">Documents made per month</div>'+
+    '<div style="display:flex;gap:6px;align-items:flex-end;height:70px">'+(d.by_month||[]).map(m=>
+      '<div style="flex:1;text-align:center;font-size:10px" title="'+m.count+' documents"><div style="font-weight:700">'+m.count+'</div><div style="height:'+Math.round(m.count/mx*44)+'px;background:var(--brand-dark,#1f2a44);border-radius:3px 3px 0 0;min-height:2px"></div><div class=muted>'+m.month.slice(5)+'/'+m.month.slice(2,4)+'</div></div>').join('')+'</div>';
+  const qs=d.quotations_year||{};
+  if(Object.keys(qs).length)h+='<p class=muted style="font-size:11.5px;margin:8px 0 0">Quotations this year: '+Object.entries(qs).map(([k,v])=>escHtml(k)+' '+v).join(' · ')+'</p>';
+  $('adm-dash').innerHTML=h}
+let AUDIT_DATA=null;
+async function loadAuditLog(){
+  $('aud-list').innerHTML='<p class=muted style="font-size:12px">Loading…</p>';
+  const d=await fetch('/api/admin/audit?days='+$('aud-days').value).then(r=>r.json()).catch(()=>null);
+  if(!d||d.error){$('aud-list').innerHTML='<p class=muted style="font-size:12px">'+escHtml((d&&d.error)||'Could not load the audit log.')+'</p>';return}
+  AUDIT_DATA=d;
+  const users=[...new Set(d.events.map(e=>e.user).filter(Boolean))].sort();
+  const cu=$('aud-user').value,ca=$('aud-action').value;
+  $('aud-user').innerHTML='<option value="">All users</option>'+users.map(u=>'<option'+(u===cu?' selected':'')+'>'+escHtml(u)+'</option>').join('');
+  $('aud-action').innerHTML='<option value="">All actions</option>'+Object.entries(d.actions).map(([k,v])=>'<option value="'+k+'"'+(k===ca?' selected':'')+'>'+escHtml(v)+'</option>').join('');
+  renderAuditLog()}
+function auditDetail(e){
+  const bits=[];
+  if(e.doc_type)bits.push((DOCTYPE_LABEL[e.doc_type]||e.doc_type).replace(/s$/,'')+(e.number?' '+e.number:''));
+  if(e.company)bits.push(e.company);
+  if(e.target)bits.push('user '+e.target);
+  if(e.changes&&e.changes.length)bits.push(e.changes.join('; '));
+  else if(e.fields&&e.fields.length)bits.push(e.fields.join(', '));
+  ['reason','status','decision','item'].forEach(k=>{if(e[k])bits.push(String(e[k]))});
+  if(!bits.length&&e.rel)bits.push(e.rel);
+  return bits.join(' · ')}
+function renderAuditLog(){
+  if(!AUDIT_DATA)return;
+  const u=$('aud-user').value,a=$('aud-action').value,q=$('aud-search').value.trim().toLowerCase();
+  const rows=AUDIT_DATA.events.filter(e=>(!u||e.user===u)&&(!a||e.action===a)&&(!q||JSON.stringify(e).toLowerCase().includes(q)));
+  const lab=AUDIT_DATA.actions;
+  $('aud-list').innerHTML=rows.length?rows.slice(0,400).map(e=>'<div class=actrow><span class=acttime>'+actFmt(e.at)+'</span><span class=actuser>'+escHtml(e.user||'?')+'</span>'+
+    '<span class="admchip'+(/delete|purge|fail|suspend/.test(e.action)?' bad':'')+'">'+escHtml(lab[e.action]||e.action)+'</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis" title="'+escHtml(auditDetail(e))+'">'+escHtml(auditDetail(e))+'</span><span class=muted style="font-size:10.5px">'+escHtml(e.pc||'')+'</span></div>').join('')+
+    (rows.length>400?'<p class=muted style="font-size:11px">Showing the newest 400 of '+rows.length+'. Export to Excel for all of them.</p>':'')
+    :'<p class=muted style="font-size:12px">Nothing matches.</p>'}
+function exportAuditLog(){window.location.href='/api/admin/audit-export?days='+$('aud-days').value}
+async function loadBackups(){
+  const d=await fetch('/api/admin/backups').then(r=>r.json()).catch(()=>null);
+  if(!d){$('bk-list').innerHTML='<p class=muted style="font-size:12px">Could not load backups.</p>';return}
+  const st=d.status||{};
+  $('bk-status').textContent=st.running?'Backing up…':(st.last_error?'Last backup failed: '+st.last_error:(st.last_backup?'This PC\'s last backup: '+admFmtDate(st.last_backup.made_at):''));
+  $('bk-status').style.color=st.last_error?'var(--danger)':'';
+  if(d.error){$('bk-list').innerHTML='<p class=muted style="font-size:12px">'+escHtml(d.error)+'</p>';return}
+  const kb=n=>n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+  $('bk-list').innerHTML=(d.backups||[]).length?'<table class=admtable><tr><th>When</th><th>PC</th><th>Kind</th><th class=num>Size</th><th></th></tr>'+
+    d.backups.map(b=>'<tr><td>'+escHtml(actFmt(b.made_at)||b.day||'')+'</td><td>'+escHtml(b.pc||'')+'</td><td>'+escHtml(b.reason||'daily')+(b.where==='local'?' <span class=admchip>this PC only</span>':'')+'</td><td class=num>'+kb(b.size||0)+'</td>'+
+      '<td style="white-space:nowrap;text-align:right"><button type=button class=btn style="padding:3px 8px;font-size:10.5px" onclick="window.location.href=\'/api/admin/backup-download?id='+encodeURIComponent(b.id)+'\'">Download</button> '+
+      '<button type=button class=btn style="padding:3px 8px;font-size:10.5px" onclick="restoreBackupAsk(\''+escHtml(b.id).replace(/'/g,"\\'")+'\',this)">Restore…</button></td></tr>').join('')+'</table>'
+    :'<p class=muted style="font-size:12px">No backups yet. The first one is made a couple of minutes after the app starts.</p>'}
+async function backupNow(btn){
+  const restore=startBtnLoading(btn,'Backing up…');
+  const r=await fetch('/api/admin/backup-now',{method:'POST'}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();toast(r.ok?'Backup made':(r.error||'Backup failed'));loadBackups()}
+function restoreBackupAsk(id,btn){
+  const row=btn.closest('tr');if(row.nextSibling&&row.nextSibling.classList&&row.nextSibling.classList.contains('bkrestore')){row.nextSibling.remove();return}
+  const tr=document.createElement('tr');tr.className='bkrestore';
+  tr.innerHTML='<td colspan=5 style="background:var(--tint)"><b>Restore from this backup</b><div style="display:flex;gap:14px;margin:6px 0;font-size:12px">'+
+    '<label class=dvcheck style="text-transform:none"><input type=checkbox class=bk-part value=cloud checked> Shared data (users, clients, settings in the cloud, Recycle Bin)</label>'+
+    '<label class=dvcheck style="text-transform:none"><input type=checkbox class=bk-part value=local> This PC\'s files (ledger, submissions, drafts, settings)</label></div>'+
+    '<p style="font-size:12px;color:var(--danger);margin:0 0 6px"><b>This replaces the current data with the backup\'s copy.</b> A fresh backup is made first, so you can go back.</p>'+
+    '<button type=button class=btn style="background:#b91c28;color:#fff;border-color:#b91c28;padding:4px 12px;font-size:11px">Yes, Restore</button></td>';
+  row.after(tr);
+  tr.querySelector('button').onclick=async e=>{
+    const parts=[...tr.querySelectorAll('.bk-part:checked')].map(x=>x.value);
+    if(!parts.length){toast('Pick what to restore');return}
+    const restore=startBtnLoading(e.target,'Restoring…');
+    const r=await fetch('/api/admin/backup-restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,parts})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+    restore();
+    if(!r.ok){toast(r.error||'Restore failed');return}
+    toast('Restored. Reloading…');setTimeout(()=>location.reload(),1200)}}
+async function loadPcHealth(btn){
+  const restore=btn?startBtnLoading(btn,'Loading…'):null;
+  const d=await fetch('/api/admin/pcs').then(r=>r.json()).catch(()=>null);
+  if(restore)restore();
+  if(!d||d.error){$('pc-list').innerHTML='<p class=muted style="font-size:12px">'+escHtml((d&&d.error)||'Could not load.')+'</p>';return}
+  const bad=d.pcs.filter(p=>(p.issues||[]).length).length;
+  $('pc-summary').textContent=d.pcs.length+' PC'+(d.pcs.length===1?'':'s')+(bad?', '+bad+' need attention':', all fine');
+  $('pc-list').innerHTML=d.pcs.map(p=>'<div class=admrow><b>'+escHtml(p.pc)+'</b><span class=admchip>v'+escHtml(p.app_version||'?')+'</span>'+
+    '<span class=muted>'+(p.seen_minutes_ago==null||p.seen_minutes_ago===0?'now':(p.seen_minutes_ago<60?p.seen_minutes_ago+'m ago':Math.round(p.seen_minutes_ago/60)+'h ago'))+'</span>'+
+    (p.users&&p.users.length?'<span>'+escHtml(p.users.join(', '))+'</span>':'')+
+    '<span class=muted>'+(p.disk_free_gb!=null?p.disk_free_gb+' GB free':'')+'</span>'+
+    '<span style="margin-left:auto">'+((p.issues||[]).length?p.issues.map(i=>'<span class="admchip bad">'+escHtml(i)+'</span>').join(''):'<span class="admchip ok">OK</span>')+'</span></div>').join('')}
+let NUM_DATA=null;
+async function loadNumbering(){
+  const d=await fetch('/api/admin/numbering').then(r=>r.json()).catch(()=>null);
+  if(!d||d.error){$('num-list').innerHTML='<p class=muted style="font-size:12px">Could not load.</p>';return}
+  NUM_DATA=d;
+  $('num-list').innerHTML='<table class=admtable><tr><th>Type</th><th class=num>Highest</th><th class=num>Next</th><th>Continue from</th><th>Locked</th><th>Problems</th><th></th></tr>'+
+    d.types.map(t=>'<tr><td><b>'+escHtml((DOCTYPE_LABEL[t.type]||t.type))+'</b></td><td class=num>'+(t.highest||'–')+'</td><td class=num>'+t.next+'</td>'+
+      '<td><input id="num-start-'+t.type+'" type=number min=1 value="'+(t.start||'')+'" placeholder="auto" style="width:80px;padding:3px 6px;font-size:11.5px"></td>'+
+      '<td><input id="num-lock-'+t.type+'" type=checkbox'+(t.locked?' checked':'')+' style="width:auto"></td>'+
+      '<td>'+(t.duplicates.length?'<span class="admchip bad" title="'+escHtml(t.duplicates.map(x=>x.number+': '+x.companies.join(' / ')).join('\n'))+'">'+t.duplicates.length+' used twice</span>':'')+
+        (t.gaps.length?'<span class="admchip warn" title="'+escHtml(t.gaps.map(g=>g.from===g.to?g.from:g.from+'–'+g.to).join(', '))+'">'+t.gaps.length+' gap'+(t.gaps.length>1?'s':'')+'</span>':'')+
+        (!t.duplicates.length&&!t.gaps.length?'<span class=muted>–</span>':'')+'</td>'+
+      '<td><button type=button class=btn style="padding:3px 8px;font-size:10.5px" onclick="saveNumbering(\''+t.type+'\',this)">Save</button></td></tr>').join('')+'</table>'+
+    '<p class=muted style="font-size:10.5px;margin:6px 0 0">Hover the red/amber tags to see which numbers. Brand: '+escHtml(engineBrandLabel(d.brand))+'.</p>'}
+async function saveNumbering(type,btn){
+  const restore=startBtnLoading(btn,'…');
+  const r=await fetch('/api/admin/numbering',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,start:$('num-start-'+type).value,locked:$('num-lock-'+type).checked})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();toast(r.ok?'Saved. Next '+type+' number: '+r.report.next:(r.error||'Could not save'));if(r.ok)loadNumbering()}
+const APPROVAL_TYPES_UI=['QTN2','PO','PI','INV'];
+async function loadApprovalRules(){
+  const r=await fetch('/api/admin/rules').then(r=>r.json()).catch(()=>({}));
+  CUSTOM_ROLE_TEMPLATES=r.role_templates||[];renderRoleTemplateSelect('');
+  const amt=r.approval_amount||{};
+  $('appr-rules').innerHTML=APPROVAL_TYPES_UI.map(t=>'<div class=docaccrow style="margin-bottom:6px"><span>'+escHtml(DOCTYPE_LABEL[t])+' over (AED)</span><input id="appr-amt-'+t+'" type=number min=0 value="'+(amt[t]??'')+'" placeholder="No limit" style="width:130px"></div>').join('')}
+async function saveApprovalRules(btn){
+  const approval_amount={};APPROVAL_TYPES_UI.forEach(t=>{const v=$('appr-amt-'+t).value;if(v!=='')approval_amount[t]=Number(v)});
+  const restore=startBtnLoading(btn,'Saving…');
+  const r=await fetch('/api/admin/rules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({approval_amount})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  restore();toast(r.ok?'Approval limits saved':(r.error||'Could not save'))}
+async function loadEinvoiceCheck(btn){
+  const restore=btn?startBtnLoading(btn,'Checking…'):null;
+  const d=await fetch('/api/admin/einvoice-check').then(r=>r.json()).catch(()=>null);
+  if(restore)restore();
+  if(!d||d.error){$('einv-list').innerHTML='<p class=muted style="font-size:12px">Could not run the check.</p>';return}
+  $('einv-summary').innerHTML=d.checked?('<b>'+d.ready+' of '+d.checked+'</b> ready'):'No invoices in the last year';
+  let h=(d.seller_issues||[]).map(i=>'<div class=admrow><span class="admchip bad">'+escHtml(i)+'</span></div>').join('');
+  const bad=d.rows.filter(r=>r.issues.length||r.warnings.length);
+  h+=bad.length?'<table class=admtable><tr><th>Document</th><th>Date</th><th>Client</th><th>To fix</th></tr>'+bad.map(r=>'<tr><td style="white-space:nowrap"><b>'+escHtml(r.type)+' '+escHtml(r.number||'')+'</b></td><td style="white-space:nowrap">'+escHtml(r.date||'')+'</td><td>'+escHtml(r.company||'')+'</td><td>'+
+    r.issues.map(i=>'<span class="admchip bad">'+escHtml(i)+'</span>').join('')+r.warnings.map(i=>'<span class="admchip warn">'+escHtml(i)+'</span>').join('')+'</td></tr>').join('')+'</table>'
+    :(d.checked?'<p class=muted style="font-size:12px">Everything checked is ready.</p>':'');
+  $('einv-list').innerHTML=h}
 // ---- Admin Tools > User Activity (activity.py / /api/accounts-activity) ----
 let ACT_DATA=null,ACT_TIMER=null;
 const ACT_START={password:'Logged in',google:'Logged in with Google',resumed:'Opened the app (still logged in)'};
@@ -20258,6 +20947,785 @@ accounts.refresh_from_cloud()
 # update_checker.cleanup_update_cache()'s own docstring.
 update_checker.cleanup_update_cache()
 
+
+# ================================================================ Admin Tools additions (Edy, 2026-12-05)
+# Audit log (audit.py), backups (backup.py), PC health (pc_health.py),
+# dashboard, role templates, approval rules, numbering control, accountant
+# export and the e-invoicing check. Every /api/admin/ route is admin-only
+# (see _require_login). Shared admin rules live in one small R2 object so
+# every PC follows the same rules.
+ADMIN_RULES_KEY = photo_store.SYSTEM_PREFIX + "admin_rules.json"
+APPROVALS_KEY = photo_store.SYSTEM_PREFIX + "approvals.json"
+ADMIN_RULES_LOCAL = os.path.join(engine.DATA_BASE, "admin_rules_cache.json")
+_RULES_CACHE = {"at": 0, "data": None}
+_RULES_LOCK = threading.Lock()
+
+def _read_json_key(key, default):
+    data, _ct = photo_store.get_bytes(key)
+    try:
+        return json.loads(data.decode("utf-8"))
+    except ValueError:
+        return default
+
+def load_admin_rules(fresh=False):
+    """{"approval_amount": {TYPE: amount}, "numbering": {BRAND: {TYPE:
+    {"start": n, "locked": bool}}}, "role_templates": [...]}. Cached 30s,
+    falls back to the last copy this PC saw when offline."""
+    now = time.time()
+    if not fresh and _RULES_CACHE["data"] is not None and now - _RULES_CACHE["at"] < 30:
+        return _RULES_CACHE["data"]
+    data = None
+    if photo_store.is_configured():
+        try:
+            data = _read_json_key(ADMIN_RULES_KEY, {})
+        except Exception:
+            data = None
+    if data is None:
+        try:
+            with open(ADMIN_RULES_LOCAL, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+    else:
+        try:
+            with open(ADMIN_RULES_LOCAL, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+        except OSError:
+            pass
+    data.setdefault("approval_amount", {})
+    data.setdefault("numbering", {})
+    data.setdefault("role_templates", [])
+    _RULES_CACHE.update(at=now, data=data)
+    return data
+
+def save_admin_rules(mutate):
+    with _RULES_LOCK:
+        data = load_admin_rules(fresh=True)
+        mutate(data)
+        body = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+        if photo_store.is_configured():
+            photo_store.put_bytes(ADMIN_RULES_KEY, body, "application/json", allow_bundled_write=True)
+        with open(ADMIN_RULES_LOCAL, "wb") as f:
+            f.write(body)
+        _RULES_CACHE.update(at=time.time(), data=data)
+        return data
+
+def load_approvals():
+    if photo_store.is_configured():
+        try:
+            return _read_json_key(APPROVALS_KEY, [])
+        except Exception:
+            return []
+    try:
+        with open(os.path.join(engine.DATA_BASE, "approvals.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+def save_approvals(items):
+    body = json.dumps(items[-500:], ensure_ascii=False, indent=1).encode("utf-8")
+    if photo_store.is_configured():
+        photo_store.put_bytes(APPROVALS_KEY, body, "application/json", allow_bundled_write=True)
+    else:
+        with open(os.path.join(engine.DATA_BASE, "approvals.json"), "wb") as f:
+            f.write(body)
+
+def _norm_co(s):
+    return re.sub(r"[^a-z0-9]", "", re.sub(r"<[^>]*>", "", str(s or "")).lower())
+
+APPROVAL_TYPES = ("QTN2", "PO", "PI", "INV")
+
+def _approval_check(dtype, data):
+    """For a non-admin: does this document need an admin's OK first?
+    Returns (reasons, total, discount_pct). Empty reasons = fine."""
+    if session.get("role") == "admin" or dtype not in APPROVAL_TYPES:
+        return [], 0, 0
+    items = data.get("items") or []
+    try:
+        t = html_engine.compute_totals(items, data.get("discount"), data.get("vat"))
+    except Exception:
+        return [], 0, 0
+    total = round(t["total"], 2)
+    pct = round(t["discount_amount"] / t["subtotal"] * 100, 2) if t["subtotal"] else 0
+    reasons = []
+    limit = session.get("max_discount")
+    if limit is not None and pct > float(limit) + 0.01:
+        reasons.append(f"Discount {pct:g}% is over your limit of {float(limit):g}%")
+    amt = (load_admin_rules().get("approval_amount") or {}).get(dtype)
+    try:
+        amt = float(amt) if amt not in (None, "") else None
+    except (TypeError, ValueError):
+        amt = None
+    if amt is not None and total > amt + 0.01:
+        reasons.append(f"Total {total:,.2f} is over the approval limit of {amt:,.2f}")
+    if not reasons:
+        return [], total, pct
+    key = (dtype, str(data.get("number") or "").lstrip("0"), _norm_co(data.get("company")))
+    for a in load_approvals():
+        if (a.get("status") == "approved" and (a.get("doc_type"), str(a.get("number") or "").lstrip("0"),
+                _norm_co(a.get("company"))) == key and total <= float(a.get("total") or 0) + 0.01
+                and pct <= float(a.get("discount_pct") or 0) + 0.01):
+            return [], total, pct
+    return reasons, total, pct
+
+@app.post("/api/approvals-request")
+def api_approvals_request():
+    data = request.json or {}
+    dtype = (data.get("doc_type") or "").upper()
+    reasons, total, pct = _approval_check(dtype, data)
+    if not reasons:
+        return jsonify({"ok": True, "not_needed": True})
+    items = load_approvals()
+    key = (dtype, str(data.get("number") or "").lstrip("0"), _norm_co(data.get("company")))
+    for a in items:   # replace this user's earlier pending request for the same document
+        if a.get("status") == "pending" and a.get("requested_by") == session.get("user") and \
+                (a.get("doc_type"), str(a.get("number") or "").lstrip("0"), _norm_co(a.get("company"))) == key:
+            a["status"] = "replaced"
+    req = {"id": uuid.uuid4().hex[:12], "doc_type": dtype, "number": str(data.get("number") or ""),
+           "company": re.sub(r"<[^>]*>", "", str(data.get("company") or ""))[:120],
+           "project": re.sub(r"<[^>]*>", "", str(data.get("project") or ""))[:120],
+           "brand": current_brand(), "currency": data.get("currency") or "AED",
+           "total": total, "discount_pct": pct, "reasons": reasons,
+           "note": (data.get("note") or "")[:500], "requested_by": session.get("user"),
+           "requested_at": datetime.datetime.now().isoformat(timespec="seconds"), "status": "pending"}
+    items.append(req)
+    try:
+        save_approvals(items)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Couldn't send the request: {e}"}), 502
+    _ALERTS_CACHE["data"] = None
+    audit.log("approval_requested", session.get("user"), doc_type=dtype, number=req["number"],
+              company=req["company"], total=total, discount_pct=pct)
+    return jsonify({"ok": True, "request": req})
+
+@app.get("/api/approvals-mine")
+def api_approvals_mine():
+    me = (session.get("user") or "").lower()
+    mine = [a for a in load_approvals() if (a.get("requested_by") or "").lower() == me]
+    return jsonify({"approvals": mine[-30:][::-1]})
+
+@app.get("/api/admin/approvals")
+def api_admin_approvals():
+    items = load_approvals()
+    return jsonify({"approvals": items[::-1][:200], "rules": load_admin_rules(fresh=True)})
+
+@app.post("/api/admin/approvals-decide")
+def api_admin_approvals_decide():
+    data = request.json or {}
+    items = load_approvals()
+    a = next((x for x in items if x.get("id") == data.get("id")), None)
+    if not a or a.get("status") != "pending":
+        return jsonify({"ok": False, "error": "That request isn't waiting any more."}), 404
+    a["status"] = "approved" if data.get("approve") else "rejected"
+    a["decided_by"] = session.get("user")
+    a["decided_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+    a["decision_note"] = (data.get("note") or "")[:500]
+    save_approvals(items)
+    _ALERTS_CACHE["data"] = None
+    audit.log("approval_decided", session.get("user"), decision=a["status"], doc_type=a["doc_type"],
+              number=a["number"], company=a["company"], target=a["requested_by"])
+    return jsonify({"ok": True, "approval": a})
+
+@app.post("/api/admin/rules")
+def api_admin_rules():
+    """Approval limits per type. Body: {"approval_amount": {TYPE: amount|""}}"""
+    data = request.json or {}
+    def mutate(r):
+        if "approval_amount" in data:
+            r["approval_amount"] = {t: v for t, v in (data["approval_amount"] or {}).items()
+                                    if t in APPROVAL_TYPES and str(v).strip() not in ("", "None")}
+    try:
+        r = save_admin_rules(mutate)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+    audit.log("settings_changed", session.get("user"), fields=["approval limits"],
+              changes=[f"{k}: {v}" for k, v in r["approval_amount"].items()])
+    return jsonify({"ok": True, "rules": r})
+
+
+# ---- Forgot password (Edy, 2026-12-05): the login page sends a request,
+# admins see it (badge + Admin Tools card), and once one approves it the
+# same PC/browser that asked gets a "Reset my password" button. Only the
+# browser holding the request's secret token can finish it, so knowing a
+# username isn't enough. Approval is valid for 24 hours.
+RESETS_KEY = photo_store.SYSTEM_PREFIX + "password_resets.json"
+RESETS_LOCAL = os.path.join(engine.DATA_BASE, "password_resets.json")
+_RESETS_LOCK = threading.Lock()
+RESET_VALID_HOURS = 24
+
+def load_resets():
+    if photo_store.is_configured():
+        try:
+            return _read_json_key(RESETS_KEY, [])
+        except Exception:
+            return []
+    try:
+        with open(RESETS_LOCAL, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+def save_resets(items):
+    cutoff = (datetime.datetime.now() - datetime.timedelta(days=30)).isoformat()
+    items = [r for r in items if (r.get("requested_at") or "") >= cutoff][-300:]
+    body = json.dumps(items, ensure_ascii=False, indent=1).encode("utf-8")
+    if photo_store.is_configured():
+        photo_store.put_bytes(RESETS_KEY, body, "application/json", allow_bundled_write=True)
+    else:
+        with open(RESETS_LOCAL, "wb") as f:
+            f.write(body)
+
+def _reset_public(r):
+    return {k: r.get(k) for k in ("id", "username", "status", "requested_at", "pc", "decided_by",
+                                   "decided_at", "decision_note", "expires_at", "completed_at")}
+
+def _token_hash(t):
+    import hashlib
+    return hashlib.sha256((t or "").encode("utf-8")).hexdigest()
+
+def _find_reset(items, rid, token):
+    r = next((x for x in items if x.get("id") == rid), None)
+    if not r or not token or r.get("token_hash") != _token_hash(token):
+        return None
+    if r.get("status") == "approved" and (r.get("expires_at") or "") < datetime.datetime.now().isoformat():
+        r["status"] = "expired"
+    return r
+
+@app.post("/api/password-reset-request")
+def api_password_reset_request():
+    data = request.json or {}
+    uname = (data.get("username") or "").strip()
+    # Same answer whether or not the user exists, so the form can't be used
+    # to find out which usernames are real.
+    msg = "Request sent. An admin will check it. Keep this window open or come back later and press Check."
+    u = accounts.find_user(uname) if uname else None
+    if not uname:
+        return jsonify({"ok": False, "error": "Type your username."}), 400
+    import secrets
+    token = secrets.token_urlsafe(24)
+    rid = uuid.uuid4().hex[:12]
+    rec = {"id": rid, "username": (u or {}).get("username") or uname.lower(), "known": bool(u),
+           "status": "pending", "requested_at": datetime.datetime.now().isoformat(timespec="seconds"),
+           "pc": activity.pc_name(), "token_hash": _token_hash(token)}
+    with _RESETS_LOCK:
+        items = load_resets()
+        for x in items:   # one open request per user
+            if x.get("username", "").lower() == rec["username"].lower() and x.get("status") in ("pending", "approved"):
+                x["status"] = "replaced"
+        items.append(rec)
+        try:
+            save_resets(items)
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"Couldn't reach the cloud to send the request: {e}"}), 502
+    _ALERTS_CACHE["data"] = None
+    audit.log("password_reset_requested", rec["username"], pc=rec["pc"])
+    return jsonify({"ok": True, "id": rid, "token": token, "message": msg})
+
+@app.post("/api/password-reset-status")
+def api_password_reset_status():
+    data = request.json or {}
+    r = _find_reset(load_resets(), data.get("id"), data.get("token"))
+    if not r:
+        return jsonify({"ok": False, "status": "gone"})
+    return jsonify({"ok": True, "status": r["status"], "username": r["username"],
+                    "note": r.get("decision_note") or "", "expires_at": r.get("expires_at")})
+
+@app.post("/api/password-reset-complete")
+def api_password_reset_complete():
+    data = request.json or {}
+    with _RESETS_LOCK:
+        items = load_resets()
+        r = _find_reset(items, data.get("id"), data.get("token"))
+        if not r or r.get("status") != "approved":
+            return jsonify({"ok": False, "error": "This reset isn't approved (or it expired). Send a new request."}), 403
+        try:
+            accounts.reset_password(r["username"], data.get("password") or "")
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"Couldn't save the new password: {e}"}), 502
+        r["status"] = "done"
+        r["completed_at"] = datetime.datetime.now().isoformat(timespec="seconds")
+        r.pop("token_hash", None)
+        try:
+            save_resets(items)
+        except Exception:
+            pass
+    _LOGIN_FAILS.pop((r["username"] or "").lower(), None)
+    audit.log("password_reset_done", r["username"])
+    return jsonify({"ok": True, "username": r["username"]})
+
+@app.get("/api/admin/password-resets")
+def api_admin_password_resets():
+    items = load_resets()
+    now = datetime.datetime.now().isoformat()
+    out = []
+    for r in items[::-1][:100]:
+        if r.get("status") == "approved" and (r.get("expires_at") or "") < now:
+            r["status"] = "expired"
+        x = _reset_public(r)
+        x["known"] = r.get("known", True)
+        out.append(x)
+    return jsonify({"resets": out})
+
+@app.post("/api/admin/password-resets-decide")
+def api_admin_password_resets_decide():
+    data = request.json or {}
+    with _RESETS_LOCK:
+        items = load_resets()
+        r = next((x for x in items if x.get("id") == data.get("id")), None)
+        if not r or r.get("status") != "pending":
+            return jsonify({"ok": False, "error": "That request isn't waiting any more."}), 404
+        if data.get("approve") and not accounts.find_user(r["username"]):
+            return jsonify({"ok": False, "error": f"There's no user called {r['username']}."}), 400
+        now = datetime.datetime.now()
+        r["status"] = "approved" if data.get("approve") else "rejected"
+        r["decided_by"] = session.get("user")
+        r["decided_at"] = now.isoformat(timespec="seconds")
+        r["decision_note"] = (data.get("note") or "")[:300]
+        if r["status"] == "approved":
+            r["expires_at"] = (now + datetime.timedelta(hours=RESET_VALID_HOURS)).isoformat(timespec="seconds")
+        try:
+            save_resets(items)
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)}), 502
+    _ALERTS_CACHE["data"] = None
+    audit.log("password_reset_decided", session.get("user"), target=r["username"], decision=r["status"])
+    return jsonify({"ok": True, "reset": _reset_public(r)})
+
+_ALERTS_CACHE = {"at": 0, "data": None}
+
+def admin_alerts():
+    """Counts shown to admins as a badge (polled with /api/current-user)."""
+    now = time.time()
+    if _ALERTS_CACHE["data"] is not None and now - _ALERTS_CACHE["at"] < 20:
+        return _ALERTS_CACHE["data"]
+    try:
+        resets = sum(1 for r in load_resets() if r.get("status") == "pending")
+        appr = sum(1 for a in load_approvals() if a.get("status") == "pending")
+    except Exception:
+        resets, appr = 0, 0
+    data = {"password_resets": resets, "approvals": appr}
+    _ALERTS_CACHE.update(at=now, data=data)
+    return data
+
+# ---- Role templates: built-ins live in the page; custom ones here.
+@app.post("/api/admin/role-templates")
+def api_admin_role_templates():
+    data = request.json or {}
+    name = (data.get("name") or "").strip()[:40]
+    def mutate(r):
+        tpls = [t for t in r.get("role_templates", []) if t.get("name", "").lower() != name.lower()]
+        if not data.get("delete"):
+            tpls.append({"name": name, "blocked_tools": data.get("blocked_tools") or [],
+                         "doc_access": data.get("doc_access") or {}, "own_only": data.get("own_only") or [],
+                         "max_discount": data.get("max_discount")})
+        r["role_templates"] = tpls
+    if not name:
+        return jsonify({"ok": False, "error": "Give the template a name."}), 400
+    try:
+        r = save_admin_rules(mutate)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+    return jsonify({"ok": True, "role_templates": r["role_templates"]})
+
+@app.get("/api/admin/rules")
+def api_admin_rules_get():
+    return jsonify(load_admin_rules(fresh=True))
+
+# ---- Numbering control
+def _numbering_rule(dtype, brand):
+    return ((load_admin_rules().get("numbering") or {}).get(brand) or {}).get(_doc_category(dtype)) or {}
+
+def _numbering_lock_error(dtype, brand, data):
+    if dtype not in NUMBERED_TYPES or not _numbering_rule(dtype, brand).get("locked"):
+        return ""
+    num = str(data.get("number") or "").strip().lstrip("0")
+    nxt = _next_number_for(dtype, brand)
+    if num == str(nxt):
+        return ""
+    folder = folder_for(dtype, brand=brand)
+    co = _norm_co(data.get("company"))
+    if num.isdigit() and folder and os.path.isdir(folder):
+        for r in engine.index_folder(folder):
+            if (r["type"].upper() == dtype and str(r["number"]).lstrip("0") == num and _brand_matches(r, brand)
+                    and _norm_co(r.get("company_label") or r.get("company")) == co):
+                return ""
+    return (f"Numbering is locked by the admin. The next {dtype} number is {nxt}. "
+            "Use that number, or ask an admin to change it.")
+
+def _numbering_report(dtype, brand):
+    folder = folder_for(dtype, brand=brand)
+    by_num = {}
+    if folder and os.path.isdir(folder):
+        for r in engine.index_folder(folder):
+            if r["type"].upper() != dtype or not str(r["number"]).isdigit() or not _brand_matches(r, brand):
+                continue
+            n = int(r["number"])
+            who = (r.get("company_label") or r.get("company") or "").strip()
+            by_num.setdefault(n, set()).add(who)
+    nums = sorted(by_num)
+    dups = [{"number": n, "companies": sorted(by_num[n])} for n in nums if len(by_num[n]) > 1]
+    gaps = []
+    recent = nums[-500:]
+    for a, b in zip(recent, recent[1:]):
+        if b - a > 1:
+            gaps.append({"from": a + 1, "to": b - 1})
+    rule = _numbering_rule(dtype, brand)
+    return {"type": dtype, "count": len(nums), "highest": nums[-1] if nums else 0,
+            "next": _next_number_for(dtype, brand), "start": rule.get("start"), "locked": bool(rule.get("locked")),
+            "duplicates": dups[-50:], "gaps": gaps[-50:]}
+
+NUMBERED_TYPES = ("QTN2", "INV", "DO", "PO", "PI", "RV", "CN", "EXP")
+
+@app.get("/api/admin/numbering")
+def api_admin_numbering():
+    brand = current_brand()
+    return jsonify({"brand": brand, "types": [_numbering_report(t, brand) for t in NUMBERED_TYPES]})
+
+@app.post("/api/admin/numbering")
+def api_admin_numbering_set():
+    data = request.json or {}
+    dtype = (data.get("type") or "").upper()
+    if dtype not in NUMBERED_TYPES:
+        return jsonify({"ok": False, "error": "Unknown type."}), 400
+    brand = current_brand()
+    start = data.get("start")
+    try:
+        start = int(start) if str(start or "").strip() else None
+    except ValueError:
+        return jsonify({"ok": False, "error": "Next number must be a whole number."}), 400
+    def mutate(r):
+        b = r.setdefault("numbering", {}).setdefault(brand, {})
+        b[dtype] = {"start": start, "locked": bool(data.get("locked"))}
+    try:
+        save_admin_rules(mutate)
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 502
+    audit.log("numbering_changed", session.get("user"), doc_type=dtype, brand=brand, start=start,
+              locked=bool(data.get("locked")))
+    return jsonify({"ok": True, "report": _numbering_report(dtype, brand)})
+
+# ---- Audit log view + export
+@app.get("/api/admin/audit")
+def api_admin_audit():
+    days = max(1, min(400, int(request.args.get("days") or 30)))
+    try:
+        events = audit.list_events(days)
+    except Exception as e:
+        return jsonify({"error": f"Couldn't read the audit log: {e}"}), 502
+    return jsonify({"events": events[:5000], "actions": audit.ACTIONS, "total": len(events)})
+
+def _xlsx_response(wb, filename):
+    buf = io.BytesIO()
+    wb.save(buf)
+    resp = Response(buf.getvalue(), mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return resp
+
+def _sheet(wb, title, headers, rows, first=False):
+    from openpyxl.styles import Font, PatternFill
+    ws = wb.active if first else wb.create_sheet()
+    ws.title = title[:31]
+    ws.append(headers)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1F2A44")
+    for r in rows:
+        ws.append([("" if v is None else v) if not isinstance(v, (list, dict)) else json.dumps(v, ensure_ascii=False) for v in r])
+    for i, h in enumerate(headers, 1):
+        width = max([len(str(h))] + [len(str(r[i - 1] or "")) for r in rows[:300]]) + 2
+        ws.column_dimensions[ws.cell(1, i).column_letter].width = min(60, max(10, width))
+    ws.freeze_panes = "A2"
+    return ws
+
+@app.get("/api/admin/audit-export")
+def api_admin_audit_export():
+    from openpyxl import Workbook
+    days = max(1, min(400, int(request.args.get("days") or 30)))
+    events = audit.list_events(days)
+    rows = [[e.get("at", "").replace("T", " ").replace("Z", ""), e.get("user"), audit.ACTIONS.get(e.get("action"), e.get("action")),
+             e.get("doc_type"), e.get("number"), e.get("company"), e.get("target"),
+             "; ".join(e.get("changes") or []) or e.get("reason") or e.get("status") or e.get("decision") or "",
+             e.get("pc"), e.get("rel")] for e in events]
+    wb = Workbook()
+    _sheet(wb, "Audit log", ["When (UTC)", "User", "Action", "Type", "Number", "Company", "Target user",
+                              "Details", "PC", "File"], rows, first=True)
+    return _xlsx_response(wb, f"Audit log {datetime.date.today().isoformat()}.xlsx")
+
+# ---- Backups
+@app.get("/api/admin/backups")
+def api_admin_backups():
+    try:
+        items = backup.list_backups()
+    except Exception as e:
+        return jsonify({"error": f"Couldn't list backups: {e}", "status": backup.STATUS}), 502
+    return jsonify({"backups": items, "status": backup.STATUS, "keep_days": backup.KEEP_DAYS})
+
+@app.post("/api/admin/backup-now")
+def api_admin_backup_now():
+    try:
+        s = backup.make_backup("manual")
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Backup failed: {e}"}), 500
+    audit.log("backup_made", session.get("user"), reason="manual", size=s.get("size"))
+    return jsonify({"ok": True, "summary": s})
+
+@app.get("/api/admin/backup-download")
+def api_admin_backup_download():
+    bid = request.args.get("id", "")
+    try:
+        data = backup.read_backup(bid)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 404
+    name = "OfficeTool-backup-" + re.sub(r"[^A-Za-z0-9_.-]", "_", bid.split("/")[-1].split(":")[-1])
+    resp = Response(data, mimetype="application/zip")
+    resp.headers["Content-Disposition"] = f'attachment; filename="{name}"'
+    return resp
+
+@app.post("/api/admin/backup-restore")
+def api_admin_backup_restore():
+    data = request.json or {}
+    parts = [p for p in (data.get("parts") or []) if p in ("cloud", "local")]
+    if not parts:
+        return jsonify({"ok": False, "error": "Pick what to restore."}), 400
+    try:
+        counts = backup.restore(data.get("id", ""), parts)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Restore failed: {e}"}), 500
+    if "cloud" in parts:
+        accounts.refresh_from_cloud()
+        _RULES_CACHE["data"] = None
+    audit.log("backup_restored", session.get("user"), item=data.get("id"), parts=parts, counts=counts)
+    return jsonify({"ok": True, "counts": counts})
+
+# ---- PC health
+_HEALTH = {"doc_sync_at": None, "doc_sync_ok": None}
+
+def _pc_health_extra():
+    try:
+        pending = len(_load_pending_cloud_uploads() or [])
+    except Exception:
+        pending = None
+    last = backup.STATUS.get("last_backup") or {}
+    users = activity.live_usernames()
+    return {"doc_sync_at": _HEALTH["doc_sync_at"], "cloud_ok": _HEALTH["doc_sync_ok"],
+            "accounts_refresh_error": accounts.LAST_REFRESH_ERROR or None,
+            "pending_uploads": pending, "last_backup_at": last.get("made_at"), "users": users}
+
+@app.get("/api/admin/pcs")
+def api_admin_pcs():
+    try:
+        return jsonify({"pcs": pc_health.list_pcs()})
+    except Exception as e:
+        return jsonify({"error": f"Couldn't read PC status: {e}"}), 502
+
+# ---- Dashboard
+def _scan_brand_docs(brand=None):
+    """Every document record for the brand (newest revision per document
+    is not needed here; each file counts), with meta and sidecar status."""
+    brand = brand or current_brand()
+    out = []
+    for folder in all_doc_folders(brand):
+        if not os.path.isdir(folder):
+            continue
+        cat = _folder_category(folder)
+        for r in engine.scan_all(folder):
+            if r.get("brand") and r["brand"] != brand and not (cat == "CAT" and r["brand"] == "SOLOLUCE"):
+                continue
+            r["category"] = cat
+            meta = _read_doc_meta(r["path"])
+            r["generated_by"] = meta.get("generated_by")
+            r["generated_at"] = meta.get("generated_at")
+            r["exp_status"] = (meta.get("exp_status") or {}).get("status")
+            if r.get("type", "").upper() in ("QTN2", "PO") and r.get("ext") == "pdf":
+                r["status"] = engine.read_sidecar(r["path"]).get("status")
+            out.append(r)
+    return out
+
+@app.get("/api/admin/dashboard")
+def api_admin_dashboard():
+    brand = current_brand()
+    today = datetime.date.today()
+    week_ago = (today - datetime.timedelta(days=7)).isoformat()
+    month_start = today.replace(day=1).isoformat()
+    year_start = today.replace(month=1, day=1).isoformat()
+    recs = _scan_brand_docs(brand)
+    made = [r for r in recs if r.get("generated_at")]
+    def day_of(r):
+        return (r.get("generated_at") or "")[:10]
+    by_type_week, by_type_month, by_user_month, by_month = {}, {}, {}, {}
+    for r in made:
+        d, t = day_of(r), r["category"]
+        if d >= week_ago:
+            by_type_week[t] = by_type_week.get(t, 0) + 1
+        if d >= month_start:
+            by_type_month[t] = by_type_month.get(t, 0) + 1
+            u = r.get("generated_by") or "?"
+            by_user_month.setdefault(u, {}).setdefault(t, 0)
+            by_user_month[u][t] += 1
+        by_month[d[:7]] = by_month.get(d[:7], 0) + 1
+    months = []
+    y, m = today.year, today.month
+    for _ in range(6):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    qtn = [r for r in recs if r.get("type", "").upper() == "QTN2" and (r.get("date") or "") >= year_start]
+    st = {}
+    for r in qtn:
+        s = r.get("status") or "None"
+        st[s] = st.get(s, 0) + 1
+    decided = st.get("Approved", 0) + st.get("Sent", 0) + st.get("Revised", 0)
+    win = round(st.get("Approved", 0) / decided * 100) if decided else None
+    ledger = load_ledger(brand)
+    unpaid = [e for e in ledger if not e.get("paid")]
+    unpaid_by_cur = {}
+    for e in unpaid:
+        c = e.get("currency") or "AED"
+        unpaid_by_cur[c] = round(unpaid_by_cur.get(c, 0) + float(e.get("total") or 0), 2)
+    exp_wait = [r for r in recs if r["category"] == "EXP" and r.get("ext") == "pdf"
+                and r.get("exp_status") in (None, "pending_approval", "approved", "partially_paid", "on_hold")]
+    try:
+        sessions = activity.list_sessions(1)
+        online = [{"username": s["username"], "pc": s["pc"]} for s in sessions if s.get("status") == "active"]
+    except Exception:
+        online = None
+    pending_appr = [a for a in load_approvals() if a.get("status") == "pending"]
+    return jsonify({
+        "brand": brand, "made_week": by_type_week, "made_month": by_type_month,
+        "by_user_month": by_user_month, "by_month": [{"month": mo, "count": by_month.get(mo, 0)} for mo in reversed(months)],
+        "quotations_year": st, "win_rate": win,
+        "unpaid_count": len(unpaid), "unpaid_by_currency": unpaid_by_cur,
+        "unpaid_oldest": sorted(unpaid, key=lambda e: e.get("date") or "")[:8],
+        "expenses_waiting": len(exp_wait), "online": online,
+        "pending_approvals": len(pending_appr),
+        "last_backup": backup.STATUS.get("last_backup"),
+    })
+
+# ---- Accountant export
+@app.get("/api/admin/export-accountant")
+def api_admin_export_accountant():
+    from openpyxl import Workbook
+    brand = current_brand()
+    recs = _scan_brand_docs(brand)
+    rows = []
+    for r in sorted(recs, key=lambda x: (x.get("category") or "", x.get("date") or ""), reverse=False):
+        rows.append([DOC_CATEGORY_LABEL.get(r["category"], r["category"]), r.get("type"), r.get("number"), r.get("rev"),
+                     r.get("date"), r.get("company_label"), r.get("project_label"), r.get("status") or r.get("exp_status"),
+                     r.get("generated_by"), (r.get("generated_at") or "")[:19].replace("T", " "), r.get("ext"),
+                     os.path.relpath(r["path"], CLOUD_DOCS_BASE).replace(os.sep, "/")])
+    wb = Workbook()
+    _sheet(wb, "Documents", ["Category", "Type", "Number", "Rev", "Date", "Company", "Project", "Status",
+                             "Made by", "Made at", "File type", "File"], rows, first=True)
+    led = load_ledger(brand)
+    _sheet(wb, "Invoice ledger", ["Number", "Date", "Company", "Currency", "Subtotal", "Discount", "VAT", "Total",
+                                  "Paid", "Paid date", "File"],
+           [[e.get("number"), e.get("date"), e.get("company"), e.get("currency") or "AED", e.get("subtotal"),
+             e.get("discount"), e.get("vat"), e.get("total"), "Yes" if e.get("paid") else "No",
+             e.get("paid_date"), e.get("rel")] for e in led])
+    exp = []
+    for r in recs:
+        if r["category"] == "EXP" and r.get("ext") == "pdf":
+            sc = engine.read_sidecar(r["path"])
+            meta = _read_doc_meta(r["path"]).get("exp_status") or {}
+            total = 0.0
+            for it in sc.get("items") or []:
+                try:
+                    total += float(str(it.get("amount") or it.get("price") or 0).replace(",", ""))
+                except ValueError:
+                    pass
+            exp.append([r.get("number"), r.get("date"), sc.get("employee") or r.get("company_label"),
+                        round(total, 2), meta.get("label") or "Unpaid", meta.get("paid_to"), meta.get("note"),
+                        r.get("generated_by")])
+    _sheet(wb, "Expense reports", ["Number", "Date", "Employee", "Total", "Status", "Paid to", "Note", "Made by"], exp)
+    audit.log("doc_downloaded", session.get("user"), item="accountant export", brand=brand)
+    return _xlsx_response(wb, f"Accountant export {brand} {datetime.date.today().isoformat()}.xlsx")
+
+DOC_CATEGORY_LABEL = {"QTN2": "Quotation", "INV": "Tax Invoice", "DO": "Delivery Order", "PO": "Purchase Order",
+                      "CAT": "Sololuce Datasheet", "EXP": "Expense Report", "PI": "Proforma Invoice",
+                      "RV": "Payment Receipt", "CN": "Credit Note"}
+
+# ---- E-invoicing readiness check (UAE e-invoicing is phasing in 2026-27)
+_TRN_RE = re.compile(r"\b(\d{15})\b")
+
+def _einvoice_issues(r, clients_by_name, seen_numbers):
+    issues, warn = [], []
+    t = r["category"]
+    data = {}
+    if r.get("ext") == "pdf":
+        data = engine.read_sidecar(r["path"])
+    if not data and r.get("ext") == "xlsx" and t == "INV":
+        try:
+            data = engine.read_full_record(r["path"], "INV")
+        except Exception:
+            data = {}
+    company = re.sub(r"<[^>]*>", " ", str(data.get("company") or r.get("company_label") or "")).strip()
+    block = " ".join(re.sub(r"<[^>]*>", " ", str(data.get(k) or "")) for k in
+                     ("customer_block", "customer_address", "customer_attn", "customer_trn", "trn"))
+    client = clients_by_name.get(_norm_co(company))
+    buyer_trn = _TRN_RE.search(block) or (client and _TRN_RE.search(str(client.get("trn") or "")))
+    if not company:
+        issues.append("No buyer name")
+    if not buyer_trn:
+        issues.append("Buyer TRN missing (15 digits)")
+    if not (block.strip() or (client and (client.get("address") or client.get("city")))):
+        issues.append("Buyer address missing")
+    if not r.get("date"):
+        issues.append("No invoice date")
+    num = str(r.get("number") or "").lstrip("0")
+    if num:
+        key = (t, num)
+        other = seen_numbers.get(key)
+        if other and _norm_co(other) != _norm_co(company):
+            issues.append(f"Number also used for {other}")
+        seen_numbers.setdefault(key, company)
+    items = data.get("items") or []
+    if data and not items:
+        issues.append("No line items")
+    bad = [i + 1 for i, it in enumerate(items) if str(it.get("description") or "").strip() and
+           (str(it.get("qty") or "").strip() in ("", "0") or str(it.get("price") or "").strip() == "")]
+    if bad and t != "RV":
+        issues.append("Missing qty/price on item " + ", ".join(map(str, bad[:6])))
+    vat = data.get("vat")
+    if data and t in ("INV", "PI", "CN") and isinstance(vat, dict) and not vat.get("enabled"):
+        warn.append("No VAT on this invoice")
+    cur = (data.get("currency") or "AED").upper()
+    if cur != "AED":
+        warn.append(f"In {cur}: the VAT amount must also be shown in AED")
+    if not data:
+        warn.append("Made outside the app's format, only the file name could be checked")
+    return issues, warn
+
+@app.get("/api/admin/einvoice-check")
+def api_admin_einvoice_check():
+    brand = current_brand()
+    days = max(30, min(730, int(request.args.get("days") or 365)))
+    since = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    seller = (html_engine.COMPANY_INFO.get(brand) or {}) if isinstance(getattr(html_engine, "COMPANY_INFO", None), dict) else {}
+    seller_issues = []
+    if not _TRN_RE.search(str(seller.get("trn") or "")):
+        seller_issues.append(f"Our own TRN for {engine.BRANDS.get(brand, brand)} isn't set (15 digits)")
+    clients_by_name = {_norm_co(c.get("name")): c for c in load_clients()}
+    rows, seen = [], {}
+    recs = [r for r in _scan_brand_docs(brand) if r["category"] in ("INV", "PI", "CN", "RV")
+            and r.get("parsed") and (r.get("date") or "") >= since]
+    # one row per document file stem (pdf preferred over xlsx for HTML types)
+    stems = {}
+    for r in recs:
+        k = os.path.splitext(r["path"])[0]
+        if k not in stems or (r.get("ext") == "pdf" and r["category"] != "INV") or (r.get("ext") == "xlsx" and r["category"] == "INV"):
+            stems[k] = r
+    for r in sorted(stems.values(), key=lambda x: x.get("date") or "", reverse=True):
+        issues, warn = _einvoice_issues(r, clients_by_name, seen)
+        rows.append({"type": r["category"], "number": r.get("number"), "date": r.get("date"),
+                     "company": r.get("company_label"), "issues": issues, "warnings": warn,
+                     "rel": os.path.relpath(r["path"], folder_for(r["category"], brand=brand) if r["category"] != "DO" else CLOUD_DOCS_BASE).replace(os.sep, "/")})
+    ready = sum(1 for x in rows if not x["issues"])
+    return jsonify({"brand": brand, "seller_issues": seller_issues, "checked": len(rows), "ready": ready,
+                    "rows": rows[:500], "days": days})
+
 # Keep the local accounts cache continuously fresh, not just at login —
 # per explicit request: "always update with the Cloudflare data... let
 # the update be each 8 seconds, so new users added or edited accounts
@@ -20280,6 +21748,11 @@ def _accounts_sync_loop():
         except Exception:
             pass
 threading.Thread(target=_accounts_sync_loop, daemon=True).start()
+
+# Admin Tools: daily backup (backup.py) and this PC's health report (pc_health.py).
+if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
+    backup.start_daily()
+    pc_health.start(_pc_health_extra)
 
 # ---------------------------------------------------------------- re-render every datasheet
 # When the datasheet LAYOUT changes (template / build_ordering_table), every
@@ -20390,6 +21863,8 @@ def _documents_sync_loop():
     while True:
         try:
             r = photo_store.sync_down_documents(CLOUD_DOCS_BASE)
+            _HEALTH["doc_sync_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            _HEALTH["doc_sync_ok"] = bool(r.get("ok")) if isinstance(r, dict) else None
             # once per app start, right after the first successful pull (so
             # every datasheet from every PC is present locally) — see
             # maybe_migrate_datasheet_layout

@@ -413,14 +413,96 @@ def _public(u):
         # safe to hand to the frontend so the profile popup can show
         # "Connected as x@gmail.com" / offer to disconnect.
         "google_email": u.get("google_email") or "",
+        # Admin Tools additions (2026-12-05): suspend without deleting,
+        # "sign out everywhere" (session_epoch), forced password change,
+        # "own documents only" categories and a per-user discount limit.
+        "suspended": bool(u.get("suspended")),
+        "session_epoch": int(u.get("session_epoch") or 0),
+        "must_change_password": bool(u.get("must_change_password")),
+        "own_only": [t for t in (u.get("own_only") or []) if t in BLOCKABLE_DOC_TYPES],
+        "max_discount": _num_or_none(u.get("max_discount")),
+        "role_template": u.get("role_template") or "",
     }
+
+
+MIN_PASSWORD_LEN = 8
+
+
+def _num_or_none(v):
+    try:
+        if v is None or str(v).strip() == "":
+            return None
+        return max(0.0, float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def check_password_rules(password):
+    """Raises ValueError when a NEW password is too weak (min length, not
+    all one character, not the username-like obvious ones)."""
+    p = password or ""
+    if len(p) < MIN_PASSWORD_LEN:
+        raise ValueError(f"Password must be at least {MIN_PASSWORD_LEN} characters.")
+    if len(set(p)) < 3 or p.lower() in ("password", "12345678", "123456789", "qwertyui", "admin123"):
+        raise ValueError("That password is too easy to guess. Use a mix of letters and numbers.")
+
+
+def _set_user_fields(username, **fields):
+    """Admin-side change of a few fields on one user (suspend, sign out
+    everywhere), saved straight to R2 like every other account change."""
+    uname = (username or "").strip().lower()
+    def mutate(data):
+        u = next((x for x in data.get("users", []) if x.get("username", "").strip().lower() == uname), None)
+        if not u:
+            raise ValueError("No such user.")
+        for k, v in fields.items():
+            if callable(v):
+                u[k] = v(u.get(k))
+            else:
+                u[k] = v
+        if u.get("suspended") and u.get("role") == "admin":
+            others = [x for x in data.get("users", []) if x is not u and x.get("role") == "admin" and not x.get("suspended")]
+            if not others:
+                raise ValueError("Can't suspend the last active admin account.")
+        return _public(u)
+    return _apply_change(mutate)
+
+
+def set_suspended(username, suspended):
+    # Suspending also signs the user out everywhere.
+    return _set_user_fields(username, suspended=bool(suspended),
+                            session_epoch=lambda e: int(e or 0) + (1 if suspended else 0))
+
+
+def sign_out_everywhere(username):
+    return _set_user_fields(username, session_epoch=lambda e: int(e or 0) + 1)
+
+
+def reset_password(username, new_password):
+    """Forgot-password flow, after an admin approved the request: set a new
+    password without the old one. Also signs the user out everywhere."""
+    check_password_rules(new_password)
+    uname = (username or "").strip().lower()
+    def mutate(data):
+        u = next((x for x in data.get("users", []) if x.get("username", "").strip().lower() == uname), None)
+        if not u:
+            raise ValueError("No such user.")
+        if u.get("suspended"):
+            raise ValueError("This account is suspended. Ask an admin.")
+        if check_password_hash(u.get("password_hash", ""), new_password):
+            raise ValueError("Pick a new password, not the old one.")
+        u["password_hash"] = generate_password_hash(new_password)
+        u["must_change_password"] = False
+        u["session_epoch"] = int(u.get("session_epoch") or 0) + 1
+    _apply_change(mutate)
 
 
 def list_users():
     return [_public(u) for u in load_accounts().get("users", [])]
 
 
-def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocked_doc_types=None, doc_access=None):
+def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocked_doc_types=None, doc_access=None,
+                own_only=None, max_discount=None, must_change_password=None, role_template=None):
     """Create or update a user. password=None on an edit keeps the
     existing hash. brand_lock: a list of brand codes (or a single bare
     string, accepted for backward compatibility — see
@@ -439,15 +521,32 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
     else:
         doc_access = normalize_doc_access({"blocked_doc_types": blocked_doc_types or []})
     blocked_doc_types = [t for t, l in doc_access.items() if l == "none"]
+    own_only = [t for t in (own_only or []) if t in BLOCKABLE_DOC_TYPES]
+    max_discount = _num_or_none(max_discount)
+    if password:
+        check_password_rules(password)
+    def extras(u):
+        u["own_only"] = own_only
+        u["max_discount"] = max_discount
+        u["role_template"] = (role_template or "")[:40]
+        # A password set by the admin is temporary by default: the user is
+        # asked for their own one at next login.
+        if password and must_change_password is not None:
+            u["must_change_password"] = bool(must_change_password)
     def mutate(data):
         users = data.setdefault("users", [])
         existing = next((u for u in users if u.get("username", "").lower() == username.lower()), None)
         if existing:
+            if existing.get("role") == "admin" and role != "admin":
+                others = [x for x in users if x is not existing and x.get("role") == "admin" and not x.get("suspended")]
+                if not others:
+                    raise ValueError("Can't remove admin from the last active admin account.")
             existing["role"] = role
             existing["brand_lock"] = brand_lock
             existing["blocked_tools"] = blocked_tools
             existing["blocked_doc_types"] = blocked_doc_types
             existing["doc_access"] = doc_access
+            extras(existing)
             if password:
                 existing["password_hash"] = generate_password_hash(password)
             return _public(existing)
@@ -462,6 +561,7 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
             "blocked_doc_types": blocked_doc_types,
             "doc_access": doc_access,
         })
+        extras(users[-1])
         return _public(users[-1])
     # Saved straight to R2 (see _apply_change()) — raises CloudSyncError
     # rather than pretending success if other PCs wouldn't see it.
@@ -581,8 +681,10 @@ def change_own_password(username, current_password, new_password):
     username_norm = (username or "").strip().lower()
     if not username_norm:
         return {"ok": False, "error": "Not logged in."}
-    if not new_password or len(new_password) < 4:
-        return {"ok": False, "error": "New password must be at least 4 characters."}
+    try:
+        check_password_rules(new_password)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
     def mutate(data):
         users = data.setdefault("users", [])
         user = next((u for u in users if u.get("username", "").strip().lower() == username_norm), None)
@@ -590,7 +692,10 @@ def change_own_password(username, current_password, new_password):
             raise ValueError("User not found.")
         if not check_password_hash(user.get("password_hash", ""), current_password or ""):
             raise ValueError("Current password is incorrect.")
+        if check_password_hash(user.get("password_hash", ""), new_password):
+            raise ValueError("Pick a new password, not the current one.")
         user["password_hash"] = generate_password_hash(new_password)
+        user["must_change_password"] = False
     try:
         _apply_change(mutate)
         return {"ok": True}

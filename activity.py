@@ -141,6 +141,11 @@ def is_live(sid):
         return bool(sid) and sid in _LIVE and not _LIVE[sid].get("ended_at")
 
 
+def live_usernames():
+    with _LOCK:
+        return sorted({r["username"] for r in _LIVE.values() if not r.get("ended_at")})
+
+
 def ensure(flask_session):
     """Called on every logged-in request: a remembered login that survived
     an app restart has no live record in this process yet, so start one."""

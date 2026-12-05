@@ -89,3 +89,8 @@ webview_data/
 # _backup_doc_to_cloud/retry_pending_cloud_uploads) — local runtime state,
 # same category as config.json/drafts/ above, not source.
 _pending_cloud_uploads.json
+_audit/
+_backups/
+admin_rules_cache.json
+approvals.json
+password_resets.json

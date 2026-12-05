@@ -2531,3 +2531,70 @@ render time; and switching brand never re-rendered the preview at all.
   just lost. `accounts.load_accounts` caches by mtime+size, and
   `_write_json` now writes temp + `os.replace` (retried on Windows locks)
   so a mid-write read can't log anyone out.
+
+## Admin Tools additions + forgot password (2026-12-05)
+
+Edy asked for all 12 recommended Admin Tools additions plus a "Forgot
+password?" flow on the login page. Every `/api/admin/*` route is admin-only
+(prefix gate in `_require_login`, same as `/api/accounts`).
+
+- **Audit log** (`audit.py`): `audit.log(action, user, **details)` never
+  raises. Each PC keeps a per-day JSON list in `DATA_BASE/_audit/` and pushes
+  it every 30s to `system/audit/<day>/<pc>.json` (one object per PC, so no
+  write conflicts). `_audit_after` (after_request) logs successful POSTs:
+  generate/edit/delete/clone/move/download/print/status/user changes. Kept
+  400 days. Admin Tools: filter by days/user/action/search, Excel export
+  (`/api/admin/audit-export`).
+- **Backups** (`backup.py`): each PC makes one zip a day (90s after start,
+  then checked hourly): every `system/` object except activity/audit/backups/
+  profile pictures/pcs, a manifest of `documents/`, plus this PC's
+  config.json, finance, submissions, drafts and clients. Local copy in
+  `DATA_BASE/_backups/` (14 kept), cloud copy in `system/backups/<day>/<pc>.zip`
+  (30 days). Restore picks shared and/or this-PC parts and always makes a
+  "before-restore" backup first. Background threads are skipped when
+  `OFFICE_TOOL_NO_BACKGROUND` is set.
+- **PC health** (`pc_health.py`): every 5 min each PC writes
+  `system/pcs/<pc>.json` (version, disk, last doc sync, cloud ok, uploads
+  waiting, last backup, logged-in users via `activity.live_usernames()`).
+  Issues: old version, not seen for a day, no cloud, uploads waiting, <5 GB.
+- **Suspend / sign out everywhere**: account fields `suspended` and
+  `session_epoch`. `_sync_session_perms` logs a session out when the account
+  is suspended or its epoch is higher than the one stored at login. The last
+  active admin can't be suspended or demoted.
+- **Password rules**: `accounts.check_password_rules` (8+ chars, not trivial)
+  on every new password; 5 wrong tries lock that username for 15 min on that
+  PC (`_LOGIN_FAILS`). Admin-set passwords set `must_change_password` (form
+  checkbox, on by default); the server answers 403 to everything except
+  `_MUST_CHANGE_OK` until the user picks their own (`#forcepwmodal`).
+- **Forgot password**: login page → `/api/password-reset-request` (public)
+  stores a request in `system/password_resets.json` with a sha256 of a secret
+  token; the token lives only in that browser's `localStorage['cs_pwreset']`,
+  so knowing a username isn't enough to finish a reset. Admins see a red badge
+  on the Admin Tools button (`admin_alerts` in `/api/current-user`, cached 20s)
+  and approve in "Waiting for You". The login page polls every 15s; once
+  approved (valid 24h) "Reset My Password" calls
+  `/api/password-reset-complete` → `accounts.reset_password` (also bumps
+  `session_epoch` and clears the lockout). Same answer whether the username
+  exists or not.
+- **Shared admin rules**: `system/admin_rules.json` (`load_admin_rules`,
+  cached 30s, local fallback `admin_rules_cache.json`): `approval_amount`
+  per type, `numbering[BRAND][TYPE] = {start, locked}`, custom
+  `role_templates`. Built-in templates (Sales/Accountant/Storekeeper/Viewer)
+  live in the page (`BUILTIN_ROLE_TEMPLATES`); applying one only fills the
+  user form.
+- **Approvals**: per-user `max_discount` (%) and per-type amount limit.
+  `/api/generate` (non-admin, QTN2/PO/PI/INV) returns 403 `needs_approval`
+  unless an approved request in `system/approvals.json` matches type + number
+  + company with total and discount ≥ the current ones. The page shows
+  `#apprmodal` → `/api/approvals-request`, then polls `/api/approvals-mine`.
+- **Numbering**: `_next_number_for` = max(highest+1, admin start). Locked
+  types make a non-admin's new document use the next number, or an existing
+  number of the same client (a revision). Admin Tools lists duplicates and gaps.
+- **Own documents only** (`own_only` list on the account): `own_doc_ok` in
+  `resolve_rel` and `/api/index` hides files whose meta `generated_by` isn't
+  this user.
+- **Dashboard** (`/api/admin/dashboard`), **Accountant export**
+  (`/api/admin/export-accountant`: Documents, Invoice ledger, Expense
+  reports sheets) and **E-invoicing check** (`/api/admin/einvoice-check`:
+  buyer TRN/address, duplicate numbers, date, qty/price, VAT, non-AED, our
+  own TRN) all scan the current brand's folders via `_scan_brand_docs`.
