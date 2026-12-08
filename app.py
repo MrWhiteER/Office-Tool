@@ -7255,7 +7255,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .alrow{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:11px}
 .alrow:last-child{border-bottom:none}
 .altime{color:var(--muted);flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
-.catpin{border:none;background:none;cursor:pointer;font-size:12px;padding:4px 2px;filter:grayscale(1);opacity:.35;align-self:center;transition:opacity .15s}.catpin:hover{opacity:.8}.catpin.on{filter:none;opacity:1}
+.catpin{border:none;background:none;cursor:pointer;color:var(--muted);opacity:.55;padding:5px;border-radius:6px;align-self:center;display:inline-flex;transition:opacity .15s,background .15s,color .15s}.catpin:hover{opacity:1;background:var(--tint);color:var(--amber2)}.catpin.on{opacity:1;color:var(--amber2);background:var(--tint)}
 .ordmovebtn{border:none;background:var(--surface-2);color:var(--muted);font-size:8px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:3px;transition:background .15s}.ordmovebtn:hover{background:var(--tint);color:var(--amber2)}.ordmovebtn:disabled{opacity:.3;cursor:default;background:var(--surface-2);color:var(--muted)}.ordmovebtn+.ordmovebtn{margin-top:1px}
 .catordfieldicon{border:none;background:none;color:var(--ink);cursor:pointer;padding:3px;border-radius:5px;display:flex;transition:background .12s}.catordfieldicon:hover{background:var(--tint)}.catordfieldicon svg{width:16px;height:16px}
 /* Ordering Table variant tabs — small, symmetric, numbered boxes (per
@@ -12201,7 +12201,7 @@ function catSpecHistView(key,list){
   const hist=CAT_INPUT_HISTORY['spec:'+key]||[];
   const pin=CAT_PINNED['spec:'+key]||[];
   return (list||[]).filter(o=>seeds.includes(o)||hist.includes(o)||pin.includes(o))}
-// Pinned values (Edy, 2026-12-08): the 📌 next to a dropdown keeps its
+// Pinned values (Edy, 2026-12-08): the pin button next to a dropdown keeps its
 // current value in that dropdown for every future datasheet. Built-in
 // presets are always there, so they show no pin. Stored in config.json
 // (cat_pinned) via /api/cat-pinned-toggle.
@@ -12214,7 +12214,7 @@ function catPinBtnHtml(kind,norm){
   const seeds=kind.startsWith('spec:')?(CAT_SPEC_HIST_SEEDS[kind.slice(5)]||[]):(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
   if(seeds.includes(norm))return '';
   const on=(CAT_PINNED[kind]||[]).includes(norm);
-  return '<button type=button class="catpin'+(on?' on':'')+'" onclick="toggleCatPin(\''+escHtml(kind).replace(/'/g,"\\'")+'\',this)" data-v="'+escHtml(norm)+'" title="'+(on?'Pinned: offered on every new datasheet. Click to unpin.':'Pin: offer this value on every new datasheet')+'">📌</button>'}
+  return '<button type=button class="catpin'+(on?' on':'')+'" onclick="toggleCatPin(\''+escHtml(kind).replace(/'/g,"\\'")+'\',this)" data-v="'+escHtml(norm)+'" title="'+(on?'Pinned: offered on every new datasheet. Click to unpin.':'Pin: offer this value on every new datasheet')+'"><svg viewBox="0 0 24 24" width="15" height="15" fill="'+(on?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v6l-2 4v2h10v-2l-2-4V4z"/><path d="M12 16v5" fill="none"/><path d="M8 4h8" fill="none"/></svg></button>'}
 async function toggleCatPin(kind,btn){
   const value=btn.getAttribute('data-v');
   const r=await fetch('/api/cat-pinned-toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,value})}).then(r=>r.json()).catch(()=>({}));

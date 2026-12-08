@@ -2612,7 +2612,7 @@ password?" flow on the login page. Every `/api/admin/*` route is admin-only
 ## Datasheet dropdowns: pin a value for future datasheets (2026-12-08)
 
 - Edy: a value typed on one datasheet (e.g. a new "Recessed Mount") should
-  be pinnable so every future datasheet offers it. A 📌 button sits next to
+  be pinnable so every future datasheet offers it. A pin button (line icon, amber when on) sits next to
   each Technical Specifications value and each Ordering Table value whose
   column has a history kind (`catHistKindOfCol`). Built-in presets
   (`CAT_HIST_SEEDS`/`CAT_SPEC_HIST_SEEDS`) are always offered and get no pin.
