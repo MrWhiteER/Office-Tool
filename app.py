@@ -3206,6 +3206,33 @@ def api_cat_spec_values_add():
         save_cfg(cfg)
     return jsonify({"key": key, "values": values})
 
+# Pinned dropdown values (Edy, 2026-12-08): a value pinned in a Technical
+# Specifications or Ordering Table dropdown shows up on every future
+# datasheet, like the built-in presets. {kind: [normalized values]}; kind is
+# the Ordering Table kind (cct, size, ...) or "spec:<label key>".
+@app.get("/api/cat-pinned")
+def api_cat_pinned():
+    return jsonify({"pinned": load_cfg().get("cat_pinned", {})})
+
+@app.post("/api/cat-pinned-toggle")
+def api_cat_pinned_toggle():
+    data = request.json or {}
+    kind = (data.get("kind") or "").strip()
+    value = (data.get("value") or "").strip()
+    if not kind or not value:
+        return jsonify({"error": "Missing kind or value."}), 400
+    cfg = load_cfg()
+    store = cfg.setdefault("cat_pinned", {})
+    vals = store.get(kind, [])
+    if value in vals:
+        vals.remove(value)
+    else:
+        vals.append(value)
+    store[kind] = vals
+    _log_change(cfg, "edit", "cat_pinned:" + kind, "Pinned datasheet values", value)
+    save_cfg(cfg)
+    return jsonify({"pinned": store})
+
 @app.get("/api/cat-finish-colors")
 def api_cat_finish_colors():
     return jsonify({"colors": load_cfg().get("cat_finish_colors", [])})
@@ -7228,6 +7255,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .alrow{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:11px}
 .alrow:last-child{border-bottom:none}
 .altime{color:var(--muted);flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.catpin{border:none;background:none;cursor:pointer;font-size:12px;padding:4px 2px;filter:grayscale(1);opacity:.35;align-self:center;transition:opacity .15s}.catpin:hover{opacity:.8}.catpin.on{filter:none;opacity:1}
 .ordmovebtn{border:none;background:var(--surface-2);color:var(--muted);font-size:8px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:3px;transition:background .15s}.ordmovebtn:hover{background:var(--tint);color:var(--amber2)}.ordmovebtn:disabled{opacity:.3;cursor:default;background:var(--surface-2);color:var(--muted)}.ordmovebtn+.ordmovebtn{margin-top:1px}
 .catordfieldicon{border:none;background:none;color:var(--ink);cursor:pointer;padding:3px;border-radius:5px;display:flex;transition:background .12s}.catordfieldicon:hover{background:var(--tint)}.catordfieldicon svg{width:16px;height:16px}
 /* Ordering Table variant tabs — small, symmetric, numbered boxes (per
@@ -12166,11 +12194,35 @@ function catHistCollect(){
 function catHistView(kind,list){
   const seeds=(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
   const hist=CAT_INPUT_HISTORY[kind]||[];
-  return (list||[]).filter(o=>{const n=catHistNormOpt(kind,o);return seeds.includes(n)||hist.includes(n)})}
+  const pin=CAT_PINNED[kind]||[];
+  return (list||[]).filter(o=>{const n=catHistNormOpt(kind,o);return seeds.includes(n)||hist.includes(n)||pin.includes(n)})}
 function catSpecHistView(key,list){
   const seeds=CAT_SPEC_HIST_SEEDS[key]||[];
   const hist=CAT_INPUT_HISTORY['spec:'+key]||[];
-  return (list||[]).filter(o=>seeds.includes(o)||hist.includes(o))}
+  const pin=CAT_PINNED['spec:'+key]||[];
+  return (list||[]).filter(o=>seeds.includes(o)||hist.includes(o)||pin.includes(o))}
+// Pinned values (Edy, 2026-12-08): the 📌 next to a dropdown keeps its
+// current value in that dropdown for every future datasheet. Built-in
+// presets are always there, so they show no pin. Stored in config.json
+// (cat_pinned) via /api/cat-pinned-toggle.
+let CAT_PINNED={};
+async function loadCatPinned(){
+  const r=await fetch('/api/cat-pinned').then(r=>r.json()).catch(()=>({}));
+  if(r.pinned)CAT_PINNED=r.pinned}
+function catPinBtnHtml(kind,norm){
+  if(!kind||!norm||norm==='—')return '';
+  const seeds=kind.startsWith('spec:')?(CAT_SPEC_HIST_SEEDS[kind.slice(5)]||[]):(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
+  if(seeds.includes(norm))return '';
+  const on=(CAT_PINNED[kind]||[]).includes(norm);
+  return '<button type=button class="catpin'+(on?' on':'')+'" onclick="toggleCatPin(\''+escHtml(kind).replace(/'/g,"\\'")+'\',this)" data-v="'+escHtml(norm)+'" title="'+(on?'Pinned: offered on every new datasheet. Click to unpin.':'Pin: offer this value on every new datasheet')+'">📌</button>'}
+async function toggleCatPin(kind,btn){
+  const value=btn.getAttribute('data-v');
+  const r=await fetch('/api/cat-pinned-toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,value})}).then(r=>r.json()).catch(()=>({}));
+  if(!r.pinned){toast('Could not save the pin');return}
+  CAT_PINNED=r.pinned;
+  const on=(CAT_PINNED[kind]||[]).includes(value);
+  toast(on?'Pinned "'+value+'" for future datasheets':'Unpinned "'+value+'"');
+  renderCatOrdTable();renderCatSpecs()}
 let CAT_COL_SEQ=0;
 // Ordering Table field clipboard — separately named from the existing
 // document-level CLIPBOARD/CTXROW/fmCopy/fmCut/fmPaste (used for whole
@@ -12759,7 +12811,9 @@ function renderCatSpecValueStack(i,s){
       '</div>'):'';
     const rm=total>1?'<button type=button class=rm onclick="removeCatSpecValue('+i+','+vi+')" title="Remove this value">×</button>':'';
     const handle=total>1?'<span class=draghandle style="align-self:center" title="Drag to reorder">⠿</span>':'';
-    return '<div class=dragrow draggable="'+(total>1)+'" ondragstart="dragRowStart(event,{i:'+i+',vi:'+vi+'})" ondragover="dragRowOver(event)" ondragleave="dragRowLeave(event)" ondrop="specValueDrop(event,'+i+','+vi+')" ondragend="dragRowEnd(event)" style="display:flex;gap:3px;align-items:flex-start;margin-bottom:3px">'+handle+moves+cell+rm+'</div>'}).join('');
+    const sk=normSpecLabel(s.label);
+    const pin=sk==='power'?catPinBtnHtml('power',catHistNormOpt('power',s.values[vi])):catPinBtnHtml('spec:'+sk,String(s.values[vi]||'').trim());
+    return '<div class=dragrow draggable="'+(total>1)+'" ondragstart="dragRowStart(event,{i:'+i+',vi:'+vi+'})" ondragover="dragRowOver(event)" ondragleave="dragRowLeave(event)" ondrop="specValueDrop(event,'+i+','+vi+')" ondragend="dragRowEnd(event)" style="display:flex;gap:3px;align-items:flex-start;margin-bottom:3px">'+handle+moves+cell+pin+rm+'</div>'}).join('');
   return '<div style="flex:1;min-width:0">'+lines+
     '<button type=button class="dspill" onclick="addCatSpecValue('+i+')">+ Add Value</button>'+
   '</div>'}
@@ -14333,7 +14387,9 @@ function catOrdValueRowWrap(ci,vi,total,inner,canRemove){
       '<button type=button class=ordmovebtn'+(vi===total-1?' disabled':'')+' onclick="moveCatOrdValue('+ci+','+vi+',1)" title="Move down">▼</button>'+
     '</div>'):'';
   const rm=canRemove?'<button type=button class=rm onclick="removeCatOrdValue('+ci+','+vi+')" title="Remove this value">×</button>':'';
-  return '<div style="display:flex;gap:3px;align-items:flex-start">'+moves+inner+rm+'</div>'}
+  const c=CAT_ORD_COLS[ci],k=c&&catHistKindOfCol(c);
+  const pin=k?catPinBtnHtml(k,catHistNormVal(k,(c.values||[])[vi])):'';
+  return '<div style="display:flex;gap:3px;align-items:flex-start">'+moves+inner+pin+rm+'</div>'}
 function onCatOrdValueInput(ci,vi,val){
   CAT_ORD_COLS[ci].values[vi]=val;
   recomputeOrderingCodeExample();
@@ -19955,7 +20011,7 @@ function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'
 function bootApp(){
   loadUnits().then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadBrands();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
-  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();
+  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');
   initRichText();
   renderRichSwatches();

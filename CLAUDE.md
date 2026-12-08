@@ -2608,3 +2608,16 @@ password?" flow on the login page. Every `/api/admin/*` route is admin-only
   template gives it class `inh-ghost` (light grey `#c2bdb6`, not bold).
   Cut Out / Lumen spacers are recomputed afterwards so rows stay aligned.
   Edy chose this over a bracket line and a plain repeat. `CAT_LAYOUT_VERSION` 14.
+
+## Datasheet dropdowns: pin a value for future datasheets (2026-12-08)
+
+- Edy: a value typed on one datasheet (e.g. a new "Recessed Mount") should
+  be pinnable so every future datasheet offers it. A 📌 button sits next to
+  each Technical Specifications value and each Ordering Table value whose
+  column has a history kind (`catHistKindOfCol`). Built-in presets
+  (`CAT_HIST_SEEDS`/`CAT_SPEC_HIST_SEEDS`) are always offered and get no pin.
+- Stored in config.json `cat_pinned` `{kind: [normalized values]}` (kind is
+  `cct`/`size`/... or `spec:<label key>`), via `GET /api/cat-pinned` and
+  `POST /api/cat-pinned-toggle`. `catHistView`/`catSpecHistView` show
+  presets + this datasheet's own history + pinned values. Clicking a lit pin
+  unpins. No PDF change, so no `CAT_LAYOUT_VERSION` bump.
