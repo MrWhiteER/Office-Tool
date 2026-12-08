@@ -1428,33 +1428,29 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
             if not cell["bold"]:
                 cell["align_spacer"] = row_needs_second_line
         rows.append(row)
-    # "SAME" tag (Edy, 2026-12-04): one wattage can come in two sizes and one
-    # size in two wattages; each pair is its own row, kept next to each
-    # other. A Power or Size value equal to a neighbouring cell gets a small
-    # SAME tag whose arrow points at that cell, picked automatically: the
-    # row above first, then the cell to the left; below/right only when the matching cell
-    # isn't already tagged. The tag goes on the copy only, so a pair never
-    # gets two tags.
-    def _txt(c):
-        return (c["first"] + "\n" + "\n".join(c["rest"])).strip()
-    tagged = set()
-    for dirs in ((("up", -1, 0), ("left", 0, -1)), (("down", 1, 0), ("right", 0, 1))):
-        for r in range(len(rows)):
-            for pos, cell in enumerate(rows[r]):
-                key = _norm_spec_label(labels[cell["col_index"]])
-                if (r, pos) in tagged or (key != "power" and not key.startswith("size")):
-                    continue
-                cur = _txt(cell)
-                if not cur:
-                    continue
-                for d, dr, dp in dirs:
-                    rr, pp = r + dr, pos + dp
-                    if 0 <= rr < len(rows) and 0 <= pp < len(rows[rr]) \
-                            and (rr, pp) not in tagged and _txt(rows[rr][pp]) == cur:
-                        cell["same"] = True
-                        cell["same_dir"] = d
-                        tagged.add((r, pos))
-                        break
+    # Shared size (Edy, 2026-12-08): a Size / Cut Out cell left blank under
+    # a filled one means "same as the row above" (several wattages share one
+    # housing). Such a cell inherits the value above and is flagged
+    # `inherited`; the template prints it as a faded grey copy (Edy picked
+    # this over a bracket line or a plain repeat; the old SAME tag is gone).
+    def _blank(c):
+        return not "".join([c["first"]] + c["rest"]).strip(" -\u2014")
+    for pos in range(len(rows[0]) if rows else 0):
+        key = _norm_spec_label(labels[rows[0][pos]["col_index"]])
+        if not (key.startswith("size") or key == "cutout"):
+            continue
+        for r in range(1, len(rows)):
+            cell, above = rows[r][pos], rows[r - 1][pos]
+            if _blank(cell) and not _blank(above):
+                cell["first"], cell["rest"] = above["first"], list(above["rest"])
+                cell["inherited"] = True
+    # an inherited 2-line size makes its row taller, so redo the Cut Out /
+    # Lumen spacer for every row
+    for row in rows:
+        two = any(c["bold"] and c["rest"] for c in row)
+        for c in row:
+            if not c["bold"]:
+                c["align_spacer"] = two
     # The merged cell itself: one shared cell per merged column, spanning
     # every data row (grid-row in the template) — its own DISTINCT values
     # only (first-seen order, never repeated), since the whole point is

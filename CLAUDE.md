@@ -2598,3 +2598,13 @@ password?" flow on the login page. Every `/api/admin/*` route is admin-only
   reports sheets) and **E-invoicing check** (`/api/admin/einvoice-check`:
   buyer TRN/address, duplicate numbers, date, qty/price, VAT, non-AED, our
   own TRN) all scan the current brand's folders via `_scan_brand_docs`.
+
+## Datasheet: shared size printed as a faded copy (2026-12-08)
+
+- Replaces the "SAME" tag (removed, Power included). Edy leaves Size and
+  Cut Out blank on rows that share the size above ("a skipped sizing after
+  the first one means same size and cutout"). `build_ordering_table` fills
+  such a blank cell from the row above and flags it `inherited`; the
+  template gives it class `inh-ghost` (light grey `#c2bdb6`, not bold).
+  Cut Out / Lumen spacers are recomputed afterwards so rows stay aligned.
+  Edy chose this over a bracket line and a plain repeat. `CAT_LAYOUT_VERSION` 14.

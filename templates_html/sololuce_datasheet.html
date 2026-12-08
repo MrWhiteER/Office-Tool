@@ -43,6 +43,7 @@
      smaller, rarer cosmetic issue than either bug this replaced). */
   .badge{flex:1 1 0;max-width:34px;min-width:16px;aspect-ratio:1;}
   .badge img{width:100%;height:100%;object-fit:contain;display:block;}
+.inh-ghost div{color:#c2bdb6 !important;font-weight:400 !important;}
 </style>
 </head>
 <body>
@@ -1243,7 +1244,7 @@
            build_ordering_table), so "last item in this shortened list"
            and "last column in the table" are no longer always the same
            cell. -->
-      <div style="background:{{ row_bg }};font-size:9px;padding:3px 6.2px;min-width:0;{% if ordering_table.row_min_height_pt %}min-height:{{ '%.2f'|format(ordering_table.row_min_height_pt) }}pt;{% endif %}{% if not row_last %}border-bottom:1px solid #f0ece6;{% elif ordering_table.merged %}border-bottom:1px solid #e3ddd4;{% endif %}{% if cell.col_index < ordering_table.labels|length - 1 %}border-right:1px solid #f0ece6;{% endif %}">
+      <div class="{% if cell.inherited %}inh-ghost{% endif %}" style="background:{{ row_bg }};font-size:9px;padding:3px 6.2px;min-width:0;{% if ordering_table.row_min_height_pt %}min-height:{{ '%.2f'|format(ordering_table.row_min_height_pt) }}pt;{% endif %}{% if not row_last %}border-bottom:1px solid #f0ece6;{% elif ordering_table.merged %}border-bottom:1px solid #e3ddd4;{% endif %}{% if cell.col_index < ordering_table.labels|length - 1 %}border-right:1px solid #f0ece6;{% endif %}">
         <!-- A column like Cut Out/Lumen has no bold code of its own (see
              build_ordering_table's bold_flags) — its one value used to sit
              on the cell's FIRST line, one line higher than the grey value
@@ -1280,11 +1281,11 @@
                space it costs) is conditional, not the color-consistency
                half of the original request. -->
         {% if cell.bold %}
-        <div style="font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}{% if cell.same %}<svg width="31" height="9.5" viewBox="0 0 31 9.5" style="display:inline-block;margin-left:4px;vertical-align:-1px;overflow:visible;"><rect width="31" height="9.5" rx="2.5" fill="#231f20"/><text x="3.5" y="6.75" textLength="17" lengthAdjust="spacingAndGlyphs" font-family="Gotham, sans-serif" font-weight="700" font-size="5.6" fill="#ffffff">SAME</text><g transform="translate(0 0){% if cell.same_dir=='down' %} rotate(180 26 4.75){% elif cell.same_dir=='left' %} rotate(-90 26 4.75){% elif cell.same_dir=='right' %} rotate(90 26 4.75){% endif %}"><path d="M26 7.25V2.25M23.9 4.35L26 2.25 28.1 4.35" fill="none" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/></g></svg>{% endif %}</div>
+        <div style="font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.first|safe }}</div>
         {% if cell.rest %}<div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ cell.rest|join(' ')|safe }}</div>{% endif %}
         {% elif cell.first or cell.rest %}
         {% if cell.align_spacer %}<div style="visibility:hidden;line-height:1.3;">&nbsp;</div>{% endif %}
-        <div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ ([cell.first] + cell.rest)|join(' ')|safe }}{% if cell.same %}<svg width="31" height="9.5" viewBox="0 0 31 9.5" style="display:inline-block;margin-left:4px;vertical-align:-1px;overflow:visible;"><rect width="31" height="9.5" rx="2.5" fill="#231f20"/><text x="3.5" y="6.75" textLength="17" lengthAdjust="spacingAndGlyphs" font-family="Gotham, sans-serif" font-weight="700" font-size="5.6" fill="#ffffff">SAME</text><g transform="translate(0 0){% if cell.same_dir=='down' %} rotate(180 26 4.75){% elif cell.same_dir=='left' %} rotate(-90 26 4.75){% elif cell.same_dir=='right' %} rotate(90 26 4.75){% endif %}"><path d="M26 7.25V2.25M23.9 4.35L26 2.25 28.1 4.35" fill="none" stroke="#ffffff" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/></g></svg>{% endif %}</div>
+        <div style="color:#5a5a5a;font-weight:400;white-space:normal;word-break:normal;line-height:1.3;">{{ ([cell.first] + cell.rest)|join(' ')|safe }}</div>
         {% endif %}
       </div>
       {% endfor %}
