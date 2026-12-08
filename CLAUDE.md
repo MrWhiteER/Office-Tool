@@ -2621,3 +2621,13 @@ password?" flow on the login page. Every `/api/admin/*` route is admin-only
   `POST /api/cat-pinned-toggle`. `catHistView`/`catSpecHistView` show
   presets + this datasheet's own history + pinned values. Clicking a lit pin
   unpins. No PDF change, so no `CAT_LAYOUT_VERSION` bump.
+
+## Updates ask before restarting (2026-12-08)
+
+- Edy: auto-update must not restart the app straight away, since the user may
+  have unsaved work. The automatic check (`auto_update` pref) and the tray's
+  "Update" item now open `#updateaskmodal` (`askBeforeUpdate()`): it asks the
+  user to save, lists an open Edit-mode document / open document tabs, and
+  starts only on **Update now** (which first runs `autosaveDraft()`, then
+  `runTrayUpdate()`). **Later** snoozes the automatic prompt for an hour
+  (`UPDATE_SNOOZE_UNTIL`); the rail Update button / Update Center still work.

@@ -9365,7 +9365,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <button type=button class="btn dark hide" id=uc-install-btn style="width:100%;margin-top:8px" onclick=installUpdate(this)>Install &amp; Restart</button>
       <div style="border-top:1px solid var(--line);margin:16px 0 12px"></div>
       <label class=dvcheck style="text-transform:none;font-size:12.5px;display:block;margin-bottom:8px"><input type=checkbox id=uc-check-on-start onchange=saveUpdatePrefs()> Check for updates on each start</label>
-      <label class=dvcheck style="text-transform:none;font-size:12.5px;display:block"><input type=checkbox id=uc-auto-update onchange=saveUpdatePrefs()> Automatically install updates when found</label>
+      <label class=dvcheck style="text-transform:none;font-size:12.5px;display:block"><input type=checkbox id=uc-auto-update onchange=saveUpdatePrefs()> Install updates automatically when found (asks you to save first)</label>
       <p class=muted style="font-size:11px;margin:8px 0 0">With auto-install on, a found update installs itself (the app briefly restarts) without asking first.</p>
     </div>
   </div>
@@ -9377,6 +9377,19 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
      modal, the login page chip, or the tray, and must dim/block the
      WHOLE app regardless of which one it started from. See
      showUpdateOverlay()/pollInAppUpdate() in the page script. -->
+<div class="clientmodal hide" id=updateaskmodal style="z-index:390">
+  <div class=clientmodalbox style="max-width:440px">
+    <div class=clientmodalbar><b>Update <span id=updateask-ver></span> is ready</b></div>
+    <div class=clientmodalbody>
+      <p style="font-size:13px;margin:0">Office Tool needs to restart to install this update. <b>Please save your work first</b> (open documents, drafts, anything you are editing), then press <b>Update now</b>.</p>
+      <div id=updateask-open class=muted style="font-size:12.5px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+        <button class=btn onclick=updateAskLater()>Later</button>
+        <button class="btn dark" onclick=updateAskNow(this)>Update now</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div class=updateoverlay id=update-overlay>
   <div class=updateoverlaycard>
     <div class=updateoverlayspin></div>
@@ -9961,6 +9974,42 @@ function toast(m){$('toast').textContent=m;$('toast').classList.add('show');setT
 // away instead of waiting for a click. UPDATE_INFO holds the last result
 // so openUpdateMenu()/renderUpdateCenter() don't need to refetch.
 let UPDATE_INFO=null, UPDATE_PREFS={check_on_start:true,auto_update:false};
+// ---- Ask before updating (Edy, 2026-12-08) -------------------------------
+// An update restarts the app, so anything unsaved is at risk. The automatic
+// and tray paths now show #updateaskmodal first: it lists what is open,
+// asks the user to save, and only starts once they press "Update now".
+// "Later" hides it and snoozes the automatic prompt for an hour; the rail's
+// Update button and the Update Center still work any time.
+let UPDATE_SNOOZE_UNTIL=0, UPDATE_ASK=null;
+function openWorkSummary(){
+  const items=[];
+  const em=$('editmodal');
+  if(em&&!em.classList.contains('hide'))items.push('A document is open in Edit mode — save it first.');
+  try{
+    const tabs=Object.values(DOC_TABS||{}).reduce((n,t)=>n+((t&&t.length)||0),0);
+    if(tabs)items.push(tabs+' open document tab'+(tabs>1?'s':'')+' — the one you are on is saved as a draft when you press Update now; check the others.');
+  }catch(e){}
+  return items}
+function askBeforeUpdate(info){
+  if(!info||!info.download_url)return;
+  if($('update-overlay').classList.contains('show'))return;   // already updating
+  UPDATE_ASK=info;
+  $('updateask-ver').textContent='v'+(info.latest||'');
+  const items=openWorkSummary();
+  $('updateask-open').innerHTML=items.length?'<ul style="margin:8px 0 0 18px;padding:0">'+items.map(t=>'<li>'+escHtml(t)+'</li>').join('')+'</ul>':'';
+  $('updateaskmodal').classList.remove('hide')}
+function updateAskLater(){
+  $('updateaskmodal').classList.add('hide');
+  UPDATE_SNOOZE_UNTIL=Date.now()+60*60*1000;
+  toast('OK — the Update button stays in the sidebar when you are ready')}
+async function updateAskNow(btn){
+  const info=UPDATE_ASK;if(!info)return;
+  startBtnLoading(btn,'Saving…');
+  // Safety net: save the Build form as a draft before the restart.
+  try{if(typeof autosaveDraft==='function')await autosaveDraft()}catch(e){}
+  $('updateaskmodal').classList.add('hide');
+  btn.disabled=false;btn.textContent='Update now';
+  runTrayUpdate(info.download_url,info.latest)}
 async function checkForAppUpdate(manual){
   try{
     const r=await fetch('/api/check-update').then(r=>r.json());
@@ -9974,10 +10023,12 @@ async function checkForAppUpdate(manual){
     if(chip){
       chip.classList.toggle('hide',!r.available);
       if(r.available)$('login-update-chip-text').textContent='Update to v'+r.latest+' available'}
-    if(r.available&&UPDATE_PREFS.auto_update&&!manual){
-      toast('Installing update automatically…');
-      const fakeBtn=document.createElement('button');fakeBtn.dataset.confirm='1';
-      actuallyInstallUpdate(fakeBtn)}
+    // Per explicit request (2026-12-08): auto-update never restarts the
+    // app on its own any more — the user may be mid-work and not have
+    // saved. It asks first (askBeforeUpdate) and only starts on "Update
+    // now"; "Later" snoozes the question for an hour.
+    if(r.available&&UPDATE_PREFS.auto_update&&!manual&&Date.now()>=UPDATE_SNOOZE_UNTIL)
+      askBeforeUpdate({download_url:r.download_url,latest:r.latest})
   }catch(e){/* offline or GitHub unreachable — silently skip, try again later */}}
 function openUpdateMenu(){
   if(!UPDATE_INFO)return;
@@ -10112,7 +10163,9 @@ function waitForRelaunchAndReload(){
 // pattern — that one guards a full-size button sitting in the normal UI
 // where a stray click is easy; a tray menu item is a deliberate action
 // to begin with.
-async function startUpdateFromTray(downloadUrl,targetVersion){
+function startUpdateFromTray(downloadUrl,targetVersion){
+  askBeforeUpdate({download_url:downloadUrl,latest:targetVersion})}
+async function runTrayUpdate(downloadUrl,targetVersion){
   toast('Update starting…');
   try{
     const r=await fetch('/api/apply-update',{method:'POST',headers:{'Content-Type':'application/json'},
