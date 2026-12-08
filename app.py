@@ -9383,9 +9383,26 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
     <div class=clientmodalbody>
       <p style="font-size:13px;margin:0">Office Tool needs to restart to install this update. <b>Please save your work first</b> (open documents, drafts, anything you are editing), then press <b>Update now</b>.</p>
       <div id=updateask-open class=muted style="font-size:12.5px"></div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+      <div id=updateask-main style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
         <button class=btn onclick=updateAskLater()>Later</button>
         <button class="btn dark" onclick=updateAskNow(this)>Update now</button>
+      </div>
+      <!-- "Later" choices, iPhone-style (Edy, 2026-12-08) -->
+      <div id=updateask-later class=hide style="margin-top:16px">
+        <div style="font-size:12.5px;font-weight:600;margin-bottom:8px">When should Office Tool update?</div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class=btn style="text-align:left" onclick="updateLaterPick('1h')">Remind me in 1 hour</button>
+          <button class=btn style="text-align:left" onclick="updateLaterPick('4h')">Remind me in 4 hours</button>
+          <button class=btn style="text-align:left" onclick="updateLaterPick('tonight')">Install tonight <span class=muted>(10 PM, drafts saved first)</span></button>
+          <button class=btn style="text-align:left" onclick="updateLaterPick('morning')">Remind me tomorrow morning <span class=muted>(9 AM)</span></button>
+          <div style="display:flex;gap:6px;align-items:center">
+            <input type=datetime-local id=updateask-custom style="flex:1;font-size:12.5px">
+            <button class=btn onclick="updateLaterPick('custom')">Remind me then</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;margin-top:12px">
+          <button class=btn onclick=updateLaterBack()>Back</button>
+        </div>
       </div>
     </div>
   </div>
@@ -9997,11 +10014,55 @@ function askBeforeUpdate(info){
   $('updateask-ver').textContent='v'+(info.latest||'');
   const items=openWorkSummary();
   $('updateask-open').innerHTML=items.length?'<ul style="margin:8px 0 0 18px;padding:0">'+items.map(t=>'<li>'+escHtml(t)+'</li>').join('')+'</ul>':'';
+  updateLaterBack();
   $('updateaskmodal').classList.remove('hide')}
+// ---- "Later" choices, iPhone-style (Edy, 2026-12-08) ----------------------
+// Later no longer just snoozes an hour: it offers 1 hour / 4 hours /
+// Install tonight (10 PM) / tomorrow 9 AM / a picked date+time. The choice
+// is kept in localStorage (cs_update_later) so it survives a restart.
+// Reminders reopen #updateaskmodal. "Install tonight" installs on its own at
+// 10 PM (autosaveDraft first), but only if no document is open in Edit mode
+// and the time hasn't passed by more than 30 min (app was closed); otherwise
+// it falls back to asking. The rail Update button / Update Center still
+// work any time.
+function updateLaterGet(){try{return JSON.parse(localStorage.getItem('cs_update_later')||'null')}catch(e){return null}}
+function updateLaterSet(v){try{v?localStorage.setItem('cs_update_later',JSON.stringify(v)):localStorage.removeItem('cs_update_later')}catch(e){}
+  UPDATE_SNOOZE_UNTIL=v?v.until:0}
+(function(){const v=updateLaterGet();if(v&&v.until)UPDATE_SNOOZE_UNTIL=v.until})();
 function updateAskLater(){
+  $('updateask-main').classList.add('hide');
+  $('updateask-later').classList.remove('hide');
+  const d=new Date(Date.now()+2*60*60*1000);d.setMinutes(0,0,0);
+  const p=n=>String(n).padStart(2,'0');
+  $('updateask-custom').value=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'T'+p(d.getHours())+':'+p(d.getMinutes())}
+function updateLaterBack(){
+  $('updateask-later').classList.add('hide');
+  $('updateask-main').classList.remove('hide')}
+function updateLaterPick(kind){
+  const now=new Date();let t, mode='remind';
+  if(kind==='1h')t=new Date(now.getTime()+60*60*1000);
+  else if(kind==='4h')t=new Date(now.getTime()+4*60*60*1000);
+  else if(kind==='tonight'){t=new Date(now);t.setHours(22,0,0,0);if(t<=now)t.setDate(t.getDate()+1);mode='install'}
+  else if(kind==='morning'){t=new Date(now);t.setDate(t.getDate()+1);t.setHours(9,0,0,0)}
+  else{const v=$('updateask-custom').value;t=v?new Date(v):null;
+    if(!t||isNaN(t)||t<=now){toast('Pick a time in the future');return}}
+  updateLaterSet({until:t.getTime(),mode,latest:(UPDATE_ASK&&UPDATE_ASK.latest)||''});
   $('updateaskmodal').classList.add('hide');
-  UPDATE_SNOOZE_UNTIL=Date.now()+60*60*1000;
-  toast('OK — the Update button stays in the sidebar when you are ready')}
+  const when=t.toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'});
+  toast(mode==='install'?'Office Tool will update at '+when:'OK — I will remind you '+when)}
+async function updateLaterTick(){
+  const v=updateLaterGet();if(!v||Date.now()<v.until)return;
+  updateLaterSet(null);
+  let r=null;try{r=await fetch('/api/check-update').then(r=>r.json())}catch(e){}
+  if(!r||!r.available)return;
+  const info={download_url:r.download_url,latest:r.latest};
+  const em=$('editmodal'), editing=em&&!em.classList.contains('hide');
+  if(v.mode==='install'&&!editing&&Date.now()-v.until<30*60*1000&&!$('update-overlay').classList.contains('show')){
+    try{if(typeof autosaveDraft==='function')await autosaveDraft()}catch(e){}
+    runTrayUpdate(info.download_url,info.latest)}
+  else askBeforeUpdate(info)}
+setInterval(updateLaterTick,30*1000);
+setTimeout(updateLaterTick,5000);
 async function updateAskNow(btn){
   const info=UPDATE_ASK;if(!info)return;
   startBtnLoading(btn,'Saving…');

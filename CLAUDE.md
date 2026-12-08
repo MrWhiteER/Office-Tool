@@ -2631,3 +2631,11 @@ password?" flow on the login page. Every `/api/admin/*` route is admin-only
   starts only on **Update now** (which first runs `autosaveDraft()`, then
   `runTrayUpdate()`). **Later** snoozes the automatic prompt for an hour
   (`UPDATE_SNOOZE_UNTIL`); the rail Update button / Update Center still work.
+
+- Later is now iPhone-style (Edy, same day): it swaps the buttons for
+  choices — remind in 1 h / 4 h, **Install tonight** (10 PM, `autosaveDraft()`
+  first; falls back to asking if a doc is open in Edit mode or the app was
+  closed and it's >30 min late), remind tomorrow 9 AM, or a picked
+  date+time. Stored in localStorage `cs_update_later`
+  (`updateLaterGet/Set`), checked every 30 s by `updateLaterTick()`, and
+  mirrored into `UPDATE_SNOOZE_UNTIL` so the 5-min auto check stays quiet.
