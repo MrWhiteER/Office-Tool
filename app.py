@@ -6039,12 +6039,14 @@ def api_samples():
                     "next_number": _next_number_for("DO", brand),
                     "can_create": doc_access_ok("DO", "create")})
 
-def _sample_payload(body):
+def _sample_payload(body, lenient=False):
     d = {k: (body.get(k) or "").strip() if isinstance(body.get(k), str) else body.get(k)
          for k in ("company", "attn", "phone", "email", "address", "project", "date",
                    "return_by", "purpose", "notes", "given_by")}
     d = {k: (v or "") for k, v in d.items()}
     d["items"] = _sample_items_clean(body.get("items"))
+    if lenient:  # the live preview renders a half-filled form as it is
+        return d, None
     if not d["company"]:
         return None, "Enter the client / company."
     if not d["items"]:
@@ -6055,7 +6057,7 @@ def _sample_payload(body):
 def api_samples_preview():
     if not doc_access_ok("DO", "create"):
         return jsonify({"error": _NO_ACCESS_MSG["create"]}), 403
-    d, err = _sample_payload(request.json or {})
+    d, err = _sample_payload(request.json or {}, lenient=True)
     if err:
         return jsonify({"error": err}), 400
     number = _next_number_for("DO", current_brand())
@@ -7881,6 +7883,16 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .subactions{display:flex;gap:8px;margin-top:10px}
 .subactions button{font-size:12px;padding:7px 12px}
 /* Samples (Sample DOs + tracker) */
+.smpsplit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
+@media (max-width:1100px){.smpsplit{grid-template-columns:1fr}.smppane{position:static!important;height:auto!important;max-height:none!important}}
+.smppane{position:sticky;top:12px;height:calc(100vh - 150px);display:flex;flex-direction:column;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-sm);overflow:hidden}
+.smppanebar{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.smppanebar .btn{margin-left:auto;padding:4px 10px;font-size:11.5px;text-transform:none;letter-spacing:0}
+.smppanestate{font-weight:600;text-transform:none;letter-spacing:0;font-size:11.5px}
+.smppanebody{flex:1;overflow:auto;padding:14px;background:var(--seg-bg);cursor:zoom-in}
+.smppanebody img{display:block;width:100%;background:#fff;border-radius:3px;box-shadow:var(--shadow-sm);margin:0 auto 14px;transition:opacity .15s}
+.smppanebody.busy img{opacity:.55}
+.smppaneempty{color:var(--muted);font-size:12.5px;text-align:center;padding:60px 20px}
 .smphead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .smphead h2{margin:0;font-size:18px}
 .smpcount{display:inline-block;min-width:18px;padding:1px 6px;margin-left:6px;border-radius:20px;background:var(--danger-bg);color:var(--danger);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -9127,7 +9139,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <span class=smpnum id=smp-nextnum></span>
     </div>
 
-    <div id=smp-new>
+    <div id=smp-new class=smpsplit>
+     <div class=smpform>
       <div class=card><div class=ch>Client</div><div class=cb><div class=smpgrid>
         <div class=full><label>Client / Company</label><input id=smp-company list=clients placeholder="Who is getting the samples" oninput="smpFillClient()" autocomplete=off></div>
         <div><label>Contact Person</label><input id=smp-attn placeholder="Name"></div>
@@ -9140,7 +9153,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <div class=card><div class=ch>Sample Details</div><div class=cb><div class=smpgrid>
         <div><label>Date Given</label><input id=smp-date type=date></div>
         <div><label>Return / Collect By</label><input id=smp-returnby type=date>
-          <div class=smpchips><button type=button onclick="smpReturnIn(7)">1 week</button><button type=button onclick="smpReturnIn(14)">2 weeks</button><button type=button onclick="smpReturnIn(30)">1 month</button><button type=button onclick="$('smp-returnby').value=''">No date</button></div></div>
+          <div class=smpchips><button type=button onclick="smpReturnIn(7)">1 week</button><button type=button onclick="smpReturnIn(14)">2 weeks</button><button type=button onclick="smpReturnIn(30)">1 month</button><button type=button onclick="$('smp-returnby').value='';smpSchedulePreview()">No date</button></div></div>
         <div><label>Purpose</label><input id=smp-purpose placeholder="Evaluation, mock-up, site approval…"></div>
         <div><label>Our Contact</label><input id=smp-givenby placeholder="Who gave the samples"></div>
         <div class=full><label>Notes</label><textarea id=smp-notes rows=2 placeholder="Anything the client or the team should know (optional)"></textarea></div>
@@ -9153,9 +9166,13 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 
       <div class=smpactions>
         <button class=btn onclick=smpReset()>Clear</button>
-        <button class=btn id=smp-previewbtn onclick=smpPreview()>Preview</button>
         <button class="btn dark" id=smp-genbtn onclick=smpGenerate()>Generate Sample DO</button>
       </div>
+     </div>
+     <div class=smppane>
+      <div class=smppanebar><span>Live Preview</span><span class=smppanestate id=smp-pvstate></span><button type=button class=btn onclick=smpPreviewLarge() title="Open the preview bigger">Enlarge</button></div>
+      <div class=smppanebody id=smp-pvbody onclick=smpPreviewLarge()><div class=smppaneempty>The Sample DO appears here as you fill in the form.</div></div>
+     </div>
     </div>
 
     <div id=smp-track class=hide>
@@ -19296,6 +19313,8 @@ function smpDaysBetween(a,b){return Math.round((new Date(b+'T00:00:00')-new Date
 function smpNum(v){const n=parseFloat(String(v==null?'':v).replace(/,/g,''));return isNaN(n)?0:n}
 function smpQty(v){const n=smpNum(v);return Number.isInteger(n)?String(n):String(+n.toFixed(2))}
 async function loadSamplesView(){
+  if(!$('smp-new').dataset.pv){$('smp-new').dataset.pv='1';
+    ['input','change'].forEach(ev=>$('smp-new').querySelector('.smpform').addEventListener(ev,smpSchedulePreview))}
   if(!$('smp-date').value)smpReset(true);
   if(!CLIENT_RECORDS.length)loadClientsView().catch(()=>{});
   setSampleMode(SMP_MODE,true);
@@ -19317,6 +19336,8 @@ function setSampleMode(m,silent){
   SMP_MODE=m;
   document.querySelectorAll('#smpmodeseg button').forEach(b=>{b.classList.toggle('on',b.dataset.m===m);if(b.dataset.m==='new')b.classList.toggle('hide',!SMP_CAN_CREATE)});
   $('smp-new').classList.toggle('hide',m!=='new');$('smp-track').classList.toggle('hide',m!=='track');
+  $('v-samples').style.maxWidth=m==='new'?'1560px':'1040px';
+  if(m==='new')smpSchedulePreview();
   $('title').textContent=m==='new'?'Samples · New Sample DO':'Samples · Tracker';
   $('smp-nextnum').innerHTML=m==='new'&&SMP_NEXT?'Next DO No. <b>'+escHtml(String(SMP_NEXT))+'</b> · continues the Delivery Order numbering':'';
   document.querySelectorAll('#smpfilterseg button').forEach(b=>b.classList.toggle('on',b.dataset.f===SMP_FILTER));
@@ -19329,17 +19350,17 @@ function smpReset(keepItems){
   $('smp-date').value=smpToday();smpReturnIn(14);
   $('smp-givenby').value=(CURRENT_SETTINGS&&CURRENT_SETTINGS.full_name)||CURRENT_USER||'';
   if(!keepItems||!SMP_ITEMS.length)SMP_ITEMS=[{description:'',unit:'PCS',qty:1}];
-  renderSmpItems()}
+  renderSmpItems();smpSchedulePreview()}
 function smpReturnIn(days){
   const base=$('smp-date').value?new Date($('smp-date').value+'T00:00:00'):new Date();
-  base.setDate(base.getDate()+days);$('smp-returnby').value=smpIsoDate(base)}
+  base.setDate(base.getDate()+days);$('smp-returnby').value=smpIsoDate(base);smpSchedulePreview()}
 function smpFillClient(){
   const name=($('smp-company').value||'').trim().toLowerCase();if(!name)return;
   const c=(CLIENT_RECORDS||[]).find(x=>(x.name||'').trim().toLowerCase()===name);if(!c)return;
   const fill=(id,v)=>{if(v&&!$(id).value.trim())$(id).value=v};
   fill('smp-attn',c.attn);fill('smp-phone',c.phone||c.landline);fill('smp-email',c.email);
   const addr=[c.address,[c.po_box?'PO Box '+c.po_box:'',c.city].filter(Boolean).join(', ')].filter(Boolean).join('\n');
-  fill('smp-address',addr)}
+  fill('smp-address',addr);smpSchedulePreview()}
 function renderSmpItems(){
   $('smp-items').innerHTML=SMP_ITEMS.map((it,i)=>'<div class=smpitem>'+
     '<span class=no>'+(i+1)+'</span>'+
@@ -19350,7 +19371,7 @@ function renderSmpItems(){
   '</div>').join('')}
 function smpAddItem(){SMP_ITEMS.push({description:'',unit:'PCS',qty:1});renderSmpItems();
   const t=$('smp-items').querySelectorAll('textarea');if(t.length)t[t.length-1].focus()}
-function smpRemoveItem(i){SMP_ITEMS.splice(i,1);if(!SMP_ITEMS.length)SMP_ITEMS=[{description:'',unit:'PCS',qty:1}];renderSmpItems()}
+function smpRemoveItem(i){SMP_ITEMS.splice(i,1);if(!SMP_ITEMS.length)SMP_ITEMS=[{description:'',unit:'PCS',qty:1}];renderSmpItems();smpSchedulePreview()}
 function smpCollect(){
   const v=id=>($('smp-'+id).value||'').trim();
   return {company:v('company'),attn:v('attn'),phone:v('phone'),email:v('email'),project:v('project'),address:v('address'),
@@ -19361,16 +19382,30 @@ function smpValidate(d){
   if(!d.items.length){toast('Add at least one sample item');return false}
   if(d.return_by&&d.date&&d.return_by<d.date){toast('Return date is before the date given');$('smp-returnby').focus();return false}
   return true}
-async function smpPreview(){
-  const d=smpCollect();if(!smpValidate(d))return;
-  const restore=startBtnLoading('smp-previewbtn','Rendering…');
+// Live preview: re-render ~0.5s after the last change; only the newest
+// response is shown (SMP_PV_SEQ).
+let SMP_PV_TIMER=null, SMP_PV_SEQ=0, SMP_PV_LAST='', SMP_PV_PAGES=[], SMP_PV_NUM='';
+function smpSchedulePreview(){clearTimeout(SMP_PV_TIMER);SMP_PV_TIMER=setTimeout(smpRunPreview,450)}
+async function smpRunPreview(){
+  if($('v-samples').classList.contains('hide')||SMP_MODE!=='new')return;
+  const d=smpCollect(),sig=JSON.stringify(d);
+  if(sig===SMP_PV_LAST&&SMP_PV_PAGES.length)return;
+  const seq=++SMP_PV_SEQ,body=$('smp-pvbody');
+  body.classList.add('busy');$('smp-pvstate').textContent='Updating…';
   try{
-    const r=await fetch('/api/samples-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json());
-    if(r.error){toast(r.error);return}
-    $('smp-previewtitle').textContent='Sample DO '+r.number+' — Preview';
-    $('smp-previewpages').innerHTML=(r.pages||[]).map(src=>'<img src="'+src+'" alt="">').join('');
-    $('smppreviewmodal').classList.remove('hide')
-  }catch(e){toast('Could not render the preview')}finally{restore()}}
+    const r=await fetch('/api/samples-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:sig}).then(r=>r.json());
+    if(seq!==SMP_PV_SEQ)return;
+    if(r.error){$('smp-pvstate').textContent=r.error;return}
+    SMP_PV_LAST=sig;SMP_PV_PAGES=r.pages||[];SMP_PV_NUM=r.number;
+    body.innerHTML=SMP_PV_PAGES.map(src=>'<img src="'+src+'" alt="Sample DO page">').join('');
+    $('smp-pvstate').textContent='DO '+r.number+(SMP_PV_PAGES.length>1?' · '+SMP_PV_PAGES.length+' pages':'')
+  }catch(e){if(seq===SMP_PV_SEQ)$('smp-pvstate').textContent='Could not render the preview'}
+  finally{if(seq===SMP_PV_SEQ)body.classList.remove('busy')}}
+function smpPreviewLarge(){
+  if(!SMP_PV_PAGES.length)return;
+  $('smp-previewtitle').textContent='Sample DO '+SMP_PV_NUM+' — Preview';
+  $('smp-previewpages').innerHTML=SMP_PV_PAGES.map(src=>'<img src="'+src+'" alt="">').join('');
+  $('smppreviewmodal').classList.remove('hide')}
 async function smpGenerate(){
   const d=smpCollect();if(!smpValidate(d))return;
   const restore=startBtnLoading('smp-genbtn','Generating…');
@@ -19378,7 +19413,7 @@ async function smpGenerate(){
     const r=await fetch('/api/samples',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json());
     if(r.error){toast(r.error);return}
     toast('Sample DO '+r.number+' generated');
-    SMP_ITEMS=[];smpReset();
+    SMP_ITEMS=[];SMP_PV_LAST='';SMP_PV_PAGES=[];smpReset();
     SMP_FILTER='pending';setSampleMode('track',true);await loadSamples();
     if(r.rel)openNative(r.rel)
   }catch(e){toast('Could not generate the Sample DO')}finally{restore()}}
