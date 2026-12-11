@@ -2649,9 +2649,12 @@ Edy: track items given out as samples. New rail item / Menu tile **Samples**
   Clients database on an exact name match, `smpFillClient`), project, date
   given, return-by date (1 week / 2 weeks / 1 month chips, default 2 weeks),
   purpose, our contact, notes, items (description/unit/qty). A live
-  preview pane sits beside the form (`.smppane`, `smpSchedulePreview` 450ms
-  after any change, newest response wins via `SMP_PV_SEQ`; Enlarge opens
-  `#smppreviewmodal`). `/api/samples-preview` renders a half-filled form
+  preview sits beside the form, laid out like Build (`#smp-new.fcwrap`:
+  `.left`, draggable `#smpresizer` sharing `--leftw`, `.right` with the same
+  `.previewtoolbar`: hand/Space pan, Fit with page-by-page wheel, Single/
+  Double, zoom -/+ and Ctrl+scroll, page count; `smpRenderPages` etc.).
+  `smpSchedulePreview` runs 450ms after any change, newest response wins
+  via `SMP_PV_SEQ`. `/api/samples-preview` renders a half-filled form
   (`lenient`). Generate is `/api/samples`. A Sample DO is a real DO: `_next_number_for("DO")`, DO
   folder, xlsx + PDF, cloud backup, All Docs. So the next normal DO continues
   after it. The PDF is `delivery_order.html` with `sample` on: title

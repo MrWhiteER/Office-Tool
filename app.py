@@ -7883,9 +7883,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .subactions{display:flex;gap:8px;margin-top:10px}
 .subactions button{font-size:12px;padding:7px 12px}
 /* Samples (Sample DOs + tracker) */
-.smpsplit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:1100px){.smpsplit{grid-template-columns:1fr}.smppane{position:static!important;height:auto!important;max-height:none!important}}
-.smppane{position:sticky;top:68px;height:calc(100vh - 88px);display:flex;flex-direction:column;background:var(--panel-bg);border:1px solid var(--line);border-radius:10px;padding:14px;box-sizing:border-box;min-width:0;overflow:hidden}
+#smp-left .smphead{margin-bottom:14px}
+#smp-left .smpactions{margin-bottom:10px}
 .smphead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .smphead h2{margin:0;font-size:18px}
 .smpcount{display:inline-block;min-width:18px;padding:1px 6px;margin-left:6px;border-radius:20px;background:var(--danger-bg);color:var(--danger);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -9123,8 +9122,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
   </div>
 
   <!-- SAMPLES: Sample DOs (same DO numbering) + tracker of samples out with clients -->
-  <div id=v-samples class=hide style="padding:20px;max-width:1040px;margin:0 auto">
-    <div class=smphead>
+  <div id=v-samples class=hide>
+    <div class=smphead id=smp-head>
       <div class=seg id=smpmodeseg>
         <button data-m=new onclick="setSampleMode('new')">New Sample DO</button>
         <button data-m=track onclick="setSampleMode('track')">Sample Tracker<span class=smpcount id=smp-opencount></span></button>
@@ -9132,8 +9131,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <span class=smpnum id=smp-nextnum></span>
     </div>
 
-    <div id=smp-new class=smpsplit>
-     <div class=smpform>
+    <div id=smp-new class=fcwrap>
+     <div class="left smpform" id=smp-left>
       <div class=card><div class=ch>Client</div><div class=cb><div class=smpgrid>
         <div class=full><label>Client / Company</label><input id=smp-company list=clients placeholder="Who is getting the samples" oninput="smpFillClient()" autocomplete=off></div>
         <div><label>Contact Person</label><input id=smp-attn placeholder="Name"></div>
@@ -9162,13 +9161,14 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         <button class="btn dark" id=smp-genbtn onclick=smpGenerate()>Generate Sample DO</button>
       </div>
      </div>
-     <!-- Same toolbar + pane as the document builder's own preview (.right):
-          hand tool, Fit, Single/Double, zoom, Ctrl+scroll zoom. -->
-     <div class=smppane>
+     <div class=resizer id=smpresizer></div>
+     <div class=right>
       <div class=previewtoolbar>
-        <span class=muted style="font-size:11.5px"><span id=smp-pagecount></span> <span id=smp-pvstate></span></span>
+        <span id=smp-pagecount class=muted style="font-size:11.5px"></span>
         <div class=pvbtns>
-          <button class=pbtn id=smp-pm-hand onclick="smpTogglePanTool()" title="Hand tool — drag to move around (or just hold Space)"><svg width=13 height=13 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1=2 y1=12 x2=22 y2=12 /><line x1=12 y1=2 x2=12 y2=22 /></svg></button>
+          <button class=pbtn id=smp-pm-hand onclick="smpTogglePanTool()" title="Hand tool — drag to move around (or just hold Space)">
+            <svg width=13 height=13 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1=2 y1=12 x2=22 y2=12 /><line x1=12 y1=2 x2=12 y2=22 /></svg>
+          </button>
           <button class="pbtn wide" onclick="smpFitPreview()" title="Fit the whole page in view, one page at a time — scroll to move page by page">Fit</button>
           <span style="width:4px"></span>
           <button class="pbtn wide" id=smp-pm-single onclick="smpSetPreviewMode('single')" title="Single page">▭ Single</button>
@@ -9179,14 +9179,14 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
           <button class=pbtn onclick="smpZoomPreview(10)" title="Zoom in">+</button>
         </div>
       </div>
-      <div id=smp-pvbody class=previewpane>
-        <div id=smp-pvempty class=empty>The Sample DO appears here as you fill in the form.</div>
-        <div id=smp-pvpages class="pvpages hide"></div>
+      <div id=smp-previewbox class=previewpane>
+        <div id=smp-previewempty class=empty>The Sample DO appears here as you fill in the form.</div>
+        <div id=smp-previewpages class="pvpages hide"></div>
       </div>
      </div>
     </div>
 
-    <div id=smp-track class=hide>
+    <div id=smp-track class=hide style="padding:20px;max-width:1040px;margin:0 auto">
       <div class=kpirow>
         <div class=kpitile><div class=kpilabel>With Clients</div><div class=kpivalue id=smp-kpi-out>0</div></div>
         <div class=kpitile><div class=kpilabel>Overdue</div><div class=kpivalue id=smp-kpi-overdue style="color:var(--danger)">0</div></div>
@@ -9969,14 +9969,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
   <div class=editwarnbanner id=editwarnbanner>⚠️ You're editing a document that was already created — nothing is saved until you press Generate, and you'll be asked to confirm before it overwrites anything.</div>
   <div class=editmodalbody id=editmodalbody></div>
 </div>
-  <div class="clientmodal hide" id=smppreviewmodal onclick="if(event.target===this)this.classList.add('hide')">
-  <div class=clientmodalbox style="max-width:760px">
-    <div class=clientmodalbar><b id=smp-previewtitle>Sample DO Preview</b><button class=btn onclick="$('smppreviewmodal').classList.add('hide')">Close</button></div>
-    <div class="clientmodalbody smppreviewpages" id=smp-previewpages></div>
-  </div>
-</div>
-
-<div class="clientmodal hide" id=smpactmodal onclick="if(event.target===this)smpCloseAct()">
+  <div class="clientmodal hide" id=smpactmodal onclick="if(event.target===this)smpCloseAct()">
   <div class=clientmodalbox style="max-width:560px">
     <div class=clientmodalbar><b id=smp-acttitle></b><button class=btn onclick=smpCloseAct()>Cancel</button></div>
     <div class=clientmodalbody id=smp-actbody></div>
@@ -19325,7 +19318,7 @@ function smpNum(v){const n=parseFloat(String(v==null?'':v).replace(/,/g,''));ret
 function smpQty(v){const n=smpNum(v);return Number.isInteger(n)?String(n):String(+n.toFixed(2))}
 async function loadSamplesView(){
   if(!$('smp-new').dataset.pv){$('smp-new').dataset.pv='1';
-    ['input','change'].forEach(ev=>$('smp-new').querySelector('.smpform').addEventListener(ev,smpSchedulePreview))}
+    ['input','change'].forEach(ev=>$('smp-left').addEventListener(ev,smpSchedulePreview))}
   if(!$('smp-date').value)smpReset(true);
   if(!CLIENT_RECORDS.length)loadClientsView().catch(()=>{});
   setSampleMode(SMP_MODE,true);
@@ -19347,8 +19340,8 @@ function setSampleMode(m,silent){
   SMP_MODE=m;
   document.querySelectorAll('#smpmodeseg button').forEach(b=>{b.classList.toggle('on',b.dataset.m===m);if(b.dataset.m==='new')b.classList.toggle('hide',!SMP_CAN_CREATE)});
   $('smp-new').classList.toggle('hide',m!=='new');$('smp-track').classList.toggle('hide',m!=='track');
-  $('v-samples').style.maxWidth=m==='new'?'1560px':'1040px';
-  if(m==='new')smpSchedulePreview();
+  const head=$('smp-head'),host=m==='new'?$('smp-left'):$('smp-track');if(head.parentNode!==host)host.prepend(head);
+  if(m==='new'){smpSchedulePreview();requestAnimationFrame(smpRenderPages)}
   $('title').textContent=m==='new'?'Samples · New Sample DO':'Samples · Tracker';
   $('smp-nextnum').innerHTML=m==='new'&&SMP_NEXT?'Next DO No. <b>'+escHtml(String(SMP_NEXT))+'</b> · continues the Delivery Order numbering':'';
   document.querySelectorAll('#smpfilterseg button').forEach(b=>b.classList.toggle('on',b.dataset.f===SMP_FILTER));
@@ -19393,73 +19386,76 @@ function smpValidate(d){
   if(!d.items.length){toast('Add at least one sample item');return false}
   if(d.return_by&&d.date&&d.return_by<d.date){toast('Return date is before the date given');$('smp-returnby').focus();return false}
   return true}
-// Live preview: re-render ~0.5s after the last change; only the newest
-// response is shown (SMP_PV_SEQ).
-let SMP_PV_TIMER=null, SMP_PV_SEQ=0, SMP_PV_LAST='', SMP_PV_PAGES=[], SMP_PV_NUM='';
+// Live preview, same viewer controls as the Build preview (hand tool /
+// Space pan, Fit with page-by-page wheel, Single/Double, zoom -/+ and
+// Ctrl+scroll, draggable divider). Re-renders 450ms after the last change;
+// only the newest response is shown (SMP_PV_SEQ).
+let SMP_PV_TIMER=null, SMP_PV_SEQ=0, SMP_PV_LAST='', SMP_PV_PAGES=[];
+let smpPvMode='single', smpPvModeAuto=true, smpPvZoom=100, smpPvFit=false, smpPvFitIndex=1;
 function smpSchedulePreview(){clearTimeout(SMP_PV_TIMER);SMP_PV_TIMER=setTimeout(smpRunPreview,450)}
 async function smpRunPreview(){
   if($('v-samples').classList.contains('hide')||SMP_MODE!=='new')return;
   const d=smpCollect(),sig=JSON.stringify(d);
   if(sig===SMP_PV_LAST&&SMP_PV_PAGES.length)return;
-  const seq=++SMP_PV_SEQ,body=$('smp-pvpages');
-  body.classList.add('pv-loading');$('smp-pvstate').textContent='· Updating…';
+  const seq=++SMP_PV_SEQ,wrap=$('smp-previewpages');
+  wrap.classList.add('pv-loading');
   try{
     const r=await fetch('/api/samples-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:sig}).then(r=>r.json());
     if(seq!==SMP_PV_SEQ)return;
-    if(r.error){$('smp-pvstate').textContent='· '+r.error;return}
-    SMP_PV_LAST=sig;SMP_PV_PAGES=r.pages||[];SMP_PV_NUM=r.number;
+    if(r.error){$('smp-previewempty').textContent=r.error;$('smp-previewempty').classList.toggle('hide',!!SMP_PV_PAGES.length);return}
+    SMP_PV_LAST=sig;SMP_PV_PAGES=r.pages||[];
     if(smpPvModeAuto)smpPvMode=SMP_PV_PAGES.length>1?'double':'single';
-    $('smp-pvstate').textContent='· DO '+r.number;
-    smpRenderPreviewPages()
-  }catch(e){if(seq===SMP_PV_SEQ)$('smp-pvstate').textContent='Could not render the preview'}
-  finally{if(seq===SMP_PV_SEQ)body.classList.remove('pv-loading')}}
-// Preview pane controls: the same behaviour as the builder's preview
-// (renderPreviewPages/computePageWidth/computeFitPageWidth/fitPreview).
-let smpPvMode='single', smpPvModeAuto=true, smpPvZoom=100, smpPvFit=false, smpPvFitIndex=1;
-function smpPvEffMode(){return (smpPvMode==='double'&&SMP_PV_PAGES.length>1)?'double':'single'}
-function smpPvPageWidth(){
-  const box=$('smp-pvbody');if(!box)return 600;
-  const inner=box.clientWidth-32,perRow=smpPvEffMode()==='double'?2:1,gap=14;
-  let w=(inner-gap*(perRow-1))/perRow;w=Math.min(w,perRow===2?620:900);
+    $('smp-previewempty').classList.toggle('hide',!!SMP_PV_PAGES.length);
+    wrap.classList.toggle('hide',!SMP_PV_PAGES.length);
+    smpRenderPages()
+  }catch(e){if(seq===SMP_PV_SEQ&&!SMP_PV_PAGES.length){$('smp-previewempty').textContent='Could not render the preview';$('smp-previewempty').classList.remove('hide')}}
+  finally{if(seq===SMP_PV_SEQ)wrap.classList.remove('pv-loading')}}
+function smpEffMode(){return (smpPvMode==='double'&&SMP_PV_PAGES.length>1)?'double':'single'}
+function smpPageWidth(){
+  const box=$('smp-previewbox');if(!box)return 600;
+  const perRow=smpEffMode()==='double'?2:1;
+  let w=(box.clientWidth-32-14*(perRow-1))/perRow;
+  w=Math.min(w,perRow===2?620:900);
   return Math.max(160,Math.round(w*(smpPvZoom/100)))}
-function smpPvFitWidth(){
-  const box=$('smp-pvbody');if(!box)return 600;
+function smpFitWidth(){
+  const box=$('smp-previewbox');if(!box)return 600;
   return Math.max(160,Math.round(Math.min(box.clientWidth-32,(box.clientHeight-32)/PREVIEW_PAGE_ASPECT)))}
-function smpPvButtons(){
-  const n=SMP_PV_PAGES.length,eff=smpPvEffMode();
+function smpUpdatePvButtons(){
+  const n=SMP_PV_PAGES.length,eff=smpEffMode();
   $('smp-pm-single').classList.toggle('on',smpPvFit||eff==='single');
   $('smp-pm-double').classList.toggle('on',!smpPvFit&&eff==='double');
   $('smp-pm-double').disabled=n<2;
   $('smp-zoomlabel').textContent=smpPvFit?'Fit':(smpPvZoom+'%');
   $('smp-pagecount').textContent=n?(smpPvFit?('Page '+smpPvFitIndex+' of '+n):(n+(n===1?' page':' pages'))):''}
-function smpRenderPreviewPages(){
-  const wrap=$('smp-pvpages'),n=SMP_PV_PAGES.length;
+function smpRenderPages(){
+  const wrap=$('smp-previewpages');if(!wrap)return;
+  const n=SMP_PV_PAGES.length;
   wrap.classList.remove('single','double');
-  if(!n){wrap.innerHTML='';wrap.classList.add('hide');$('smp-pvempty').classList.remove('hide');smpPvButtons();return}
-  $('smp-pvempty').classList.add('hide');wrap.classList.remove('hide');
-  const img=(i,w)=>'<div class=pvpagewrap><img class=pvpage alt="Sample DO page '+(i+1)+'" style="width:'+w+'px" src="'+SMP_PV_PAGES[i]+'"></div>';
+  if(!n){wrap.innerHTML='';smpUpdatePvButtons();return}
+  const img=(p,w)=>'<div class=pvpagewrap><img class=pvpage data-p="'+p+'" style="width:'+w+'px" src="'+SMP_PV_PAGES[p-1]+'"></div>';
   if(smpPvFit){
-    wrap.classList.add('single');smpPvFitIndex=Math.max(1,Math.min(n,smpPvFitIndex));
-    wrap.innerHTML='<div class=pvrow>'+img(smpPvFitIndex-1,smpPvFitWidth())+'</div>';smpPvButtons();return}
-  const eff=smpPvEffMode(),perRow=eff==='double'?2:1,w=smpPvPageWidth();
-  wrap.classList.add(eff);
+    wrap.classList.add('single');
+    smpPvFitIndex=Math.max(1,Math.min(n,smpPvFitIndex));
+    wrap.innerHTML='<div class=pvrow>'+img(smpPvFitIndex,smpFitWidth())+'</div>';
+    smpUpdatePvButtons();return}
+  wrap.classList.add(smpEffMode());
+  const w=smpPageWidth(),perRow=smpEffMode()==='double'?2:1;
   let html='';
-  for(let i=0;i<n;i+=perRow){html+='<div class=pvrow>';for(let p=i;p<Math.min(i+perRow,n);p++)html+=img(p,w);html+='</div>'}
-  wrap.innerHTML=html;smpPvButtons()}
-function smpSetPreviewMode(m){smpPvFit=false;smpPvMode=m;smpPvModeAuto=false;smpRenderPreviewPages()}
-function smpZoomPreview(delta){smpPvFit=false;smpPvZoom=Math.max(40,Math.min(300,smpPvZoom+delta));smpRenderPreviewPages()}
-function smpFitPreview(){smpPvFit=true;smpRenderPreviewPages()}
-const smpPan=initPanBox('smp-pvbody','smp-pm-hand',smpZoomPreview);
+  for(let i=1;i<=n;i+=perRow){html+='<div class=pvrow>';for(let p=i;p<Math.min(i+perRow,n+1);p++)html+=img(p,w);html+='</div>'}
+  wrap.innerHTML=html;smpUpdatePvButtons()}
+function smpSetPreviewMode(m){smpPvFit=false;smpPvMode=m;smpPvModeAuto=false;smpRenderPages()}
+function smpZoomPreview(delta){smpPvFit=false;smpPvZoom=Math.max(40,Math.min(300,smpPvZoom+delta));smpRenderPages()}
+function smpFitPreview(){smpPvFit=true;smpRenderPages()}
+const smpPan=initPanBox('smp-previewbox','smp-pm-hand',smpZoomPreview);
 function smpTogglePanTool(){if(smpPan)smpPan.toggle()}
-(function(){const box=$('smp-pvbody');if(!box)return;
-  box.addEventListener('wheel',e=>{if(!smpPvFit||e.ctrlKey||!SMP_PV_PAGES.length)return;e.preventDefault();
-    smpPvFitIndex=Math.max(1,Math.min(SMP_PV_PAGES.length,smpPvFitIndex+(e.deltaY<0?-1:1)));smpRenderPreviewPages()},{passive:false})})();
-window.addEventListener('resize',()=>{if(SMP_PV_PAGES.length&&!$('v-samples').classList.contains('hide'))smpRenderPreviewPages()});
-function smpPreviewLarge(){
-  if(!SMP_PV_PAGES.length)return;
-  $('smp-previewtitle').textContent='Sample DO '+SMP_PV_NUM+' — Preview';
-  $('smp-previewpages').innerHTML=SMP_PV_PAGES.map(src=>'<img src="'+src+'" alt="">').join('');
-  $('smppreviewmodal').classList.remove('hide')}
+(function(){
+  const box=$('smp-previewbox');if(!box)return;
+  box.addEventListener('wheel',e=>{
+    if(!smpPvFit||e.ctrlKey||!SMP_PV_PAGES.length)return;
+    e.preventDefault();smpPvFitIndex=Math.max(1,Math.min(SMP_PV_PAGES.length,smpPvFitIndex+(e.deltaY<0?-1:1)));smpRenderPages()},{passive:false})
+})();
+initResizer('smpresizer',smpRenderPages);
+window.addEventListener('resize',()=>{if(!$('v-samples').classList.contains('hide'))smpRenderPages()});
 async function smpGenerate(){
   const d=smpCollect();if(!smpValidate(d))return;
   const restore=startBtnLoading('smp-genbtn','Generating…');
@@ -19467,7 +19463,7 @@ async function smpGenerate(){
     const r=await fetch('/api/samples',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json());
     if(r.error){toast(r.error);return}
     toast('Sample DO '+r.number+' generated');
-    SMP_ITEMS=[];SMP_PV_LAST='';SMP_PV_PAGES=[];smpRenderPreviewPages();smpReset();
+    SMP_ITEMS=[];SMP_PV_LAST='';SMP_PV_PAGES=[];smpReset();
     SMP_FILTER='pending';setSampleMode('track',true);await loadSamples();
     if(r.rel)openNative(r.rel)
   }catch(e){toast('Could not generate the Sample DO')}finally{restore()}}
