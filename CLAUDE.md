@@ -2639,3 +2639,36 @@ password?" flow on the login page. Every `/api/admin/*` route is admin-only
   date+time. Stored in localStorage `cs_update_later`
   (`updateLaterGet/Set`), checked every 30 s by `updateLaterTick()`, and
   mirrored into `UPDATE_SNOOZE_UNTIL` so the 5-min auto check stays quiet.
+
+## Samples: Sample DOs + tracker (2026-12-11)
+
+Edy: track items given out as samples. New rail item / Menu tile **Samples**
+(`#v-samples`, `loadSamplesView`) with two modes (`#smpmodeseg`):
+
+- **New Sample DO**: client (fills contact/phone/email/address from the
+  Clients database on an exact name match, `smpFillClient`), project, date
+  given, return-by date (1 week / 2 weeks / 1 month chips, default 2 weeks),
+  purpose, our contact, notes, items (description/unit/qty). Preview
+  (`/api/samples-preview`, page PNGs in `#smppreviewmodal`) and Generate
+  (`/api/samples`). A Sample DO is a real DO: `_next_number_for("DO")`, DO
+  folder, xlsx + PDF, cloud backup, All Docs. So the next normal DO continues
+  after it. The PDF is `delivery_order.html` with `sample` on: title
+  "SAMPLE DELIVERY NOTE", Return By instead of LPO No, Unit + Qty columns, and
+  a "Samples on a returnable basis" box.
+- **Sample Tracker**: KPI tiles, Pending / Overdue / Collected / All filter,
+  search. Each card shows items given / returned / pending, due or overdue
+  days, and actions: Mark Collected (per-item returned qty, partial allowed),
+  Change Return Date, Client Kept It, Reopen, Open DO, History.
+
+Storage: the tracker record is `meta["sample"]` in the DO's `.meta.json`
+(`status` out / partial / collected / kept, items with `returned`, `history`).
+`/api/samples` globs `*.meta.json` in the brand's DO folder, one card per DO
+number (highest revision wins). `/api/samples-status` writes the meta and
+uploads it to R2 (`_save_sample_meta`); every action appends to `history`
+so the meta's size changes and the size-based document sync pulls it to
+other PCs. Access follows the DO category (view to see, Add new to create or
+mark collected). All Docs shows a "Sample · <status>" pill on those DO rows.
+Editing a Sample DO via All Docs keeps it a sample: `api_generate` reads the
+old meta (`sample_carry`), renders with `data["sample"]`, refills units (the
+DO xlsx has no unit column) and `_carry_sample_meta` puts the record on the
+saved file, keeping returned quantities by item position.

@@ -948,11 +948,17 @@ def render_delivery_order_pdf(data, out_path, brand=None):
             "lpo_qty": _num_or_blank(it.get("lpo_qty")),
             "prev_delivery": _num_or_blank(it.get("prev_delivery")),
             "delivered": _num_or_blank(it.get("delivered")),
+            # Sample DO: one quantity column (the qty handed over)
+            "qty": _num_or_blank(it.get("qty") if it.get("qty") not in (None, "") else (it.get("delivered") or it.get("lpo_qty"))),
+            "unit": (it.get("unit") or "PCS"),
             "photoUrl": it.get("photo") or "",
             "rowStyle": "background:#f8fafb;" if i % 2 else "background:#ffffff;",
         })
 
     status = (data.get("status") or "").strip()
+    sample = data.get("sample") or {}
+    if sample and not isinstance(sample, dict):
+        sample = {"return_by": ""}
     context = {
         "company": company_info(brand),
         "customer_name": data.get("company", ""),
@@ -964,6 +970,13 @@ def render_delivery_order_pdf(data, out_path, brand=None):
         "items": rows,
         "show_status": bool(status) and status.lower() != "none",
         "status": status,
+        # Sample DO (app.py Samples): same DO, titled SAMPLE, with a
+        # Return By date and a returnable-samples note instead of LPO.
+        "sample": bool(sample),
+        "return_by": _fmt_date(sample.get("return_by", "")) if sample.get("return_by") else "",
+        "sample_purpose": _html.escape(str(sample.get("purpose", "") or "")),
+        "sample_notes": _html.escape(str(sample.get("notes", "") or "")),
+        "sample_given_by": _html.escape(str(sample.get("given_by", "") or "")),
     }
     return render_pdf("delivery_order.html", context, out_path)
 

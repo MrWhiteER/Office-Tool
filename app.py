@@ -138,6 +138,13 @@ def _audit_after(resp):
             audit.log("doc_printed", user, **_doc_label(body.get("rel")))
         elif path == "/api/doc-exp-status":
             audit.log("exp_status", user, status=body.get("status") or "cleared", **_doc_label(body.get("rel")))
+        elif path == "/api/samples":
+            audit.log("doc_created", user, doc_type="DO", number=str(out.get("number") or ""),
+                      company=str(body.get("company") or "")[:120], rel=out.get("rel") or "",
+                      brand=current_brand(), sample=True)
+        elif path == "/api/samples-status":
+            audit.log("sample_status", user, action=body.get("action"),
+                      status=(out.get("sample") or {}).get("status"), **_doc_label(body.get("rel")))
         elif path == "/api/finance/mark-paid":
             audit.log("invoice_paid", user, paid=bool(body.get("paid")), **_doc_label(body.get("rel")))
         elif path in ("/api/trash-restore", "/api/trash-purge"):
@@ -4566,6 +4573,9 @@ def api_index():
             # Expense Report status (see /api/doc-exp-status).
             if meta.get("exp_status"):
                 r["exp_status"] = meta["exp_status"]
+            # Sample DO (see Samples): status for the SAMPLE pill.
+            if meta.get("sample"):
+                r["sample"] = meta["sample"].get("status") or "out"
             if not own_doc_ok(_folder_category(folder), r["path"]):
                 continue
             r.pop("path", None)
@@ -5219,6 +5229,20 @@ def api_generate():
     replace = (data.get("replace", "") or "").strip()
     extra_xlsx = None
     new_revision = False
+    # Editing a Sample DO keeps it a Sample DO (title, return-by box) and
+    # carries its tracker record over to the saved file (see Samples).
+    sample_carry = None
+    if dtype == "DO" and replace:
+        _sf, _sp = resolve_rel(replace)
+        if _sp:
+            sample_carry = _read_doc_meta(_sp).get("sample")
+        if sample_carry:
+            data["sample"] = {k: sample_carry.get(k, "") for k in ("return_by", "purpose", "notes", "given_by")}
+            # the DO's Excel has no unit column, so units come from the record
+            _old_items = sample_carry.get("items") or []
+            for _i, _it in enumerate(data.get("items") or []):
+                if not _it.get("unit") and _i < len(_old_items):
+                    _it["unit"] = _old_items[_i].get("unit") or "PCS"
     try:
         replace, new_revision = _apply_revision_rule(data, dtype, replace, folder, gen_brand)
         if dtype in engine.HTML_DOC_TYPES:
@@ -5333,6 +5357,8 @@ def api_generate():
                     brand = current_brand()
                     entries = [e for e in load_ledger(brand) if e["rel"] != old_rel]
                     save_ledger(brand, entries)
+        if sample_carry:
+            _carry_sample_meta(res.get("pdf") or res.get("xlsx"), sample_carry, data)
         rel = os.path.relpath(res.get("pdf", res.get("xlsx")), folder)
 
         _backup_doc_to_cloud_async(res.get("pdf"), res.get("xlsx") or extra_xlsx, gen_brand, dtype, session.get("user", ""))
@@ -5856,6 +5882,305 @@ def api_doc_exp_status():
     if brand_part and dtype_part:
         uploaded = _upload_doc_meta(path, f"{brand_part}/{dtype_part}/{os.path.basename(path)}")
     return jsonify({"ok": True, "exp_status": meta.get("exp_status"), "uploaded": bool(uploaded)})
+
+# ---------------------------------------------------------------- Samples (Sample DOs + tracker)
+# Edy, 2026-12-11: keep track of items given out as samples. A Sample DO is
+# a real Delivery Order (same folder, same DO number sequence, shows in All
+# Docs as a DO) printed as "SAMPLE DELIVERY NOTE". Everything the tracker
+# needs (contact, return-by date, items, collection status and history)
+# lives in the DO's own .meta.json under "sample", which is uploaded to R2
+# with the document, so every PC sees the same tracker. Each action appends
+# to "history", so the meta file always changes size and the size-based
+# document sync picks it up on the other PCs.
+SAMPLE_STATUSES = {"out": "With Client", "partial": "Partly Collected",
+                   "collected": "Collected", "kept": "Kept by Client"}
+SAMPLE_OPEN = ("out", "partial")
+
+def _sample_items_clean(items):
+    out = []
+    for it in items or []:
+        desc = (it.get("description") or "").strip()
+        if not desc:
+            continue
+        try:
+            qty = float(str(it.get("qty") or "0").replace(",", "").strip() or 0)
+        except ValueError:
+            qty = 0
+        if qty <= 0:
+            qty = 1
+        out.append({"description": desc, "unit": (it.get("unit") or "PCS").strip() or "PCS",
+                    "qty": int(qty) if qty == int(qty) else qty,
+                    "photo": it.get("photo") or "", "returned": 0})
+    return out
+
+def _sample_customer_block(d):
+    lines = []
+    if d.get("attn"):
+        lines.append("Attn: " + d["attn"])
+    if d.get("address"):
+        lines.extend(ln.strip() for ln in d["address"].split("\n") if ln.strip())
+    contact = " · ".join(x for x in (("Tel: " + d["phone"]) if d.get("phone") else "",
+                                       d.get("email") or "") if x)
+    if contact:
+        lines.append(contact)
+    return "\n".join(lines)
+
+def _sample_do_data(d, number):
+    """The DO payload for engine.generate / the HTML renderer."""
+    items = d["items"]
+    return {
+        "number": number, "rev": 0, "date": d.get("date") or datetime.date.today().isoformat(),
+        "project": d.get("project", ""), "lpo_number": "", "company": d["company"],
+        "customer_block": _sample_customer_block(d),
+        "items": [{"description": it["description"], "unit": it["unit"], "qty": it["qty"],
+                   "lpo_qty": it["qty"], "prev_delivery": "", "delivered": it["qty"],
+                   "photo": it.get("photo", "")} for it in items],
+        "sample": {"return_by": d.get("return_by", ""), "purpose": d.get("purpose", ""),
+                   "notes": d.get("notes", ""), "given_by": d.get("given_by", "")},
+    }
+
+def _sample_record_from_meta(path, folder, meta):
+    s = dict(meta.get("sample") or {})
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    stem = os.path.splitext(path)[0]
+    pdf = stem + ".pdf" if os.path.exists(stem + ".pdf") else None
+    xlsx = stem + ".xlsx" if os.path.exists(stem + ".xlsx") else None
+    main = pdf or xlsx
+    if not main:
+        return None
+    s["rel"] = os.path.relpath(main, folder).replace(os.sep, "/")
+    s["xlsx_rel"] = os.path.relpath(xlsx, folder).replace(os.sep, "/") if xlsx else ""
+    s["do_number"] = s.get("do_number") or rec.get("number", "")
+    s["rev"] = rec.get("rev", 0)
+    s["status_label"] = SAMPLE_STATUSES.get(s.get("status"), s.get("status", ""))
+    rb = s.get("return_by") or ""
+    s["overdue"] = bool(rb and s.get("status") in SAMPLE_OPEN and rb < datetime.date.today().isoformat())
+    return s
+
+def _sample_meta_files(folder):
+    return glob.glob(os.path.join(folder, "**", "*.meta.json"), recursive=True)
+
+def _find_sample(rel, brand):
+    """(folder, doc_path, meta) for a Sample DO's rel, or (None, None, None)."""
+    folder = folder_for("DO", brand=brand)
+    path = os.path.join(folder, rel)
+    if not rel or not os.path.abspath(path).startswith(os.path.abspath(folder)) or not os.path.exists(path):
+        return None, None, None
+    meta = _read_doc_meta(path)
+    if not meta.get("sample"):
+        return None, None, None
+    return folder, path, meta
+
+def _save_sample_meta(folder, path, meta):
+    _write_doc_meta(path, meta)
+    brand_part = os.path.basename(os.path.dirname(os.path.normpath(folder)))
+    try:
+        return _upload_doc_meta(path, f"{brand_part}/DO/{os.path.basename(path)}")
+    except Exception:
+        return False
+
+def _carry_sample_meta(main, sample, data):
+    """After a Sample DO is edited through the normal editor, put its
+    tracker record on the saved file with the edited header/items. Returned
+    quantities stay with their item position."""
+    old_items = sample.get("items") or []
+    items = []
+    for i, it in enumerate(data.get("items") or []):
+        desc = (it.get("description") or "").strip()
+        if not desc:
+            continue
+        q = it.get("qty") or it.get("delivered") or it.get("lpo_qty") or 1
+        try:
+            q = float(str(q).replace(",", ""))
+            q = int(q) if q == int(q) else q
+        except ValueError:
+            q = 1
+        ret = (old_items[i].get("returned") or 0) if i < len(old_items) else 0
+        items.append({"description": desc, "unit": it.get("unit") or "PCS", "qty": q,
+                      "returned": min(ret, q)})
+    sample = dict(sample)
+    sample.update({"company": re.sub(r"<[^>]*>", "", str(data.get("company") or sample.get("company", ""))),
+                   "project": data.get("project", sample.get("project", "")),
+                   "date": data.get("date", sample.get("date", "")),
+                   "do_number": data.get("number", sample.get("do_number")),
+                   "items": items or old_items})
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    sample.setdefault("history", []).append({"at": now, "by": session.get("user", ""), "action": "edited",
+                                             "note": "Sample DO edited"})
+    meta = _read_doc_meta(main)
+    meta["sample"] = sample
+    _write_doc_meta(main, meta)
+
+@app.get("/api/samples")
+def api_samples():
+    if not doc_access_ok("DO", "view"):
+        return jsonify({"error": _NO_ACCESS_MSG["view"]}), 403
+    brand = current_brand()
+    folder = folder_for("DO", brand=brand)
+    best = {}
+    for mp in _sample_meta_files(folder):
+        try:
+            with open(mp, encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            continue
+        if not meta.get("sample"):
+            continue
+        doc = mp[:-len(".meta.json")]
+        rec = _sample_record_from_meta(doc + ".pdf", folder, meta)
+        if not rec or not own_doc_ok("DO", os.path.join(folder, rec["rel"])):
+            continue
+        key = str(rec.get("do_number"))
+        # one card per DO: an edited Sample DO's newest revision wins
+        if key not in best or int(rec.get("rev") or 0) > int(best[key].get("rev") or 0):
+            best[key] = rec
+    rows = sorted(best.values(), key=lambda s: (s.get("date") or "", str(s.get("do_number"))), reverse=True)
+    return jsonify({"samples": rows, "statuses": SAMPLE_STATUSES,
+                    "next_number": _next_number_for("DO", brand),
+                    "can_create": doc_access_ok("DO", "create")})
+
+def _sample_payload(body):
+    d = {k: (body.get(k) or "").strip() if isinstance(body.get(k), str) else body.get(k)
+         for k in ("company", "attn", "phone", "email", "address", "project", "date",
+                   "return_by", "purpose", "notes", "given_by")}
+    d = {k: (v or "") for k, v in d.items()}
+    d["items"] = _sample_items_clean(body.get("items"))
+    if not d["company"]:
+        return None, "Enter the client / company."
+    if not d["items"]:
+        return None, "Add at least one sample item."
+    return d, None
+
+@app.post("/api/samples-preview")
+def api_samples_preview():
+    if not doc_access_ok("DO", "create"):
+        return jsonify({"error": _NO_ACCESS_MSG["create"]}), 403
+    d, err = _sample_payload(request.json or {})
+    if err:
+        return jsonify({"error": err}), 400
+    number = _next_number_for("DO", current_brand())
+    out_dir = os.path.join(engine.DATA_BASE, "_cs_draft")
+    os.makedirs(out_dir, exist_ok=True)
+    pdf = os.path.join(out_dir, f"sample_preview_{uuid.uuid4().hex[:8]}.pdf")
+    try:
+        html_engine.RENDERERS["DO"](_sample_do_data(d, number), pdf, brand=current_brand())
+        import fitz
+        pages = []
+        with fitz.open(pdf) as doc:
+            for pg in doc:
+                pix = pg.get_pixmap(matrix=fitz.Matrix(1.6, 1.6))
+                pages.append("data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode())
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"error": f"Could not render the preview: {e}"}), 500
+    finally:
+        try:
+            os.remove(pdf)
+        except OSError:
+            pass
+    return jsonify({"ok": True, "pages": pages, "number": number})
+
+@app.post("/api/samples")
+def api_samples_create():
+    """Generate a Sample DO: a real DO with the next DO number."""
+    if not doc_access_ok("DO", "create"):
+        return jsonify({"error": _NO_ACCESS_MSG["create"]}), 403
+    d, err = _sample_payload(request.json or {})
+    if err:
+        return jsonify({"error": err}), 400
+    brand = current_brand()
+    folder = folder_for("DO", brand=brand)
+    number = _next_number_for("DO", brand)
+    data = _sample_do_data(d, number)
+    try:
+        res = engine.generate("DO", data, folder, brand=brand, make_pdf=True)
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"error": f"Could not generate the Sample DO: {e}"}), 500
+    user = session.get("user", "")
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    main = res.get("pdf") or res.get("xlsx")
+    sample = {k: d[k] for k in ("company", "attn", "phone", "email", "address", "project",
+                                 "return_by", "purpose", "notes", "given_by")}
+    sample.update({"do_number": number, "date": data["date"],
+                   "items": [{k: it[k] for k in ("description", "unit", "qty", "returned")} for it in d["items"]],
+                   "status": "out", "created_by": user, "created_at": now,
+                   "history": [{"at": now, "by": user, "action": "given",
+                                "note": "Sample DO generated"}]})
+    meta = _read_doc_meta(main)
+    meta["sample"] = sample
+    _write_doc_meta(main, meta)
+    # writes generated_by on top of the sample meta, then uploads doc + meta
+    _backup_doc_to_cloud_async(res.get("pdf"), res.get("xlsx"), brand, "DO", user)
+    rel = os.path.relpath(main, folder).replace(os.sep, "/")
+    return jsonify({"ok": True, "number": number, "rel": rel,
+                    "sample": _sample_record_from_meta(main, folder, meta)})
+
+@app.post("/api/samples-status")
+def api_samples_status():
+    """Record a collection: per-item returned quantities (collect), the client
+    keeping the samples (kept), or undo back to "with client" (reopen)."""
+    if not doc_access_ok("DO", "create"):
+        return jsonify({"error": _NO_ACCESS_MSG["create"]}), 403
+    body = request.json or {}
+    folder, path, meta = _find_sample(body.get("rel", ""), current_brand())
+    if not path:
+        return jsonify({"error": "That Sample DO wasn't found."}), 404
+    s = meta["sample"]
+    action = (body.get("action") or "").strip()
+    user = session.get("user", "")
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    when = (body.get("date") or "").strip() or datetime.date.today().isoformat()
+    note = (body.get("note") or "").strip()
+    who = (body.get("collected_by") or "").strip()
+    entry = {"at": now, "by": user, "action": action, "date": when}
+    if note:
+        entry["note"] = note
+    items = s.get("items") or []
+    if action == "collect":
+        got = body.get("returned") or []
+        moved = []
+        for i, it in enumerate(items):
+            try:
+                add = float(got[i]) if i < len(got) and str(got[i]).strip() != "" else 0
+            except (TypeError, ValueError):
+                add = 0
+            left = float(it.get("qty") or 0) - float(it.get("returned") or 0)
+            add = max(0, min(add, left))
+            if add:
+                r = float(it.get("returned") or 0) + add
+                it["returned"] = int(r) if r == int(r) else r
+                moved.append({"i": i, "qty": int(add) if add == int(add) else add})
+        if not moved:
+            return jsonify({"error": "Enter how many of each item came back."}), 400
+        entry["items"] = moved
+        if who:
+            entry["collected_by"] = who
+        done = all(float(it.get("returned") or 0) >= float(it.get("qty") or 0) for it in items)
+        s["status"] = "collected" if done else "partial"
+        if done:
+            s["collected_at"] = when
+            s["collected_by"] = who
+    elif action == "kept":
+        s["status"] = "kept"
+        s["closed_at"] = when
+    elif action == "reopen":
+        for it in items:
+            it["returned"] = 0
+        s["status"] = "out"
+        s.pop("collected_at", None)
+        s.pop("collected_by", None)
+        s.pop("closed_at", None)
+    elif action == "return_by":
+        s["return_by"] = when
+        entry["note"] = (note + " · " if note else "") + "Return date changed to " + when
+    else:
+        return jsonify({"error": "Unknown action."}), 400
+    s.setdefault("history", []).append(entry)
+    s["updated_at"] = now
+    uploaded = _save_sample_meta(folder, path, meta)
+    return jsonify({"ok": True, "uploaded": bool(uploaded),
+                    "sample": _sample_record_from_meta(path, folder, meta)})
 
 # ---------------------------------------------------------------- Printing
 # Per explicit request: a Print button on every All Docs row (every
@@ -7555,6 +7880,56 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .substepdone{color:var(--success)}
 .subactions{display:flex;gap:8px;margin-top:10px}
 .subactions button{font-size:12px;padding:7px 12px}
+/* Samples (Sample DOs + tracker) */
+.smphead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.smphead h2{margin:0;font-size:18px}
+.smpcount{display:inline-block;min-width:18px;padding:1px 6px;margin-left:6px;border-radius:20px;background:var(--danger-bg);color:var(--danger);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
+.smpcount:empty{display:none}
+.smpgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.smpgrid .full{grid-column:1/-1}
+@media (max-width:760px){.smpgrid{grid-template-columns:1fr}}
+.smpchips{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.smpchips button{border:1px solid var(--border);background:var(--card-bg);color:var(--muted);font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:20px;cursor:pointer}
+.smpchips button:hover{color:var(--ink);border-color:var(--ink)}
+.smpitem{display:grid;grid-template-columns:28px 1fr 110px 90px 32px;gap:8px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line)}
+.smpitem:last-of-type{border-bottom:none}
+.smpitem .no{font-weight:700;color:var(--muted);font-size:12px;padding-top:9px;text-align:center}
+.smpitem textarea{min-height:38px;resize:vertical}
+.smpitem .rm{border:none;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;padding:6px 0;border-radius:6px}
+.smpitem .rm:hover{color:var(--danger);background:var(--danger-bg)}
+.smpactions{display:flex;justify-content:flex-end;gap:8px;margin:4px 0 30px}
+.smpnum{font-size:12px;color:var(--muted);font-weight:600}
+.smpnum b{color:var(--ink);font-variant-numeric:tabular-nums}
+.smpbadge{font-size:10px;font-weight:700;padding:3px 9px;border-radius:20px;text-transform:uppercase;letter-spacing:.03em}
+.smpbadge.out{background:var(--info-bg);color:var(--info)}
+.smpbadge.partial{background:var(--warning-bg);color:var(--warning)}
+.smpbadge.collected{background:var(--success-bg);color:var(--success)}
+.smpbadge.kept{background:var(--seg-bg);color:var(--muted)}
+.smpbadge.overdue{background:var(--danger-bg);color:var(--danger)}
+.smpcard{background:var(--card-bg);border:1px solid var(--line);border-left:3px solid var(--info);border-radius:11px;padding:14px;margin-bottom:12px;box-shadow:var(--shadow-sm)}
+.smpcard.st-partial{border-left-color:var(--warning)}
+.smpcard.st-collected{border-left-color:var(--success)}
+.smpcard.st-kept{border-left-color:var(--border)}
+.smpcard.overdue{border-left-color:var(--danger)}
+.smpmeta{display:flex;gap:6px 16px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:2px 0 10px}
+.smpmeta b{color:var(--ink);font-weight:600}
+.smptable{width:100%;border-collapse:collapse;font-size:12.5px}
+.smptable th{text-align:left;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:700;padding:5px 6px;border-bottom:1px solid var(--line)}
+.smptable td{padding:6px;border-bottom:1px solid var(--line);vertical-align:top}
+.smptable tr:last-child td{border-bottom:none}
+.smptable .n{text-align:right;width:80px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.smptable .left{color:var(--danger);font-weight:700}
+.smptable .done{color:var(--success);font-weight:700}
+.smpdesc{white-space:pre-line}
+.smphist{margin-top:10px;font-size:11.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:8px}
+.smphist div{padding:2px 0}
+.smpcardactions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.smpcardactions .btn{padding:6px 11px;font-size:12px}
+.smppreviewpages img{display:block;width:100%;border:1px solid var(--line);border-radius:6px;margin-bottom:12px;background:#fff}
+.statuspill.smp{background:var(--info-bg);color:var(--info)}
+.statuspill.smp.partial{background:var(--warning-bg);color:var(--warning)}
+.statuspill.smp.collected{background:var(--success-bg);color:var(--success)}
+.statuspill.smp.kept{background:var(--seg-bg);color:var(--muted)}
 .kpirow{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:4px}
 .kpitile{background:var(--card-bg);border:1px solid var(--line);border-radius:11px;padding:16px 18px}
 .kpilabel{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px}
@@ -7963,6 +8338,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    <button class="nav hide" id=n-fullcatalog onclick="launcherGoFullCatalog()"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg><span class=navlabel>Full Catalog</span></button>
    <button class=nav id=n-all onclick="view('all')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span class=navlabel>All Docs</span></button>
    <button class=nav id=n-submissions onclick="view('submissions')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span class=navlabel>Submissions</span></button>
+   <button class=nav id=n-samples onclick="view('samples')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg><span class=navlabel>Samples</span></button>
    <button class=nav id=n-statement onclick="view('statement')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><line x1=12 y1=20 x2=12 y2=10 /><line x1=18 y1=20 x2=18 y2=4 /><line x1=6 y1=20 x2=6 y2=16 /></svg><span class=navlabel>Statement</span></button>
    <div style="flex:1"></div>
    <button class=nav id=n-clients onclick="view('clients')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class=navlabel>Clients</span></button>
@@ -8055,6 +8431,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
     <div class=launchergrid>
       <button class=launchertile id=t-all onclick="launcherGo('all')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg></span><span>All Docs</span></button>
       <button class=launchertile id=t-submissions onclick="launcherGo('submissions')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span>Submissions</span></button>
+      <button class=launchertile id=t-samples onclick="launcherGo('samples')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg></span><span>Samples</span></button>
       <button class=launchertile id=t-statement onclick="launcherGo('statement')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><line x1=12 y1=20 x2=12 y2=10 /><line x1=18 y1=20 x2=18 y2=4 /><line x1=6 y1=20 x2=6 y2=16 /></svg></span><span>Statement</span></button>
       <button class=launchertile id=t-clients onclick="launcherGo('clients')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span>Clients</span></button>
       <button class=launchertile id=t-trash onclick="launcherGo('trash')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1=10 y1=11 x2=10 y2=17 /><line x1=14 y1=11 x2=14 y2=17 /></svg></span><span>Recycle Bin</span></button>
@@ -8738,6 +9115,66 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <button class="btn dark" onclick=openNewSubmission()>+ New Submission</button>
     </div>
     <div id=submissionsgrid></div>
+  </div>
+
+  <!-- SAMPLES: Sample DOs (same DO numbering) + tracker of samples out with clients -->
+  <div id=v-samples class=hide style="padding:20px;max-width:1040px;margin:0 auto">
+    <div class=smphead>
+      <div class=seg id=smpmodeseg>
+        <button data-m=new onclick="setSampleMode('new')">New Sample DO</button>
+        <button data-m=track onclick="setSampleMode('track')">Sample Tracker<span class=smpcount id=smp-opencount></span></button>
+      </div>
+      <span class=smpnum id=smp-nextnum></span>
+    </div>
+
+    <div id=smp-new>
+      <div class=card><div class=ch>Client</div><div class=cb><div class=smpgrid>
+        <div class=full><label>Client / Company</label><input id=smp-company list=clients placeholder="Who is getting the samples" oninput="smpFillClient()" autocomplete=off></div>
+        <div><label>Contact Person</label><input id=smp-attn placeholder="Name"></div>
+        <div><label>Phone</label><input id=smp-phone placeholder="+971…"></div>
+        <div><label>Email</label><input id=smp-email placeholder="name@company.com"></div>
+        <div><label>Project</label><input id=smp-project list=projects placeholder="Project / site"></div>
+        <div class=full><label>Address</label><textarea id=smp-address rows=2 placeholder="Delivery address"></textarea></div>
+      </div></div></div>
+
+      <div class=card><div class=ch>Sample Details</div><div class=cb><div class=smpgrid>
+        <div><label>Date Given</label><input id=smp-date type=date></div>
+        <div><label>Return / Collect By</label><input id=smp-returnby type=date>
+          <div class=smpchips><button type=button onclick="smpReturnIn(7)">1 week</button><button type=button onclick="smpReturnIn(14)">2 weeks</button><button type=button onclick="smpReturnIn(30)">1 month</button><button type=button onclick="$('smp-returnby').value=''">No date</button></div></div>
+        <div><label>Purpose</label><input id=smp-purpose placeholder="Evaluation, mock-up, site approval…"></div>
+        <div><label>Our Contact</label><input id=smp-givenby placeholder="Who gave the samples"></div>
+        <div class=full><label>Notes</label><textarea id=smp-notes rows=2 placeholder="Anything the client or the team should know (optional)"></textarea></div>
+      </div></div></div>
+
+      <div class=card><div class=ch>Sample Items</div><div class=cb>
+        <div id=smp-items></div>
+        <button type=button class=additembar onclick=smpAddItem()>+ Add Item</button>
+      </div></div>
+
+      <div class=smpactions>
+        <button class=btn onclick=smpReset()>Clear</button>
+        <button class=btn id=smp-previewbtn onclick=smpPreview()>Preview</button>
+        <button class="btn dark" id=smp-genbtn onclick=smpGenerate()>Generate Sample DO</button>
+      </div>
+    </div>
+
+    <div id=smp-track class=hide>
+      <div class=kpirow>
+        <div class=kpitile><div class=kpilabel>With Clients</div><div class=kpivalue id=smp-kpi-out>0</div></div>
+        <div class=kpitile><div class=kpilabel>Overdue</div><div class=kpivalue id=smp-kpi-overdue style="color:var(--danger)">0</div></div>
+        <div class=kpitile><div class=kpilabel>Collected</div><div class=kpivalue id=smp-kpi-done style="color:var(--success)">0</div></div>
+      </div>
+      <div class=filterbar style="margin-top:16px">
+        <input id=smp-search placeholder="Search client, project, DO number or item…" oninput=renderSamples() style="flex:1;min-width:200px">
+        <div class=seg id=smpfilterseg>
+          <button data-f=pending onclick="setSampleFilter('pending')">Pending</button>
+          <button data-f=overdue onclick="setSampleFilter('overdue')">Overdue</button>
+          <button data-f=closed onclick="setSampleFilter('closed')">Collected</button>
+          <button data-f=all onclick="setSampleFilter('all')">All</button>
+        </div>
+      </div>
+      <div id=smp-list></div>
+    </div>
   </div>
 
   <!-- STATEMENT OF ACCOUNT -->
@@ -9504,6 +9941,20 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
   <div class=editwarnbanner id=editwarnbanner>⚠️ You're editing a document that was already created — nothing is saved until you press Generate, and you'll be asked to confirm before it overwrites anything.</div>
   <div class=editmodalbody id=editmodalbody></div>
 </div>
+  <div class="clientmodal hide" id=smppreviewmodal onclick="if(event.target===this)this.classList.add('hide')">
+  <div class=clientmodalbox style="max-width:760px">
+    <div class=clientmodalbar><b id=smp-previewtitle>Sample DO Preview</b><button class=btn onclick="$('smppreviewmodal').classList.add('hide')">Close</button></div>
+    <div class="clientmodalbody smppreviewpages" id=smp-previewpages></div>
+  </div>
+</div>
+
+<div class="clientmodal hide" id=smpactmodal onclick="if(event.target===this)smpCloseAct()">
+  <div class=clientmodalbox style="max-width:560px">
+    <div class=clientmodalbar><b id=smp-acttitle></b><button class=btn onclick=smpCloseAct()>Cancel</button></div>
+    <div class=clientmodalbody id=smp-actbody></div>
+  </div>
+</div>
+
 <!-- Offered from openDoc() instead of a dead-end "No saved data" alert —
      see offerCatPdfRecovery()/startCatPdfRecovery()'s own comment. Global
      sibling, same "never nest a modal inside a view container that
@@ -9979,7 +10430,8 @@ async function setBrand(code){
   // were made for the old brand and no longer match).
   if(!$('v-build').classList.contains('hide')&&!EDIT_MODE)runPreview();
   if(!$('v-all').classList.contains('hide'))loadIndex();else loadClients();
-  if(!$('v-settings').classList.contains('hide'))loadSettings()}
+  if(!$('v-settings').classList.contains('hide'))loadSettings();
+  if(!$('v-samples').classList.contains('hide'))loadSamples()}
 function toast(m){$('toast').textContent=m;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),2000)}
 
 // ---------------------------------------------------------------- Auto-update
@@ -10412,8 +10864,8 @@ function view(v){
   if(v!=='statement')stmtSetRevealed(false);
   const isDoc=DOC_VIEW_LIST.includes(v);
   if(isDoc)startDraftAutosaveLoop();else stopDraftAutosaveLoop();
-  $('v-menu').classList.toggle('hide',v!='menu');$('v-build').classList.toggle('hide',!isDoc);$('v-all').classList.toggle('hide',v!='all');$('v-clients').classList.toggle('hide',v!='clients');$('v-cloudmanager').classList.toggle('hide',v!='cloudmanager');$('v-trash').classList.toggle('hide',v!='trash');$('v-settings').classList.toggle('hide',v!='settings');$('v-submissions').classList.toggle('hide',v!='submissions');$('v-statement').classList.toggle('hide',v!='statement');$('v-fullcatalog').classList.toggle('hide',v!='fullcatalog');$('v-scanner').classList.toggle('hide',v!='scanner');
-  $('n-launcher').classList.toggle('on',v=='menu');$('n-all').classList.toggle('on',v=='all');$('n-clients').classList.toggle('on',v=='clients');$('n-cloudmanager').classList.toggle('on',v=='cloudmanager');$('n-trash').classList.toggle('on',v=='trash');$('n-settings').classList.toggle('on',v=='settings');$('n-submissions').classList.toggle('on',v=='submissions');$('n-statement').classList.toggle('on',v=='statement');$('n-fullcatalog').classList.toggle('on',v=='fullcatalog');
+  $('v-menu').classList.toggle('hide',v!='menu');$('v-build').classList.toggle('hide',!isDoc);$('v-all').classList.toggle('hide',v!='all');$('v-clients').classList.toggle('hide',v!='clients');$('v-cloudmanager').classList.toggle('hide',v!='cloudmanager');$('v-trash').classList.toggle('hide',v!='trash');$('v-settings').classList.toggle('hide',v!='settings');$('v-submissions').classList.toggle('hide',v!='submissions');$('v-samples').classList.toggle('hide',v!='samples');$('v-statement').classList.toggle('hide',v!='statement');$('v-fullcatalog').classList.toggle('hide',v!='fullcatalog');$('v-scanner').classList.toggle('hide',v!='scanner');
+  $('n-launcher').classList.toggle('on',v=='menu');$('n-all').classList.toggle('on',v=='all');$('n-clients').classList.toggle('on',v=='clients');$('n-cloudmanager').classList.toggle('on',v=='cloudmanager');$('n-trash').classList.toggle('on',v=='trash');$('n-settings').classList.toggle('on',v=='settings');$('n-submissions').classList.toggle('on',v=='submissions');$('n-samples').classList.toggle('on',v=='samples');$('n-statement').classList.toggle('on',v=='statement');$('n-fullcatalog').classList.toggle('on',v=='fullcatalog');
   // Update/Admin Tools buttons: only make sense while looking at Settings
   // (Admin Tools opens Settings' own admin sub-page; Update Center is
   // reachable from the same corner) — see bar-admin-update-group.
@@ -10424,7 +10876,7 @@ function view(v){
   // open to print right now (EDITING) vs. an unsaved in-progress draft.
   $('bar-print-btn').style.display=isDoc?'':'none';
   DOC_VIEW_LIST.forEach(dv=>$('n-'+dv).classList.toggle('on',v===dv));
-  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='statement')loadStatement();if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
+  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement')loadStatement();if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
 // The one way to open a document screen — every rail button and Menu tile
 // goes through here. Only resets the form when actually switching type, so
 // clicking the nav item you're already on never wipes work in progress
@@ -18832,6 +19284,214 @@ function useClientInBuild(id){
 function exportClient(id){window.location.href='/api/clients-export?id='+encodeURIComponent(id)}
 function exportAllClients(){window.location.href='/api/clients-export'}
 
+// ---------------------------------------------------------------- Samples (Sample DOs + tracker)
+// A Sample DO is a real DO (next DO number, DO folder, All Docs). Its tracker
+// record lives in the DO's .meta.json on the server (/api/samples*).
+let SAMPLES=[], SMP_MODE='new', SMP_FILTER='pending', SMP_ITEMS=[], SMP_NEXT=null, SMP_CAN_CREATE=true, SMP_ACT=null;
+const SMP_STATUS_LABEL={out:'With Client',partial:'Partly Collected',collected:'Collected',kept:'Kept by Client'};
+function smpIsoDate(d){const z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())}
+function smpToday(){return smpIsoDate(new Date())}
+function smpFmt(iso){if(!iso)return '—';const p=String(iso).slice(0,10).split('-');return p.length===3?p[2]+'.'+p[1]+'.'+p[0]:iso}
+function smpDaysBetween(a,b){return Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000)}
+function smpNum(v){const n=parseFloat(String(v==null?'':v).replace(/,/g,''));return isNaN(n)?0:n}
+function smpQty(v){const n=smpNum(v);return Number.isInteger(n)?String(n):String(+n.toFixed(2))}
+async function loadSamplesView(){
+  if(!$('smp-date').value)smpReset(true);
+  if(!CLIENT_RECORDS.length)loadClientsView().catch(()=>{});
+  setSampleMode(SMP_MODE,true);
+  await loadSamples()}
+async function loadSamples(){
+  const r=await fetch('/api/samples').then(r=>r.json()).catch(e=>({error:e.message}));
+  if(r.error){$('smp-list').innerHTML='<p class=muted>'+escHtml(r.error)+'</p>';return}
+  SAMPLES=r.samples||[];SMP_NEXT=r.next_number;SMP_CAN_CREATE=r.can_create!==false;
+  $('smp-nextnum').innerHTML=SMP_CAN_CREATE&&SMP_MODE==='new'?'Next DO No. <b>'+escHtml(String(SMP_NEXT||''))+'</b> · continues the Delivery Order numbering':'';
+  const open=SAMPLES.filter(s=>s.status==='out'||s.status==='partial');
+  $('smp-opencount').textContent=open.length?String(open.length):'';
+  $('smp-kpi-out').textContent=open.length;
+  $('smp-kpi-overdue').textContent=open.filter(s=>s.overdue).length;
+  $('smp-kpi-done').textContent=SAMPLES.filter(s=>s.status==='collected').length;
+  if(!SMP_CAN_CREATE&&SMP_MODE==='new')setSampleMode('track',true);
+  renderSamples()}
+function setSampleMode(m,silent){
+  if(m==='new'&&!SMP_CAN_CREATE)m='track';
+  SMP_MODE=m;
+  document.querySelectorAll('#smpmodeseg button').forEach(b=>{b.classList.toggle('on',b.dataset.m===m);if(b.dataset.m==='new')b.classList.toggle('hide',!SMP_CAN_CREATE)});
+  $('smp-new').classList.toggle('hide',m!=='new');$('smp-track').classList.toggle('hide',m!=='track');
+  $('title').textContent=m==='new'?'Samples · New Sample DO':'Samples · Tracker';
+  $('smp-nextnum').innerHTML=m==='new'&&SMP_NEXT?'Next DO No. <b>'+escHtml(String(SMP_NEXT))+'</b> · continues the Delivery Order numbering':'';
+  document.querySelectorAll('#smpfilterseg button').forEach(b=>b.classList.toggle('on',b.dataset.f===SMP_FILTER));
+  if(!silent&&m==='track')loadSamples()}
+function setSampleFilter(f){SMP_FILTER=f;document.querySelectorAll('#smpfilterseg button').forEach(b=>b.classList.toggle('on',b.dataset.f===f));renderSamples()}
+
+// ----- New Sample DO form
+function smpReset(keepItems){
+  ['company','attn','phone','email','project','address','purpose','notes'].forEach(k=>$('smp-'+k).value='');
+  $('smp-date').value=smpToday();smpReturnIn(14);
+  $('smp-givenby').value=(CURRENT_SETTINGS&&CURRENT_SETTINGS.full_name)||CURRENT_USER||'';
+  if(!keepItems||!SMP_ITEMS.length)SMP_ITEMS=[{description:'',unit:'PCS',qty:1}];
+  renderSmpItems()}
+function smpReturnIn(days){
+  const base=$('smp-date').value?new Date($('smp-date').value+'T00:00:00'):new Date();
+  base.setDate(base.getDate()+days);$('smp-returnby').value=smpIsoDate(base)}
+function smpFillClient(){
+  const name=($('smp-company').value||'').trim().toLowerCase();if(!name)return;
+  const c=(CLIENT_RECORDS||[]).find(x=>(x.name||'').trim().toLowerCase()===name);if(!c)return;
+  const fill=(id,v)=>{if(v&&!$(id).value.trim())$(id).value=v};
+  fill('smp-attn',c.attn);fill('smp-phone',c.phone||c.landline);fill('smp-email',c.email);
+  const addr=[c.address,[c.po_box?'PO Box '+c.po_box:'',c.city].filter(Boolean).join(', ')].filter(Boolean).join('\n');
+  fill('smp-address',addr)}
+function renderSmpItems(){
+  $('smp-items').innerHTML=SMP_ITEMS.map((it,i)=>'<div class=smpitem>'+
+    '<span class=no>'+(i+1)+'</span>'+
+    '<div><label>Item Description</label><textarea rows=2 placeholder="Product, wattage, CCT, finish…" oninput="SMP_ITEMS['+i+'].description=this.value">'+escHtml(it.description||'')+'</textarea></div>'+
+    '<div><label>Unit</label><select onchange="SMP_ITEMS['+i+'].unit=this.value">'+[...new Set([...(UNITS||['PCS']),it.unit||'PCS'])].map(u=>'<option'+(u===(it.unit||'PCS')?' selected':'')+'>'+escHtml(u)+'</option>').join('')+'</select></div>'+
+    '<div><label>Qty</label><input type=number min=1 step=any value="'+escHtml(String(it.qty==null?1:it.qty))+'" oninput="SMP_ITEMS['+i+'].qty=this.value"></div>'+
+    '<button type=button class=rm title="Remove item" onclick="smpRemoveItem('+i+')"'+(SMP_ITEMS.length<2?' style="visibility:hidden"':'')+'>×</button>'+
+  '</div>').join('')}
+function smpAddItem(){SMP_ITEMS.push({description:'',unit:'PCS',qty:1});renderSmpItems();
+  const t=$('smp-items').querySelectorAll('textarea');if(t.length)t[t.length-1].focus()}
+function smpRemoveItem(i){SMP_ITEMS.splice(i,1);if(!SMP_ITEMS.length)SMP_ITEMS=[{description:'',unit:'PCS',qty:1}];renderSmpItems()}
+function smpCollect(){
+  const v=id=>($('smp-'+id).value||'').trim();
+  return {company:v('company'),attn:v('attn'),phone:v('phone'),email:v('email'),project:v('project'),address:v('address'),
+    date:v('date'),return_by:v('returnby'),purpose:v('purpose'),given_by:v('givenby'),notes:v('notes'),
+    items:SMP_ITEMS.filter(it=>(it.description||'').trim()).map(it=>({description:it.description.trim(),unit:it.unit||'PCS',qty:it.qty}))}}
+function smpValidate(d){
+  if(!d.company){toast('Enter the client / company');$('smp-company').focus();return false}
+  if(!d.items.length){toast('Add at least one sample item');return false}
+  if(d.return_by&&d.date&&d.return_by<d.date){toast('Return date is before the date given');$('smp-returnby').focus();return false}
+  return true}
+async function smpPreview(){
+  const d=smpCollect();if(!smpValidate(d))return;
+  const restore=startBtnLoading('smp-previewbtn','Rendering…');
+  try{
+    const r=await fetch('/api/samples-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json());
+    if(r.error){toast(r.error);return}
+    $('smp-previewtitle').textContent='Sample DO '+r.number+' — Preview';
+    $('smp-previewpages').innerHTML=(r.pages||[]).map(src=>'<img src="'+src+'" alt="">').join('');
+    $('smppreviewmodal').classList.remove('hide')
+  }catch(e){toast('Could not render the preview')}finally{restore()}}
+async function smpGenerate(){
+  const d=smpCollect();if(!smpValidate(d))return;
+  const restore=startBtnLoading('smp-genbtn','Generating…');
+  try{
+    const r=await fetch('/api/samples',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json());
+    if(r.error){toast(r.error);return}
+    toast('Sample DO '+r.number+' generated');
+    SMP_ITEMS=[];smpReset();
+    SMP_FILTER='pending';setSampleMode('track',true);await loadSamples();
+    if(r.rel)openNative(r.rel)
+  }catch(e){toast('Could not generate the Sample DO')}finally{restore()}}
+
+// ----- Tracker
+function smpMatches(s,q){
+  if(!q)return true;
+  const hay=[s.company,s.project,s.attn,String(s.do_number||''),s.given_by,s.purpose,...(s.items||[]).map(i=>i.description)].join(' ').toLowerCase();
+  return q.split(/\s+/).every(w=>hay.includes(w))}
+function renderSamples(){
+  const q=($('smp-search').value||'').trim().toLowerCase();
+  const open=s=>s.status==='out'||s.status==='partial';
+  let rows=SAMPLES.filter(s=>smpMatches(s,q)).filter(s=>
+    SMP_FILTER==='pending'?open(s):SMP_FILTER==='overdue'?s.overdue:SMP_FILTER==='closed'?!open(s):true);
+  // Pending/overdue: the one due soonest first. Closed/all: newest first.
+  if(SMP_FILTER==='pending'||SMP_FILTER==='overdue')rows.sort((a,b)=>(a.return_by||'9999').localeCompare(b.return_by||'9999')||String(a.do_number).localeCompare(String(b.do_number)));
+  if(!rows.length){
+    const title=SAMPLES.length?'Nothing here':'No samples yet';
+    const sub=SAMPLES.length?(q?'No samples match your search.':SMP_FILTER==='overdue'?'No sample is past its return date.':SMP_FILTER==='pending'?'Every sample has been collected.':'No samples in this list.'):'Samples you give out with a Sample DO show up here until they are collected.';
+    $('smp-list').innerHTML=emptyStateHtml(EMPTY_ICON_SAMPLES,title,sub);return}
+  $('smp-list').innerHTML=rows.map(smpCardHtml).join('')}
+function smpCardHtml(s){
+  const i=SAMPLES.indexOf(s),today=smpToday(),isOpen=s.status==='out'||s.status==='partial';
+  const daysOut=s.date?smpDaysBetween(String(s.date).slice(0,10),(s.collected_at||s.closed_at||today).slice(0,10)):null;
+  let due='';
+  if(isOpen&&s.return_by){const d=smpDaysBetween(today,s.return_by);due=d<0?(-d)+' day'+(d===-1?'':'s')+' overdue':d===0?'due today':'due in '+d+' day'+(d===1?'':'s')}
+  const items=(s.items||[]).map(it=>{const q=smpNum(it.qty),r=smpNum(it.returned),left=Math.max(0,q-r);
+    return '<tr><td class=smpdesc>'+escHtml(it.description||'')+'</td><td class=n>'+smpQty(q)+' '+escHtml(it.unit||'')+'</td><td class=n>'+(r?smpQty(r):'—')+'</td><td class="n '+(left?(isOpen?'left':''):'done')+'">'+(left?smpQty(left):'✓')+'</td></tr>'}).join('');
+  const meta=[
+    '<span>DO No. <b>'+escHtml(String(s.do_number||''))+'</b></span>',
+    '<span>Given <b>'+smpFmt(s.date)+'</b></span>',
+    '<span>Return by <b>'+smpFmt(s.return_by)+'</b>'+(due?' · '+due:'')+'</span>',
+    daysOut!=null?'<span>'+(isOpen?'Out for ':'Was out ')+'<b>'+daysOut+'</b> day'+(daysOut===1?'':'s')+'</span>':'',
+    s.project?'<span>Project <b>'+escHtml(s.project)+'</b></span>':'',
+    s.attn||s.phone?'<span>Contact <b>'+escHtml([s.attn,s.phone].filter(Boolean).join(' · '))+'</b></span>':'',
+    s.given_by?'<span>By <b>'+escHtml(s.given_by)+'</b></span>':'',
+    s.purpose?'<span>Purpose <b>'+escHtml(s.purpose)+'</b></span>':''].join('');
+  const hist=(s.history||[]).slice().reverse().map(h=>{
+    const what={given:'Given to client',collect:'Collected',kept:'Marked as kept by client',reopen:'Reopened',return_by:'Return date changed',edited:'Sample DO edited'}[h.action]||h.action;
+    const its=(h.items||[]).map(m=>{const it=(s.items||[])[m.i];return smpQty(m.qty)+' × '+escHtml(((it&&it.description)||'item').split('\n')[0])}).join(', ');
+    return '<div>'+smpFmt(h.date||h.at)+' · <b>'+escHtml(what)+'</b>'+(its?': '+its:'')+(h.collected_by?' · by '+escHtml(h.collected_by):'')+(h.note&&h.action!=='given'&&h.action!=='edited'?' · '+escHtml(h.note):'')+' <span style="opacity:.75">('+escHtml(h.by||'?')+')</span></div>'}).join('');
+  let acts='';
+  if(SMP_CAN_CREATE){
+    if(isOpen)acts+='<button class="btn dark" onclick="smpOpenCollect('+i+')">Mark Collected…</button>'+
+      '<button class=btn onclick="smpOpenReturnBy('+i+')">Change Return Date</button>'+
+      '<button class=btn onclick="smpKept('+i+',this)">Client Kept It</button>';
+    else acts+='<button class=btn onclick="smpReopen('+i+',this)">Reopen</button>'}
+  acts+='<button class=btn onclick="openNative(\''+escHtml(s.rel).replace(/'/g,"\\'")+'\')">Open DO</button>'+
+    '<button class=btn onclick="this.closest(\'.smpcard\').querySelector(\'.smplog\').classList.toggle(\'hide\')">History</button>';
+  return '<div class="smpcard st-'+escHtml(s.status||'out')+(s.overdue?' overdue':'')+'">'+
+    '<div class=subtop><span class=subname>'+escHtml(s.company||'')+'</span>'+
+    '<span class="smpbadge '+escHtml(s.status||'out')+'">'+escHtml(SMP_STATUS_LABEL[s.status]||s.status||'')+'</span>'+
+    (s.overdue?'<span class="smpbadge overdue">Overdue</span>':'')+'</div>'+
+    '<div class=smpmeta>'+meta+'</div>'+
+    '<table class=smptable><thead><tr><th>Item</th><th class=n>Given</th><th class=n>Returned</th><th class=n>Pending</th></tr></thead><tbody>'+items+'</tbody></table>'+
+    (s.notes?'<div class=smphist style="border-top:none;padding-top:0"><b>Notes:</b> '+escHtml(s.notes)+'</div>':'')+
+    '<div class="smphist smplog hide">'+(hist||'No history yet.')+'</div>'+
+    '<div class=smpcardactions>'+acts+'</div></div>'}
+function smpCloseAct(){$('smpactmodal').classList.add('hide');SMP_ACT=null}
+function smpOpenCollect(i){
+  const s=SAMPLES[i];if(!s)return;SMP_ACT={i,action:'collect'};
+  $('smp-acttitle').textContent='Collect samples — DO '+s.do_number;
+  const rows=(s.items||[]).map((it,k)=>{const left=Math.max(0,smpNum(it.qty)-smpNum(it.returned));
+    return '<tr><td class=smpdesc>'+escHtml(it.description||'')+'</td><td class=n>'+smpQty(left)+'</td><td class=n style="width:90px"><input type=number min=0 max="'+left+'" step=any data-k='+k+' value="'+smpQty(left)+'"'+(left?'':' disabled')+'></td></tr>'}).join('');
+  $('smp-actbody').innerHTML='<p class=muted style="font-size:12px;margin:0 0 10px">How many of each came back? Anything not returned stays pending.</p>'+
+    '<table class=smptable><thead><tr><th>Item</th><th class=n>Pending</th><th class=n>Returned now</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '<div class=smpgrid style="margin-top:14px"><div><label>Collected On</label><input type=date id=smp-act-date value="'+smpToday()+'"></div>'+
+    '<div><label>Collected By</label><input id=smp-act-who value="'+escHtml((CURRENT_SETTINGS&&CURRENT_SETTINGS.full_name)||CURRENT_USER||'')+'"></div>'+
+    '<div class=full><label>Note</label><input id=smp-act-note placeholder="Condition, missing parts… (optional)"></div></div>'+
+    '<div class=smpactions style="margin:16px 0 0"><button class=btn onclick=smpCloseAct()>Cancel</button><button class="btn dark" id=smp-act-save onclick=smpSaveAct()>Save</button></div>';
+  $('smpactmodal').classList.remove('hide')}
+function smpOpenReturnBy(i){
+  const s=SAMPLES[i];if(!s)return;SMP_ACT={i,action:'return_by'};
+  $('smp-acttitle').textContent='Change return date — DO '+s.do_number;
+  $('smp-actbody').innerHTML='<div class=smpgrid><div><label>New Return Date</label><input type=date id=smp-act-date value="'+escHtml(s.return_by||smpToday())+'"></div>'+
+    '<div><label>Reason</label><input id=smp-act-note placeholder="Optional"></div></div>'+
+    '<div class=smpactions style="margin:16px 0 0"><button class=btn onclick=smpCloseAct()>Cancel</button><button class="btn dark" id=smp-act-save onclick=smpSaveAct()>Save</button></div>';
+  $('smpactmodal').classList.remove('hide')}
+async function smpPost(body){
+  const r=await fetch('/api/samples-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({error:e.message}));
+  if(r.error){toast(r.error);return null}
+  if(r.uploaded===false)toast('Saved on this PC. The cloud copy will catch up.');
+  return r}
+async function smpSaveAct(){
+  if(!SMP_ACT)return;const s=SAMPLES[SMP_ACT.i];if(!s)return;
+  const body={rel:s.rel,action:SMP_ACT.action,date:$('smp-act-date').value,note:($('smp-act-note')||{}).value||''};
+  if(SMP_ACT.action==='collect'){
+    body.returned=(s.items||[]).map((_,k)=>{const el=$('smp-actbody').querySelector('input[data-k="'+k+'"]');return el&&!el.disabled?el.value:0});
+    body.collected_by=($('smp-act-who')||{}).value||''}
+  const restore=startBtnLoading('smp-act-save','Saving…');
+  const r=await smpPost(body);restore();
+  if(!r)return;
+  smpCloseAct();
+  toast(SMP_ACT_DONE_MSG(body.action,r.sample));
+  await loadSamples()}
+function SMP_ACT_DONE_MSG(a,s){
+  if(a==='collect')return s&&s.status==='collected'?'All samples collected — DO '+s.do_number+' closed':'Collection saved — some items still pending';
+  if(a==='return_by')return 'Return date updated';
+  return 'Saved'}
+function smpArm(btn,label){
+  if(btn.dataset.confirm==='1')return true;
+  const orig=btn.textContent;btn.dataset.confirm='1';btn.textContent=label;
+  setTimeout(()=>{if(btn.dataset.confirm==='1'){btn.dataset.confirm='';btn.textContent=orig}},2500);
+  return false}
+async function smpKept(i,btn){
+  if(!smpArm(btn,'Click again to confirm'))return;
+  const s=SAMPLES[i];const r=await smpPost({rel:s.rel,action:'kept',date:smpToday()});
+  if(r){toast('Marked as kept by client');await loadSamples()}}
+async function smpReopen(i,btn){
+  if(!smpArm(btn,'Click again to reopen'))return;
+  const s=SAMPLES[i];const r=await smpPost({rel:s.rel,action:'reopen',date:smpToday()});
+  if(r){toast('Reopened — back to pending');SMP_FILTER='pending';setSampleFilter('pending');await loadSamples()}}
+const EMPTY_ICON_SAMPLES='<path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/>';
 // ---------------------------------------------------------------- submissions (QTN -> LPO -> DO -> scanned DO -> INV)
 let SUBMISSIONS=[];
 const STAGE_LABEL={in_progress:'In Progress',delivered:'Delivered',submittal_built:'Submittal Built'};
@@ -20079,6 +20739,7 @@ function renderList(){
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
       (r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
+      (r.sample?'<span class="statuspill smp '+escHtml(r.sample)+'" title="Sample DO — see Samples">Sample · '+escHtml(SMP_STATUS_LABEL[r.sample]||r.sample)+'</span>':'')+
       (r.in_progress?'<span class="pill inprogresspill">In Progress</span>':'')+
       attrib+
       '<span class=muted style=width:100px>'+r.date+'</span>'+
@@ -20213,6 +20874,7 @@ function applyAccessRestrictions(live){
 // "make new" entries need Full/Add new, the All Docs tab needs anything
 // but Hidden.
 function applyDocAccessUI(){
+  ['n-samples','t-samples'].forEach(id=>{const el=$(id);if(el)el.classList.toggle('hide',docAccessLevel('DO')==='none')});
   Object.entries(DOC_VIEWS).forEach(([t,v])=>{const n=$('n-'+v);if(n)n.classList.toggle('noaccess',!canMakeDoc(t))});
   document.querySelectorAll('.launchertile').forEach(b=>{
     const oc=b.getAttribute('onclick')||'',m=oc.match(/launcherGoDoc\('(\w+)'\)/);
@@ -20247,6 +20909,7 @@ async function checkAccessChanged(){
   if(shown&&BLOCKED_TOOLS.includes(shown==='all'?'alldocs':shown))view('menu');
   else if(!$('v-build').classList.contains('hide')&&!EDIT_MODE&&!canMakeDoc(TYPE))view('menu');
   else if(shown==='all')loadIndex();
+  else if(!$('v-samples').classList.contains('hide')&&docAccessLevel('DO')==='none')view('menu');
   if(!$('v-settings').classList.contains('hide')&&CURRENT_ROLE!=='admin')showSettingsMainPanel();
   toast('An admin changed your access')}
 // Renders either the uploaded profile picture (if one's set) or a
