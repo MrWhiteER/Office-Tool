@@ -7885,14 +7885,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 /* Samples (Sample DOs + tracker) */
 .smpsplit{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:start}
 @media (max-width:1100px){.smpsplit{grid-template-columns:1fr}.smppane{position:static!important;height:auto!important;max-height:none!important}}
-.smppane{position:sticky;top:12px;height:calc(100vh - 150px);display:flex;flex-direction:column;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-sm);overflow:hidden}
-.smppanebar{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:700}
-.smppanebar .btn{margin-left:auto;padding:4px 10px;font-size:11.5px;text-transform:none;letter-spacing:0}
-.smppanestate{font-weight:600;text-transform:none;letter-spacing:0;font-size:11.5px}
-.smppanebody{flex:1;overflow:auto;padding:14px;background:var(--seg-bg);cursor:zoom-in}
-.smppanebody img{display:block;width:100%;background:#fff;border-radius:3px;box-shadow:var(--shadow-sm);margin:0 auto 14px;transition:opacity .15s}
-.smppanebody.busy img{opacity:.55}
-.smppaneempty{color:var(--muted);font-size:12.5px;text-align:center;padding:60px 20px}
+.smppane{position:sticky;top:68px;height:calc(100vh - 88px);display:flex;flex-direction:column;background:var(--panel-bg);border:1px solid var(--line);border-radius:10px;padding:14px;box-sizing:border-box;min-width:0;overflow:hidden}
 .smphead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .smphead h2{margin:0;font-size:18px}
 .smpcount{display:inline-block;min-width:18px;padding:1px 6px;margin-left:6px;border-radius:20px;background:var(--danger-bg);color:var(--danger);font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -9169,9 +9162,27 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         <button class="btn dark" id=smp-genbtn onclick=smpGenerate()>Generate Sample DO</button>
       </div>
      </div>
+     <!-- Same toolbar + pane as the document builder's own preview (.right):
+          hand tool, Fit, Single/Double, zoom, Ctrl+scroll zoom. -->
      <div class=smppane>
-      <div class=smppanebar><span>Live Preview</span><span class=smppanestate id=smp-pvstate></span><button type=button class=btn onclick=smpPreviewLarge() title="Open the preview bigger">Enlarge</button></div>
-      <div class=smppanebody id=smp-pvbody onclick=smpPreviewLarge()><div class=smppaneempty>The Sample DO appears here as you fill in the form.</div></div>
+      <div class=previewtoolbar>
+        <span class=muted style="font-size:11.5px"><span id=smp-pagecount></span> <span id=smp-pvstate></span></span>
+        <div class=pvbtns>
+          <button class=pbtn id=smp-pm-hand onclick="smpTogglePanTool()" title="Hand tool — drag to move around (or just hold Space)"><svg width=13 height=13 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1=2 y1=12 x2=22 y2=12 /><line x1=12 y1=2 x2=12 y2=22 /></svg></button>
+          <button class="pbtn wide" onclick="smpFitPreview()" title="Fit the whole page in view, one page at a time — scroll to move page by page">Fit</button>
+          <span style="width:4px"></span>
+          <button class="pbtn wide" id=smp-pm-single onclick="smpSetPreviewMode('single')" title="Single page">▭ Single</button>
+          <button class="pbtn wide" id=smp-pm-double onclick="smpSetPreviewMode('double')" title="Two pages side by side">▭▭ Double</button>
+          <span style="width:4px"></span>
+          <button class=pbtn onclick="smpZoomPreview(-10)" title="Zoom out">−</button>
+          <span id=smp-zoomlabel class=zoomlabel>100%</span>
+          <button class=pbtn onclick="smpZoomPreview(10)" title="Zoom in">+</button>
+        </div>
+      </div>
+      <div id=smp-pvbody class=previewpane>
+        <div id=smp-pvempty class=empty>The Sample DO appears here as you fill in the form.</div>
+        <div id=smp-pvpages class="pvpages hide"></div>
+      </div>
      </div>
     </div>
 
@@ -19390,17 +19401,60 @@ async function smpRunPreview(){
   if($('v-samples').classList.contains('hide')||SMP_MODE!=='new')return;
   const d=smpCollect(),sig=JSON.stringify(d);
   if(sig===SMP_PV_LAST&&SMP_PV_PAGES.length)return;
-  const seq=++SMP_PV_SEQ,body=$('smp-pvbody');
-  body.classList.add('busy');$('smp-pvstate').textContent='Updating…';
+  const seq=++SMP_PV_SEQ,body=$('smp-pvpages');
+  body.classList.add('pv-loading');$('smp-pvstate').textContent='· Updating…';
   try{
     const r=await fetch('/api/samples-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:sig}).then(r=>r.json());
     if(seq!==SMP_PV_SEQ)return;
-    if(r.error){$('smp-pvstate').textContent=r.error;return}
+    if(r.error){$('smp-pvstate').textContent='· '+r.error;return}
     SMP_PV_LAST=sig;SMP_PV_PAGES=r.pages||[];SMP_PV_NUM=r.number;
-    body.innerHTML=SMP_PV_PAGES.map(src=>'<img src="'+src+'" alt="Sample DO page">').join('');
-    $('smp-pvstate').textContent='DO '+r.number+(SMP_PV_PAGES.length>1?' · '+SMP_PV_PAGES.length+' pages':'')
+    if(smpPvModeAuto)smpPvMode=SMP_PV_PAGES.length>1?'double':'single';
+    $('smp-pvstate').textContent='· DO '+r.number;
+    smpRenderPreviewPages()
   }catch(e){if(seq===SMP_PV_SEQ)$('smp-pvstate').textContent='Could not render the preview'}
-  finally{if(seq===SMP_PV_SEQ)body.classList.remove('busy')}}
+  finally{if(seq===SMP_PV_SEQ)body.classList.remove('pv-loading')}}
+// Preview pane controls: the same behaviour as the builder's preview
+// (renderPreviewPages/computePageWidth/computeFitPageWidth/fitPreview).
+let smpPvMode='single', smpPvModeAuto=true, smpPvZoom=100, smpPvFit=false, smpPvFitIndex=1;
+function smpPvEffMode(){return (smpPvMode==='double'&&SMP_PV_PAGES.length>1)?'double':'single'}
+function smpPvPageWidth(){
+  const box=$('smp-pvbody');if(!box)return 600;
+  const inner=box.clientWidth-32,perRow=smpPvEffMode()==='double'?2:1,gap=14;
+  let w=(inner-gap*(perRow-1))/perRow;w=Math.min(w,perRow===2?620:900);
+  return Math.max(160,Math.round(w*(smpPvZoom/100)))}
+function smpPvFitWidth(){
+  const box=$('smp-pvbody');if(!box)return 600;
+  return Math.max(160,Math.round(Math.min(box.clientWidth-32,(box.clientHeight-32)/PREVIEW_PAGE_ASPECT)))}
+function smpPvButtons(){
+  const n=SMP_PV_PAGES.length,eff=smpPvEffMode();
+  $('smp-pm-single').classList.toggle('on',smpPvFit||eff==='single');
+  $('smp-pm-double').classList.toggle('on',!smpPvFit&&eff==='double');
+  $('smp-pm-double').disabled=n<2;
+  $('smp-zoomlabel').textContent=smpPvFit?'Fit':(smpPvZoom+'%');
+  $('smp-pagecount').textContent=n?(smpPvFit?('Page '+smpPvFitIndex+' of '+n):(n+(n===1?' page':' pages'))):''}
+function smpRenderPreviewPages(){
+  const wrap=$('smp-pvpages'),n=SMP_PV_PAGES.length;
+  wrap.classList.remove('single','double');
+  if(!n){wrap.innerHTML='';wrap.classList.add('hide');$('smp-pvempty').classList.remove('hide');smpPvButtons();return}
+  $('smp-pvempty').classList.add('hide');wrap.classList.remove('hide');
+  const img=(i,w)=>'<div class=pvpagewrap><img class=pvpage alt="Sample DO page '+(i+1)+'" style="width:'+w+'px" src="'+SMP_PV_PAGES[i]+'"></div>';
+  if(smpPvFit){
+    wrap.classList.add('single');smpPvFitIndex=Math.max(1,Math.min(n,smpPvFitIndex));
+    wrap.innerHTML='<div class=pvrow>'+img(smpPvFitIndex-1,smpPvFitWidth())+'</div>';smpPvButtons();return}
+  const eff=smpPvEffMode(),perRow=eff==='double'?2:1,w=smpPvPageWidth();
+  wrap.classList.add(eff);
+  let html='';
+  for(let i=0;i<n;i+=perRow){html+='<div class=pvrow>';for(let p=i;p<Math.min(i+perRow,n);p++)html+=img(p,w);html+='</div>'}
+  wrap.innerHTML=html;smpPvButtons()}
+function smpSetPreviewMode(m){smpPvFit=false;smpPvMode=m;smpPvModeAuto=false;smpRenderPreviewPages()}
+function smpZoomPreview(delta){smpPvFit=false;smpPvZoom=Math.max(40,Math.min(300,smpPvZoom+delta));smpRenderPreviewPages()}
+function smpFitPreview(){smpPvFit=true;smpRenderPreviewPages()}
+const smpPan=initPanBox('smp-pvbody','smp-pm-hand',smpZoomPreview);
+function smpTogglePanTool(){if(smpPan)smpPan.toggle()}
+(function(){const box=$('smp-pvbody');if(!box)return;
+  box.addEventListener('wheel',e=>{if(!smpPvFit||e.ctrlKey||!SMP_PV_PAGES.length)return;e.preventDefault();
+    smpPvFitIndex=Math.max(1,Math.min(SMP_PV_PAGES.length,smpPvFitIndex+(e.deltaY<0?-1:1)));smpRenderPreviewPages()},{passive:false})})();
+window.addEventListener('resize',()=>{if(SMP_PV_PAGES.length&&!$('v-samples').classList.contains('hide'))smpRenderPreviewPages()});
 function smpPreviewLarge(){
   if(!SMP_PV_PAGES.length)return;
   $('smp-previewtitle').textContent='Sample DO '+SMP_PV_NUM+' — Preview';
@@ -19413,7 +19467,7 @@ async function smpGenerate(){
     const r=await fetch('/api/samples',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}).then(r=>r.json());
     if(r.error){toast(r.error);return}
     toast('Sample DO '+r.number+' generated');
-    SMP_ITEMS=[];SMP_PV_LAST='';SMP_PV_PAGES=[];smpReset();
+    SMP_ITEMS=[];SMP_PV_LAST='';SMP_PV_PAGES=[];smpRenderPreviewPages();smpReset();
     SMP_FILTER='pending';setSampleMode('track',true);await loadSamples();
     if(r.rel)openNative(r.rel)
   }catch(e){toast('Could not generate the Sample DO')}finally{restore()}}
