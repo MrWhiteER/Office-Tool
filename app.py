@@ -7895,7 +7895,13 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .smpchips{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
 .smpchips button{border:1px solid var(--border);background:var(--card-bg);color:var(--muted);font-size:11.5px;font-weight:600;padding:3px 9px;border-radius:20px;cursor:pointer}
 .smpchips button:hover{color:var(--ink);border-color:var(--ink)}
-.smpitem{display:grid;grid-template-columns:28px 1fr 110px 90px 32px;gap:8px;align-items:start;padding:10px 0;border-bottom:1px solid var(--line)}
+.smpitem{display:grid;grid-template-columns:28px 56px minmax(0,1fr) 110px 90px 32px;grid-template-areas:"no ph find find find rm" "no desc desc desc desc desc" "no . . unit qty .";gap:8px;align-items:start;padding:12px 0;border-bottom:1px solid var(--line)}
+.smpitem>.no{grid-area:no}.smpitem>.photobox{grid-area:ph}.smpitem>.smpfind{grid-area:find;align-self:center}
+.smpitem>.smpdescf{grid-area:desc}.smpitem>.rm{grid-area:rm}
+.smpitem>.smpunit{grid-area:unit}.smpitem>.smpqty{grid-area:qty}
+.smpitem .photobox{height:56px}
+.smpitem .itemphoto,.smpitem .phbtn{height:50px;padding:0}
+.smpitem .itemcardfind{margin-bottom:0}
 .smpitem:last-of-type{border-bottom:none}
 .smpitem .no{font-weight:700;color:var(--muted);font-size:12px;padding-top:9px;text-align:center}
 .smpitem textarea{min-height:38px;resize:vertical}
@@ -18803,7 +18809,16 @@ function openDatasheetCS(rel,name){
 
 // ---------------------------------------------------------------- Product Builder (compose an item description from a datasheet's own option tables)
 let PB_ITEM=-1,PB_OPTS=null,PB_CUSTOM={},PB_ROWS={},PB_REL='';
-async function openProductBuilder(i,rel,name){
+// Find Product / Build both write into one line-item list: the Build
+// screen's items[] (default) or the Sample DO's SMP_ITEMS (target 'smp').
+let ITEM_TARGET='build';
+function tItems(){return ITEM_TARGET==='smp'?SMP_ITEMS:items}
+function tRich(){return ITEM_TARGET==='smp'?false:isQtnLike()}
+function tRefresh(i,prices){
+  if(ITEM_TARGET==='smp'){renderSmpItems();smpSchedulePreview();return}
+  renderItems();schedulePreview();if(prices)suggestPricesFor([i])}
+async function openProductBuilder(i,rel,name,target){
+  ITEM_TARGET=target||'build';const items=tItems();
   PB_ITEM=i;PB_OPTS=null;PB_CUSTOM={};PB_ROWS={};PB_REL=rel;
   $('productbuilder').querySelector('.clientmodalbox').style.maxWidth=rel.startsWith('gen:')?'520px':'420px';
   const isBuilt=isProductBuilt(items[i]&&items[i].description);
@@ -18887,14 +18902,15 @@ function composeProductBuilderLines(){
 function composeProductBuilderText(){return pbLinesText(composeProductBuilderLines())}
 function updateProductBuilderPreview(){$('pb-preview').innerHTML=pbLinesHtml((PB_OPTS&&PB_OPTS.generated)?composeGenProductLines():composeProductBuilderLines())}
 function insertProductBuilderDescription(){
+  const items=tItems();
   if(PB_ITEM<0||!items[PB_ITEM])return;
   if(PB_OPTS&&PB_OPTS.generated){
     const i=PB_ITEM,it=items[i],st=gpbState(),lines=composeGenProductLines();
-    it.description=isQtnLike()?pbLinesHtml(lines):pbLinesText(lines);
+    it.description=tRich()?pbLinesHtml(lines):pbLinesText(lines);
     it.build=st;
     it.datasheets=[{name:PB_OPTS.name||($('pb-title').textContent.split(' — ').slice(1).join(' — ')),rel:PB_REL}];
     if(st.photo&&PB_OPTS.photo){it.photo=PB_OPTS.photo;delete it.suggestedPhoto}
-    renderItems();schedulePreview();suggestPricesFor([i]);
+    tRefresh(i,true);
     closeProductBuilder();
     toast('Line item built from the datasheet');
     return}
@@ -18902,10 +18918,11 @@ function insertProductBuilderDescription(){
   // Quotation/PO descriptions are richboxes (HTML, so the bold lines stay
   // bold); every other type is a plain <textarea> and engine.py bolds the
   // SIZE/BRAND/CODE lines when it writes the Excel cell.
-  items[PB_ITEM].description=isQtnLike()?pbLinesHtml(lines):pbLinesText(lines);
-  renderItems();schedulePreview();suggestPricesFor([PB_ITEM]);
+  items[PB_ITEM].description=tRich()?pbLinesHtml(lines):pbLinesText(lines);
+  const pi=PB_ITEM,smp=ITEM_TARGET==='smp';
+  tRefresh(pi,true);
   closeProductBuilder();
-  matchPhotoForItem(PB_ITEM);matchDatasheetsForItem(PB_ITEM);
+  if(smp){smpMatchPhoto(pi);smpMatchDatasheets(pi)}else{matchPhotoForItem(pi);matchDatasheetsForItem(pi)}
   toast('Description built from the datasheet')}
 
 // ---------------------------------------------------------------- Product Builder for datasheets made in this app ("gen:" rel)
@@ -18951,7 +18968,7 @@ function gpbFillSizes(prefRow){
   $('gpb-row').innerHTML=opts.map(([r,l])=>'<option value='+r+(r===pick?' selected':'')+'>'+escHtml(l)+'</option>').join('');
   $('gpb-row').disabled=opts.length<2}
 function renderGenProductBuilderBody(){
-  const o=PB_OPTS,b=(items[PB_ITEM]&&items[PB_ITEM].build&&items[PB_ITEM].build.rel===PB_REL)?items[PB_ITEM].build:null;
+  const items=tItems(),o=PB_OPTS,b=(items[PB_ITEM]&&items[PB_ITEM].build&&items[PB_ITEM].build.rel===PB_REL)?items[PB_ITEM].build:null;
   const rows=gpbRows(o);
   const hasPower=o.columns.some(c=>normSpecLabel(c.label)==='power');
   let h='<div class=gpbhead>'+(o.photo?'<img src="'+o.photo+'">':'')+
@@ -19054,9 +19071,9 @@ function composeGenProductLines(){
 function composeGenProductText(){return pbLinesText(composeGenProductLines())}
 // ---------------------------------------------------------------- Product Finder ("find the product first, then build it" — Item Description's real job)
 let PRODUCTS=[],PF_ITEM=-1;
-async function openProductFinder(i,ev){
+async function openProductFinder(i,ev,target){
   ev.stopPropagation();
-  PF_ITEM=i;
+  PF_ITEM=i;ITEM_TARGET=target||'build';
   const box=$('productfinder');
   const r=ev.currentTarget.getBoundingClientRect();
   const left=Math.min(Math.round(r.left),window.innerWidth-296);
@@ -19081,16 +19098,16 @@ function renderProductFinder(){
       (p.gen?'<span class=pfgen title="Datasheet made in this app">Datasheet</span>':'')+'</div>'
   ).join(''):'<p class="muted" style="font-size:12px;padding:6px 4px;margin:0">'+(PRODUCTS.length?'No matching results.':'No datasheets folder is configured for this brand, or the folder is empty.')+'</p>'}
 function pickProduct(name,rel){
-  const i=PF_ITEM;
+  const i=PF_ITEM,items=tItems(),target=ITEM_TARGET;
   closeProductFinder();
   if(i<0||!items[i])return;
   items[i].datasheets=[{name,rel}];
   // never clobber text the user already typed — only drop the product name
   // in as a starting point if the description is still blank
   if(!(items[i].description||'').replace(/<[^>]*>/g,'').trim()){
-    items[i].description=isQtnLike()?escHtml(name):name}
-  renderItems();schedulePreview();
-  openProductBuilder(i,rel,name)}
+    items[i].description=tRich()?escHtml(name):name}
+  tRefresh(i);
+  openProductBuilder(i,rel,name,target)}
 
 function closeFileMenu(){$('filemenu').style.display='none'}
 function fmCopy(){CLIPBOARD={rel:CTXROW.rel,mode:'copy',label:CTXROW.label};toast('Copied "'+CTXROW.label+'" — click Paste on the target row')}
@@ -19365,12 +19382,40 @@ function smpFillClient(){
   fill('smp-attn',c.attn);fill('smp-phone',c.phone||c.landline);fill('smp-email',c.email);
   const addr=[c.address,[c.po_box?'PO Box '+c.po_box:'',c.city].filter(Boolean).join(', ')].filter(Boolean).join('\n');
   fill('smp-address',addr);smpSchedulePreview()}
+function smpItemPhotoHtml(it,i){
+  return '<div class=photobox>'+(it.photo
+    ?'<img class=itemphoto src="'+it.photo+'" onclick="smpPickPhoto('+i+')" title="Click to replace"><button type=button class=phrm onclick="event.stopPropagation();smpRemovePhoto('+i+')" title="Remove photo">×</button>'
+    :'<button type=button class=phbtn onclick="smpPickPhoto('+i+')" title="Click to add a photo"></button>')+'</div>'}
+function smpItemFindHtml(it,i){
+  const built=isProductBuilt(it.description);
+  return '<div class=itemcardfind><button type=button class=ffind onclick="openProductFinder('+i+',event,\'smp\')">🔍 Find Product…</button>'+
+    (it.datasheets||[]).map(d=>
+      '<button type=button class=dspill data-rel="'+escHtml(d.rel)+'" data-name="'+escHtml(d.name)+'" onclick="openProductBuilder('+i+',this.dataset.rel,this.dataset.name,\'smp\')" title="'+(built?'Edit':'Build')+' the item description from this datasheet\'s options">'+(built?'✏️ Edit':'🛠 Build')+' — '+escHtml(d.name)+'</button>'+
+      '<button type=button class="dspill dspillicon" data-rel="'+escHtml(d.rel)+'" data-name="'+escHtml(d.name)+'" onclick="openDatasheetCS(this.dataset.rel,this.dataset.name)" title="Open the datasheet PDF">📄</button>').join('')+'</div>'}
+// After typing a description: the catalog photo goes straight in (only when
+// the line has none) and matching datasheets show as Build pills.
+async function smpMatchPhoto(i){
+  const it=SMP_ITEMS[i],desc=(it&&it.description||'').trim();if(!desc||it.photo)return;
+  const r=await fetch('/api/match-photo?desc='+encodeURIComponent(desc)).then(r=>r.json()).catch(()=>({}));
+  if(r.photo&&SMP_ITEMS[i]===it&&!it.photo){it.photo=r.photo;renderSmpItems();smpSchedulePreview()}}
+async function smpMatchDatasheets(i){
+  const it=SMP_ITEMS[i],desc=(it&&it.description||'').trim();if(!desc)return;
+  const r=await fetch('/api/match-datasheets?desc='+encodeURIComponent(desc)).then(r=>r.json()).catch(()=>({}));
+  if(SMP_ITEMS[i]===it){it.datasheets=r.datasheets||[];renderSmpItems()}}
+function smpPickPhoto(i){
+  const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
+  inp.onchange=()=>{const f=inp.files[0];if(!f)return;const rd=new FileReader();
+    rd.onload=()=>{if(SMP_ITEMS[i]){SMP_ITEMS[i].photo=rd.result;renderSmpItems();smpSchedulePreview()}};rd.readAsDataURL(f)};
+  inp.click()}
+function smpRemovePhoto(i){if(SMP_ITEMS[i]){delete SMP_ITEMS[i].photo;renderSmpItems();smpSchedulePreview()}}
 function renderSmpItems(){
   $('smp-items').innerHTML=SMP_ITEMS.map((it,i)=>'<div class=smpitem>'+
     '<span class=no>'+(i+1)+'</span>'+
-    '<div><label>Item Description</label><textarea rows=2 placeholder="Product, wattage, CCT, finish…" oninput="SMP_ITEMS['+i+'].description=this.value">'+escHtml(it.description||'')+'</textarea></div>'+
-    '<div><label>Unit</label><select onchange="SMP_ITEMS['+i+'].unit=this.value">'+[...new Set([...(UNITS||['PCS']),it.unit||'PCS'])].map(u=>'<option'+(u===(it.unit||'PCS')?' selected':'')+'>'+escHtml(u)+'</option>').join('')+'</select></div>'+
-    '<div><label>Qty</label><input type=number min=1 step=any value="'+escHtml(String(it.qty==null?1:it.qty))+'" oninput="SMP_ITEMS['+i+'].qty=this.value"></div>'+
+    smpItemPhotoHtml(it,i)+
+    '<div class=smpfind>'+smpItemFindHtml(it,i)+'</div>'+
+    '<div class=smpdescf><label>Item Description</label><textarea rows='+Math.min(8,Math.max(2,String(it.description||'').split('\n').length))+' placeholder="Product, wattage, CCT, finish…" oninput="SMP_ITEMS['+i+'].description=this.value" onblur="smpMatchPhoto('+i+');smpMatchDatasheets('+i+')">'+escHtml(it.description||'')+'</textarea></div>'+
+    '<div class=smpunit><label>Unit</label><select onchange="SMP_ITEMS['+i+'].unit=this.value">'+[...new Set([...(UNITS||['PCS']),it.unit||'PCS'])].map(u=>'<option'+(u===(it.unit||'PCS')?' selected':'')+'>'+escHtml(u)+'</option>').join('')+'</select></div>'+
+    '<div class=smpqty><label>Qty</label><input type=number min=1 step=any value="'+escHtml(String(it.qty==null?1:it.qty))+'" oninput="SMP_ITEMS['+i+'].qty=this.value"></div>'+
     '<button type=button class=rm title="Remove item" onclick="smpRemoveItem('+i+')"'+(SMP_ITEMS.length<2?' style="visibility:hidden"':'')+'>×</button>'+
   '</div>').join('')}
 function smpAddItem(){SMP_ITEMS.push({description:'',unit:'PCS',qty:1});renderSmpItems();
@@ -19380,7 +19425,7 @@ function smpCollect(){
   const v=id=>($('smp-'+id).value||'').trim();
   return {company:v('company'),attn:v('attn'),phone:v('phone'),email:v('email'),project:v('project'),address:v('address'),
     date:v('date'),return_by:v('returnby'),purpose:v('purpose'),given_by:v('givenby'),notes:v('notes'),
-    items:SMP_ITEMS.filter(it=>(it.description||'').trim()).map(it=>({description:it.description.trim(),unit:it.unit||'PCS',qty:it.qty}))}}
+    items:SMP_ITEMS.filter(it=>(it.description||'').trim()).map(it=>({description:it.description.trim(),unit:it.unit||'PCS',qty:it.qty,photo:it.photo||''}))}}
 function smpValidate(d){
   if(!d.company){toast('Enter the client / company');$('smp-company').focus();return false}
   if(!d.items.length){toast('Add at least one sample item');return false}
