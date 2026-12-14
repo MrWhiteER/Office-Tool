@@ -2328,10 +2328,12 @@ def api_cat_family_history():
         hist = sidecar.get("input_history")
         members.append({
             "input_history": hist if isinstance(hist, dict) else {},
-            "ordering_columns": [{"label": c.get("label", ""), "values": c.get("values") or []}
-                                 for c in (sidecar.get("ordering_columns") or []) if isinstance(c, dict)],
-            "specs": [{"label": s.get("label", ""), "value": s.get("value", "")}
-                      for s in (sidecar.get("specs") or []) if isinstance(s, dict)],
+            "ordering_columns": html_engine.tidy_power_columns(
+                [{"label": c.get("label", ""), "values": c.get("values") or []}
+                 for c in (sidecar.get("ordering_columns") or []) if isinstance(c, dict)]),
+            "specs": html_engine.tidy_power_specs(
+                [{"label": s.get("label", ""), "value": s.get("value", "")}
+                 for s in (sidecar.get("specs") or []) if isinstance(s, dict)]),
         })
     return jsonify({"members": members})
 
@@ -2930,15 +2932,26 @@ def api_cat_voltage_options_add():
         save_cfg(cfg)
     return jsonify({"options": options})
 
+def _tidy_power_options(options):
+    """Saved wattage presets with no space before W, duplicates dropped
+    ("9 W" and "9W" are the same preset)."""
+    out = []
+    for o in options or []:
+        t = html_engine.tidy_watt(o).strip()
+        if t and t not in out:
+            out.append(t)
+    return out
+
 @app.get("/api/cat-power-options")
 def api_cat_power_options():
-    return jsonify({"options": load_cfg().get("cat_power_options", [])})
+    options = load_cfg().get("cat_power_options", [])
+    return jsonify({"options": _tidy_power_options(options)})
 
 @app.post("/api/cat-power-options-add")
 def api_cat_power_options_add():
-    value = (request.json or {}).get("value", "").strip()
+    value = html_engine.tidy_watt((request.json or {}).get("value", "")).strip()
     cfg = load_cfg()
-    options = cfg.get("cat_power_options", [])
+    options = _tidy_power_options(cfg.get("cat_power_options", []))
     if value and value not in options:
         options.append(value)
         # Wattages outside the 1-40W baseline are "custom" and capped at 5
@@ -3923,9 +3936,10 @@ def generated_product_options(pdf_path):
     """The crafting table for one app-made datasheet: everything the
     Product Builder needs, straight from the sidecar (no PDF parsing)."""
     data = engine.read_sidecar(pdf_path)
-    cols = [{"label": (c.get("label") or "").strip(),
-             "values": [str(v or "") for v in (c.get("values") or [])]}
-            for c in (data.get("ordering_columns") or []) if (c.get("label") or "").strip()]
+    cols = html_engine.tidy_power_columns(
+        [{"label": (c.get("label") or "").strip(),
+          "values": [str(v or "") for v in (c.get("values") or [])]}
+         for c in (data.get("ordering_columns") or []) if (c.get("label") or "").strip()])
     return {
         "generated": True,
         "name": (data.get("product_name") or "").strip(),
@@ -13311,9 +13325,13 @@ function pickCatCustomBadgeImage(){
 // "Life Span" and "Lifespan" are the same key regardless of exact spelling.
 function normSpecLabel(label){return (label||'').trim().toLowerCase().replace(/\s+/g,'')}
 const CAT_SPEC_SUFFIX={power:'W',lifespan:'Hrs',luminareefficacy:'lm/W'};
+// No space before the W of a wattage (Edy, 2026-12-14): "2*9 W" -> "2*9W",
+// matching the seeded "9W" presets. Mirrors html_engine.tidy_watt.
+function catTidyWatt(v){return String(v||'').replace(/(\d)[\s\u00a0]+W(?![a-z])/gi,'$1W')}
 function appendCatSpecSuffix(v,suffix){
   v=(v||'').trim();
   if(!v)return '';
+  if(suffix==='W')return catTidyWatt(v.replace(/[\s\u00a0]*W$/i,'').trim()+'W');
   const re=new RegExp('\\s*'+suffix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','i');
   // Non-breaking space between the number and its unit — a regular space
   // there lets the number and unit land on separate lines in the Ordering
@@ -13388,7 +13406,7 @@ function catPowerTotalText(v){
   const t=Math.round(parseFloat(m[1])*parseFloat(m[2])*100)/100;
   return t+(m[3]||'W')}
 function formatCatSpecPowerValue(values){
-  let vals=(values||[]).map(v=>(v||'').trim()).filter(Boolean);
+  let vals=(values||[]).map(v=>catTidyWatt(v).trim()).filter(Boolean);
   if(!vals.length)return '';
   if(vals.some(v=>catPowerTotalText(v)!==v)){
     vals=[...new Set(vals.map(catPowerTotalText))];
@@ -18419,13 +18437,13 @@ function populateCatForm(data){
   $('cat-ordcode').value=data.ordering_code_example||'';
   CAT_BADGES=(data.badges&&data.badges.length)?data.badges:CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
   CAT_SPECS=(data.specs&&data.specs.length)
-    ?data.specs.map(s=>({label:s.label,values:(s.value||'').split('\n')}))
+    ?data.specs.map(s=>({label:s.label,values:(s.value||'').split('\n').map(v=>['power','wattage'].includes(normSpecLabel(s.label))?catTidyWatt(v):v)}))
     :CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
   CAT_FINISH=data.finish_colors||[];
   CAT_INPUT_HISTORY=(data.input_history&&typeof data.input_history==='object')?JSON.parse(JSON.stringify(data.input_history)):{};
   CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=!!data.ordering_align_rows;
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
-    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?c.values:[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
+    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?(isCatOrdPowerColumn(c.label)?c.values.map(catTidyWatt):c.values):[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   CAT_IMG={
     // placeholder: data.X_placeholder??true — a saved draft from before this
@@ -22883,7 +22901,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 15  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14)
+CAT_LAYOUT_VERSION = 16  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

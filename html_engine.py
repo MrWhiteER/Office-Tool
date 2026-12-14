@@ -1694,6 +1694,29 @@ def _compact_multivalue_spec_line(value):
     unit = unit_match.group().strip() if unit_match else ""
     return f"{min(nums):g}-{max(nums):g}{unit}"
 
+_WATT_SPACE_RE = re.compile(r"(\d)[\s\u00a0]+W(?![a-z])", re.I)
+
+
+def tidy_watt(v):
+    """No space before the W of a wattage (Edy, 2026-12-14): "2*9 W" and
+    "9\u00a0W" both print as "2*9W" / "9W", same as the seeded presets."""
+    return _WATT_SPACE_RE.sub(lambda m: m.group(1) + "W", str(v or ""))
+
+
+def tidy_power_columns(ord_cols):
+    """Ordering Table columns with the Power column's wattages tidied."""
+    return [dict(c, values=[tidy_watt(v) for v in (c.get("values") or [])])
+            if _norm_spec_label(c.get("label", "")) == "power" else c
+            for c in ord_cols or []]
+
+
+def tidy_power_specs(specs):
+    """Technical Specifications with the Power/Wattage line tidied."""
+    return [dict(s, value=tidy_watt(s.get("value", "")))
+            if _norm_spec_label(s.get("label", "")) in ("power", "wattage") else s
+            for s in specs or []]
+
+
 _MULTI_POWER_RE = re.compile(r"^([\d.]+)\s*[x\u00d7*]\s*([\d.]+)\s*([a-z]*)$", re.I)
 
 
@@ -1810,7 +1833,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # sidecar JSON (which would freeze a stale copy of a setting that's
     # meant to keep reflecting whatever the CURRENT standard is).
     ord_cols, ord_code = _shorten_voltage_codes(
-        data.get("ordering_columns") or [], data.get("ordering_code_example", ""))
+        tidy_power_columns(data.get("ordering_columns") or []), data.get("ordering_code_example", ""))
     ordering_table = build_ordering_table(
         ord_cols,
         default_weights=data.get("cat_ordering_default_widths"),
@@ -1827,7 +1850,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
             "label": s.get("label", ""),
             "value": _compact_multivalue_spec_line(s.get("value", ""))
                 if _norm_spec_label(s.get("label", "")) == "luminareefficacy" else s.get("value", ""),
-        } for s in spec_power_totals(data.get("specs") or [], ord_cols)],
+        } for s in spec_power_totals(tidy_power_specs(data.get("specs") or []), ord_cols)],
         "note": _bold_by_request(data.get("note", "")),
         "finish_colors": [dict({"hex": c.get("hex", "#ffffff"), "label": c.get("label", "")},
                                **_finish_label_layout(c.get("label", "")))

@@ -2723,3 +2723,14 @@ saved file, keeping returned quantities by item position.
   ignored), unless the form uses it or it's a preset/pinned. It runs on
   every collect (own history, cleaned in the file on the next save) and on
   the merged family history.
+
+## Wattages print with no space before W (2026-12-14, layout v16)
+- Edy: "2*9 W" next to "9W" in the Ordering Table looked mixed; keep every
+  wattage without the space. `html_engine.tidy_watt` (JS `catTidyWatt`)
+  turns digit + space/nbsp + W into digit + W ("100 lm/W" and "Watts" are
+  untouched). Applied at render to the Power column and the Power/Wattage
+  spec line, when a datasheet is opened in the editor, in the Product
+  Builder/family data from sidecars, and to the Power preset list (dupes
+  like "9 W"/"9W" merge). Custom-typed wattages are saved as "2*9W"
+  (`appendCatSpecSuffix` glues W with no space). CAT_LAYOUT_VERSION 16 so
+  every existing datasheet re-renders on the next release.
