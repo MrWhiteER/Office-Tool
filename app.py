@@ -2306,6 +2306,35 @@ def api_cat_products_search():
     )
     return jsonify({"results": results})
 
+@app.get("/api/cat-family-history")
+def api_cat_family_history():
+    """Shared dropdown values for a family (Edy, 2026-12-14): every other
+    datasheet in the same family hands over what was entered on it, so the
+    open datasheet's dropdowns also offer those values. Returns only the
+    text fields the front end needs to rebuild its own history (input_history,
+    ordering column values, spec values), never photos."""
+    family = (request.args.get("family") or "").strip()
+    exclude = request.args.get("exclude", "")
+    folder = folder_for("CAT", brand="SOLOLUCE")
+    if not family or not folder or not os.path.isdir(folder):
+        return jsonify({"members": []})
+    members = []
+    for rec, sidecar in catalog_builder._iter_products_raw(folder):
+        if not sidecar or (sidecar.get("family") or "").strip() != family:
+            continue
+        rel = os.path.relpath(rec["path"], folder).replace(os.sep, "/")
+        if exclude and rel == exclude:
+            continue
+        hist = sidecar.get("input_history")
+        members.append({
+            "input_history": hist if isinstance(hist, dict) else {},
+            "ordering_columns": [{"label": c.get("label", ""), "values": c.get("values") or []}
+                                 for c in (sidecar.get("ordering_columns") or []) if isinstance(c, dict)],
+            "specs": [{"label": s.get("label", ""), "value": s.get("value", "")}
+                      for s in (sidecar.get("specs") or []) if isinstance(s, dict)],
+        })
+    return jsonify({"members": members})
+
 @app.post("/api/cat-family-link")
 def api_cat_family_link():
     """Two-way linking: adding/removing an already-generated datasheet
@@ -12264,7 +12293,7 @@ function resetCatForm(){
   CAT_BADGES=CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
   CAT_SPECS=CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
   CAT_FINISH=[];CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=false;
-  CAT_INPUT_HISTORY={};
+  CAT_INPUT_HISTORY={};CAT_FAMILY_HISTORY={};CAT_FAMILY_HIST_TOKEN++;
   CAT_ORD_COLS=CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   // catImgDefaultForSlot: Dimension Diagram gets its own default zoom/pan
   // here (see that function's own comment) — every other slot the plain
@@ -12777,23 +12806,56 @@ function catHistAdd(kind,norm){
   if(!norm||norm==='—')return;
   const a=CAT_INPUT_HISTORY[kind]||(CAT_INPUT_HISTORY[kind]=[]);
   if(!a.includes(norm))a.push(norm)}
-function catHistCollect(){
-  (CAT_ORD_COLS||[]).forEach(c=>{
+function catHistAddTo(target,kind,norm){
+  if(!norm||norm==='—')return;
+  const a=target[kind]||(target[kind]=[]);
+  if(!a.includes(norm))a.push(norm)}
+function catHistCollectInto(target,cols,specs){
+  (cols||[]).forEach(c=>{
     const k=catHistKindOfCol(c);if(!k)return;
-    (c.values||[]).forEach(v=>catHistAdd(k,catHistNormVal(k,v)))});
-  (CAT_SPECS||[]).forEach(s=>{
+    (c.values||[]).forEach(v=>catHistAddTo(target,k,catHistNormVal(k,v)))});
+  (specs||[]).forEach(s=>{
     const key=normSpecLabel(s.label);if(!key)return;
-    (s.values||[]).forEach(v=>catHistAdd('spec:'+key,String(v||'').trim()))})}
+    (s.values||[]).forEach(v=>catHistAddTo(target,'spec:'+key,String(v||'').trim()))})}
+function catHistCollect(){catHistCollectInto(CAT_INPUT_HISTORY,CAT_ORD_COLS,CAT_SPECS)}
+// Family-shared dropdown values (Edy, 2026-12-14): when this datasheet is in a
+// family, its dropdowns also offer every value entered on the family's other
+// datasheets (their saved input_history plus what their boxes hold).
+// Read-only here: never saved into this datasheet's own input_history.
+let CAT_FAMILY_HISTORY={}, CAT_FAMILY_HIST_TOKEN=0;
+async function loadCatFamilyHistory(){
+  const token=++CAT_FAMILY_HIST_TOKEN;
+  const on=$('cat-family-enabled')&&$('cat-family-enabled').checked;
+  const fam=on?catFamilyCurrentValue():'';
+  let next={};
+  if(fam){
+    const selfRel=(TYPE==='CAT'&&EDITING)?EDITING:'';
+    const r=await fetch('/api/cat-family-history?family='+encodeURIComponent(fam)+'&exclude='+encodeURIComponent(selfRel)).then(r=>r.json()).catch(()=>({}));
+    if(token!==CAT_FAMILY_HIST_TOKEN)return;
+    (r.members||[]).forEach(m=>{
+      Object.entries(m.input_history||{}).forEach(([k,vals])=>(Array.isArray(vals)?vals:[]).forEach(v=>catHistAddTo(next,k,String(v||''))));
+      catHistCollectInto(next,m.ordering_columns,(m.specs||[]).map(s=>({label:s.label,values:String(s.value||'').split('\n')})))})}
+  const changed=JSON.stringify(next)!==JSON.stringify(CAT_FAMILY_HISTORY);
+  CAT_FAMILY_HISTORY=next;
+  if(changed&&TYPE==='CAT'){renderCatOrdTable();renderCatSpecs()}}
 function catHistView(kind,list){
   const seeds=(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
   const hist=CAT_INPUT_HISTORY[kind]||[];
+  const fam=CAT_FAMILY_HISTORY[kind]||[];
   const pin=CAT_PINNED[kind]||[];
-  return (list||[]).filter(o=>{const n=catHistNormOpt(kind,o);return seeds.includes(n)||hist.includes(n)||pin.includes(n)})}
+  const out=(list||[]).filter(o=>{const n=catHistNormOpt(kind,o);return seeds.includes(n)||hist.includes(n)||fam.includes(n)||pin.includes(n)});
+  // A family value typed on another PC may not be in this PC's lists yet.
+  const have=new Set((list||[]).map(o=>catHistNormOpt(kind,o)));
+  fam.forEach(n=>{if(!have.has(n)){out.push(n);have.add(n)}});
+  return out}
 function catSpecHistView(key,list){
   const seeds=CAT_SPEC_HIST_SEEDS[key]||[];
   const hist=CAT_INPUT_HISTORY['spec:'+key]||[];
+  const fam=CAT_FAMILY_HISTORY['spec:'+key]||[];
   const pin=CAT_PINNED['spec:'+key]||[];
-  return (list||[]).filter(o=>seeds.includes(o)||hist.includes(o)||pin.includes(o))}
+  const out=(list||[]).filter(o=>seeds.includes(o)||hist.includes(o)||fam.includes(o)||pin.includes(o));
+  fam.forEach(v=>{if(!out.includes(v))out.push(v)});
+  return out}
 // Pinned values (Edy, 2026-12-08): the pin button next to a dropdown keeps its
 // current value in that dropdown for every future datasheet. Built-in
 // presets are always there, so they show no pin. Stored in config.json
@@ -12928,7 +12990,7 @@ function onCatFamilyChange(sel){
 function onCatFamilyToggle(){
   const on=$('cat-family-enabled').checked;
   $('cat-family-details').classList.toggle('hide',!on);
-  if(on)refreshCatFamilyLinked()}
+  if(on)refreshCatFamilyLinked();else loadCatFamilyHistory()}
 // The chip list is never staged client-side — it's always a fresh read of
 // "every OTHER product whose saved family equals this one" (search_products
 // with family=), because linking/unlinking (addCatFamilyMember/
@@ -12941,6 +13003,7 @@ async function refreshCatFamilyLinked(){
   if(search)search.value='';
   if(results)results.innerHTML='';
   const fam=catFamilyCurrentValue();
+  loadCatFamilyHistory();
   if(!fam){box.innerHTML='';CAT_FAMILY_LINKED=[];return}
   const selfRel=(TYPE==='CAT'&&EDITING)?EDITING:'';
   const r=await fetch('/api/cat-products-search?family='+encodeURIComponent(fam)+'&exclude='+encodeURIComponent(selfRel)).then(r=>r.json());

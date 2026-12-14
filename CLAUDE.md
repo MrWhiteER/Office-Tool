@@ -2693,3 +2693,17 @@ saved file, keeping returned quantities by item position.
   rebuilds the Power/Wattage spec from the Ordering Table's Power column, so
   existing datasheets get it on the bulk refresh. The Ordering Table keeps
   "2*9W". `CAT_LAYOUT_VERSION` 15.
+
+## Datasheet dropdowns share values across a family (2026-12-14)
+
+- Edy: when a datasheet is part of a family (Family card), its Ordering
+  Table and Technical Specifications dropdowns also offer every value
+  entered on the family's other datasheets. `GET /api/cat-family-history
+  ?family=&exclude=` returns each other member's `input_history`, ordering
+  column values and spec values (no photos); `loadCatFamilyHistory()` (run
+  from `refreshCatFamilyLinked`, and when the family box is unticked)
+  normalises them into `CAT_FAMILY_HISTORY`, which `catHistView` /
+  `catSpecHistView` include. Values missing from this PC's catalogue lists
+  are appended, so a value typed on another PC still shows. Never saved
+  into the datasheet's own `input_history`. No PDF change, no
+  `CAT_LAYOUT_VERSION` bump.
