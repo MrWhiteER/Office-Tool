@@ -4589,6 +4589,9 @@ def api_index():
                     r["status"] = sc["status"]
                 if sc.get("po_mode") in ("list", "item_list"):
                     r["po_mode"] = "list"
+                # Datasheet family (All Docs "Family" button lists the others).
+                if (sc.get("family") or "").strip():
+                    r["family"] = sc["family"].strip()
             # Who generated/scanned this, and its download history — see
             # _read_doc_meta()'s own comment. Applies uniformly to every
             # doc type (not gated to HTML_DOC_TYPES like the sidecar
@@ -9988,6 +9991,10 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 <div class=clientpicker id=revmenu style="width:370px">
   <div class=revtitle id=revmenu-title>Revisions</div>
   <div class=cplist id=revmenu-list style="max-height:300px;margin-bottom:0"></div>
+</div>
+<div class=clientpicker id=fammenu style="width:370px">
+  <div class=revtitle id=fammenu-title>Family</div>
+  <div class=cplist id=fammenu-list style="max-height:320px;margin-bottom:0"></div>
 </div>
 <div class=clientpicker id=qtngenmenu style="width:250px">
   <div class=cplist id=qtngen-list></div>
@@ -20277,6 +20284,46 @@ async function revAction(i,act){
   if(res.error||(res.errors&&res.errors.length)){toast('Could not remove: '+(res.error||res.errors[0].error));return}
   toast('R'+(+v.rev||0)+' moved to the Recycle Bin');
   await loadIndex()}
+// ---------------------------------------------------------------- Datasheet family
+let FAM_ROW=null;
+function famMembers(rec){
+  return (INDEX||[]).filter(x=>x!==rec&&x.family===rec.family&&(x.type||'').toUpperCase()==='CAT')
+    .sort((a,b)=>String(a.company_label||'').localeCompare(String(b.company_label||'')))}
+function openFamMenu(rel,ev){
+  ev.stopPropagation();
+  const rec=INDEX.find(x=>x.rel===rel);if(!rec)return;
+  const box=$('fammenu');
+  if(box.style.display==='block'&&FAM_ROW===rec){closeFamMenu();return}
+  FAM_ROW=rec;
+  if(typeof hidePrev==='function')hidePrev();
+  if(typeof closeRevMenu==='function')closeRevMenu();
+  const others=famMembers(rec);
+  $('fammenu-title').textContent='Family — '+rec.family+' ('+(others.length+1)+' products)';
+  const item=(m,self)=>{
+    const f=m.formats||[],full=!m.access||m.access==='full',i=INDEX.indexOf(m);
+    return '<div class=revitem>'+
+      '<div class=revinfo><b>'+escHtml(m.company_label||m.number||'')+'</b>'+(self?'<span class=revlatest>This one</span>':'')+
+        (m.project_label?'<span class=muted>'+escHtml(m.project_label)+'</span>':'')+'</div>'+
+      '<div class=revacts>'+
+        (f.includes('pdf')?'<button class=rbtn onclick="famAction('+i+',\'open\')" title="Open this datasheet">Open</button>':'')+
+        '<button class="rbtn cs" onclick="famAction('+i+',\'edit\')" title="'+(full?'Edit this datasheet':'Preview this datasheet')+'">'+(full?'Edit':'View')+'</button>'+
+      '</div></div>'};
+  $('fammenu-list').innerHTML=item(rec,true)+others.map(m=>item(m,false)).join('')+
+    (others.length?'':'<div class="muted revnote">No other products in this family yet. Add them on the datasheet\'s Family card.</div>');
+  const b=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(b.right)-370,window.innerWidth-378))+'px';
+  box.style.top='0px';box.style.display='block';
+  const h=box.offsetHeight;
+  box.style.top=Math.round(b.bottom+6+h>window.innerHeight-8?Math.max(8,b.top-6-h):b.bottom+6)+'px'}
+function closeFamMenu(){$('fammenu').style.display='none'}
+document.addEventListener('click',e=>{
+  if($('fammenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#fammenu')&&!e.target.closest('.fambtn'))closeFamMenu()});
+function famAction(i,act){
+  const m=INDEX[i];if(!m)return;
+  closeFamMenu();
+  if(act==='open'){openNative(revStem(m.rel)+'.pdf');return}
+  if(m.access&&m.access!=='full'){openCS(m.rel);return}
+  revEdit(m)}
 function openRowGenMenu(rel,docType,ev){
   ev.stopPropagation();
   ROWGEN_REL=rel;ROWGEN_TYPE=docType;
@@ -20906,6 +20953,11 @@ function renderList(){
     // document and open / edit / remove one. See openRevMenu.
     const revN=(r.revisions||[]).length;
     actions+='<button class="rbtn revbtn" onclick="openRevMenu(\''+rel+'\',event)" title="Every revision of this document">Revisions'+(revN>1?' <span class=revcount>'+revN+'</span>':'')+' ▾</button>';
+    // Family (Edy, 2026-12-14): a datasheet in a family lists the family's
+    // other products. See openFamMenu.
+    if(r.family){
+      const famN=famMembers(r).length;
+      actions+='<button class="rbtn fambtn" onclick="openFamMenu(\''+rel+'\',event)" title="Every product in the '+escHtml(r.family)+' family">Family <span class=revcount>'+(famN+1)+'</span> ▾</button>'}
     const rowGenType=(r.type||'').toUpperCase();
     // Expense Report: payment status / who it was paid to (see openPaidMenu).
     const xs=(r.type==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;

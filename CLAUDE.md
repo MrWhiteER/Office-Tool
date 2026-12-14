@@ -2707,3 +2707,8 @@ saved file, keeping returned quantities by item position.
   are appended, so a value typed on another PC still shows. Never saved
   into the datasheet's own `input_history`. No PDF change, no
   `CAT_LAYOUT_VERSION` bump.
+- All Docs: a datasheet row whose sidecar has a `family` gets a
+  **Family N ▾** button (`openFamMenu`, `#fammenu`, same look as the
+  Revisions menu). It lists every product in that family (this one marked),
+  each with Open (PDF) and Edit (View for non-Full access). `/api/index`
+  adds `family` to CAT rows from the sidecar; members come from `INDEX`.
