@@ -2712,3 +2712,14 @@ saved file, keeping returned quantities by item position.
   Revisions menu). It lists every product in that family (this one marked),
   each with Open (PDF) and Edit (View for non-Full access). `/api/index`
   adds `family` to CAT rows from the sidecar; members come from `INDEX`.
+- Half-typed values (Edy, 2026-12-14, v1.1.118 showed "D, Di, Die, ...
+  Die Cast Aluminiu" in every dropdown): Custom… boxes write each keystroke
+  into the form and any re-render while typing ran `catHistCollect`, so
+  every prefix went into `input_history`. It was invisible until the family
+  sharing appended history values missing from the catalogue lists.
+  `catHistCollect` now skips the value of the focused text box
+  (`catHistTypingValue`), and `catHistPruneTyping` drops any history entry
+  that is the start of a longer entry in the same list (spaces/case
+  ignored), unless the form uses it or it's a preset/pinned. It runs on
+  every collect (own history, cleaned in the file on the next save) and on
+  the merged family history.

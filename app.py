@@ -12817,14 +12817,37 @@ function catHistAddTo(target,kind,norm){
   if(!norm||norm==='—')return;
   const a=target[kind]||(target[kind]=[]);
   if(!a.includes(norm))a.push(norm)}
-function catHistCollectInto(target,cols,specs){
+function catHistCollectInto(target,cols,specs,skip){
+  const ok=v=>!(skip&&String(v||'').trim()===skip);
   (cols||[]).forEach(c=>{
     const k=catHistKindOfCol(c);if(!k)return;
-    (c.values||[]).forEach(v=>catHistAddTo(target,k,catHistNormVal(k,v)))});
+    (c.values||[]).forEach(v=>{if(ok(v))catHistAddTo(target,k,catHistNormVal(k,v))})});
   (specs||[]).forEach(s=>{
     const key=normSpecLabel(s.label);if(!key)return;
-    (s.values||[]).forEach(v=>catHistAddTo(target,'spec:'+key,String(v||'').trim()))})}
-function catHistCollect(){catHistCollectInto(CAT_INPUT_HISTORY,CAT_ORD_COLS,CAT_SPECS)}
+    (s.values||[]).forEach(v=>{if(ok(v))catHistAddTo(target,'spec:'+key,String(v||'').trim())})})}
+// Half-typed values (Edy, 2026-12-14): Custom... boxes write every keystroke
+// into the form, and any re-render while typing used to record "D", "Di",
+// "Die"... as history. The value in the box being typed into is skipped; it
+// is recorded on the next render after the box is left.
+function catHistTypingValue(){
+  const a=document.activeElement;
+  if(!a||!(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&/^(text|search|)$/i.test(a.type||''))))return '';
+  if(!a.closest('#v-build'))return '';
+  return String(a.value||'').trim()}
+function catHistCollect(){catHistCollectInto(CAT_INPUT_HISTORY,CAT_ORD_COLS,CAT_SPECS,catHistTypingValue());catHistPruneTyping(CAT_INPUT_HISTORY)}
+// Drops keystroke leftovers already saved: an entry that is the start of a
+// longer entry in the same list (spaces and case ignored), e.g. "Die Ca"
+// next to "Die Cast Aluminium". Values the form still uses, built-in presets
+// and pinned values are kept.
+function catHistPruneTyping(h){
+  const inUse={};catHistCollectInto(inUse,CAT_ORD_COLS,CAT_SPECS);
+  Object.keys(h||{}).forEach(k=>{
+    const a=h[k];if(!Array.isArray(a)||a.length<2)return;
+    const seeds=k.startsWith('spec:')?(CAT_SPEC_HIST_SEEDS[k.slice(5)]||[]):(CAT_HIST_SEEDS[k]||[]).map(o=>catHistNormOpt(k,o));
+    const keep=(inUse[k]||[]).concat(seeds,CAT_PINNED[k]||[]);
+    const sq=a.map(v=>String(v||'').replace(/\s+/g,'').toLowerCase());
+    h[k]=a.filter((v,i)=>keep.includes(v)||!sq.some((o,j)=>j!==i&&o.length>sq[i].length&&o.startsWith(sq[i])))})
+  return h}
 // Family-shared dropdown values (Edy, 2026-12-14): when this datasheet is in a
 // family, its dropdowns also offer every value entered on the family's other
 // datasheets (their saved input_history plus what their boxes hold).
@@ -12841,7 +12864,8 @@ async function loadCatFamilyHistory(){
     if(token!==CAT_FAMILY_HIST_TOKEN)return;
     (r.members||[]).forEach(m=>{
       Object.entries(m.input_history||{}).forEach(([k,vals])=>(Array.isArray(vals)?vals:[]).forEach(v=>catHistAddTo(next,k,String(v||''))));
-      catHistCollectInto(next,m.ordering_columns,(m.specs||[]).map(s=>({label:s.label,values:String(s.value||'').split('\n')})))})}
+      catHistCollectInto(next,m.ordering_columns,(m.specs||[]).map(s=>({label:s.label,values:String(s.value||'').split('\n')})))});
+    catHistPruneTyping(next)}
   const changed=JSON.stringify(next)!==JSON.stringify(CAT_FAMILY_HISTORY);
   CAT_FAMILY_HISTORY=next;
   if(changed&&TYPE==='CAT'){renderCatOrdTable();renderCatSpecs()}}
