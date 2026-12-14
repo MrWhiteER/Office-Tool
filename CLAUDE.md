@@ -2677,3 +2677,19 @@ Editing a Sample DO via All Docs keeps it a sample: `api_generate` reads the
 old meta (`sample_carry`), renders with `data["sample"]`, refills units (the
 DO xlsx has no unit column) and `_carry_sample_meta` puts the record on the
 saved file, keeping returned quantities by item position.
+
+## Datasheet: Input Voltage shared, Venera header, multi-source Power totals (2026-12-14)
+
+- Input Voltage is a shared column like CCT/Beam Angle/Controls: entered once
+  under "Same for every row" (`isCatOrdSharedColumn`) and printed as one
+  merged cell (`merge_col_idxs` in `build_ordering_table`). The line-item
+  Product Builder treats it as a merged pick (`GPB_MERGED`).
+- The header product name prints in **Venera** (`venera_src`, any of
+  `static/fonts/venera.woff2/.otf/.ttf`; Neuropol only if no Venera file is
+  bundled). Use Venera for datasheet headers from now on.
+- A multi-source Power ("2*9W", "3x15W") prints its total in Technical
+  Specifications ("18W"). Form: `catPowerTotalText` in
+  `formatCatSpecPowerValue`. Render time: `html_engine.spec_power_totals`
+  rebuilds the Power/Wattage spec from the Ordering Table's Power column, so
+  existing datasheets get it on the bulk refresh. The Ordering Table keeps
+  "2*9W". `CAT_LAYOUT_VERSION` 15.

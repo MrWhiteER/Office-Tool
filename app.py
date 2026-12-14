@@ -13284,9 +13284,22 @@ function catSpecValueCellHtml(i,vi,s){
 // plain range ("3-25W") than as a wall of individual values. Only affects
 // the printed/collected value (collectCatData) — the input side still
 // edits each wattage as its own line/box, unchanged.
+// A multi-source Power ("2*9W", "3x15W") prints in Technical Specifications
+// as its real total ("18W", "45W") — Edy, 2026-12-14 (Sanzio-S TL). The
+// Ordering Table keeps the "2*9W" form. Mirrors html_engine.spec_power_totals.
+function catPowerTotalText(v){
+  const s=(v||'').trim();
+  const m=s.match(/^([\d.]+)\s*[x×*]\s*([\d.]+)\s*([a-z]*)$/i);
+  if(!m)return s;
+  const t=Math.round(parseFloat(m[1])*parseFloat(m[2])*100)/100;
+  return t+(m[3]||'W')}
 function formatCatSpecPowerValue(values){
-  const vals=(values||[]).map(v=>(v||'').trim()).filter(Boolean);
+  let vals=(values||[]).map(v=>(v||'').trim()).filter(Boolean);
   if(!vals.length)return '';
+  if(vals.some(v=>catPowerTotalText(v)!==v)){
+    vals=[...new Set(vals.map(catPowerTotalText))];
+    const n=v=>parseFloat((v.match(/[\d.]+/)||['0'])[0]);
+    vals.sort((a,b)=>n(a)-n(b))}
   if(vals.length<=3)return vals.join(', ');
   const nums=vals.map(v=>{const m=v.match(/[\d.]+/);return m?parseFloat(m[0]):null});
   if(nums.some(n=>n==null))return vals.join(', ');
@@ -14755,14 +14768,14 @@ function moveCatOrdField(ci,dir){
 // recomputeCatSpecialOrdColumns below), which keep their own independent
 // length driven by Finish Colors' count / Power's count respectively.
 const CAT_ORD_SPECIAL_LABELS=['Finish Options','Lumen'];
-// CCT, Beam Angle and Options print as ONE shared cell for every row (see
+// CCT, Beam Angle, Input Voltage (2026-12-14), Controls and Options print as ONE shared cell for every row (see
 // build_ordering_table's merge_col_idxs in html_engine.py), so they aren't
 // per-row data at all: they're edited once, as a plain list, in the
 // "Same for every row" section of the Crafting table instead of row by row
 // (Edy, 2026-11-19). Their values array is just that list, independent of
 // the row count, the same way Finish Options already is.
 function isCatOrdSharedColumn(label){
-  return isCatOrdCctColumn(label)||isCatOrdBeamAngleColumn(label)||isCatOrdControlsColumn(label)||isCatOrdOptionsColumn(label)}
+  return isCatOrdCctColumn(label)||isCatOrdBeamAngleColumn(label)||isCatOrdVoltageColumn(label)||isCatOrdControlsColumn(label)||isCatOrdOptionsColumn(label)}
 function catOrdLockstepCols(){
   return CAT_ORD_COLS.filter(c=>!CAT_ORD_SPECIAL_LABELS.includes((c.label||'').trim())&&!isCatOrdSharedColumn(c.label))}
 // A shared list keeps no blank gaps (left over from when these were
@@ -16335,7 +16348,7 @@ function renderCatOrdTable(){
     '<button type=button class="dspill" onclick="completeCatOrdVariant()">'+escHtml(catOrdVariantLabel(vi))+' Complete →</button>'+
   '</div>';
   tidyCatOrdSharedCols();
-  // "Same for every row": CCT / Beam Angle / Controls / Options typed once as a list,
+  // "Same for every row": CCT / Beam Angle / Input Voltage / Controls / Options typed once as a list,
   // plus Finish Options (computed from Finish Colors, shown read-only here
   // with a shortcut to edit the colors). None of these are per-row.
   const sharedCols=CAT_ORD_COLS.map((c,ci)=>({c,ci})).filter(({c})=>isCatOrdSharedColumn(c.label)||(c.label||'').trim()==='Finish Options');
@@ -18933,7 +18946,7 @@ function insertProductBuilderDescription(){
 // Angle, Controls, Finish Options, Options) apply to every row, so each gets
 // its own pick. The CODE: line follows the datasheet's own Ordering Code rules
 // (catOrdCodeOn/catOrdCodeSegment), so it reads like the code printed on the sheet.
-const GPB_MERGED=['cct','beamangle','controls','finishoptions','options'];
+const GPB_MERGED=['cct','beamangle','inputvoltage','controls','finishoptions','options'];
 function gpbIsMerged(label){return GPB_MERGED.includes(normSpecLabel(label))}
 function gpbText(v){const p=String(v||'').split('\n').map(s=>s.trim()).filter(Boolean);return p.length>1?p.slice(1).join(' '):(p[0]||'')}
 function gpbRowCount(o){return Math.max(0,...o.columns.filter(c=>!gpbIsMerged(c.label)).map(c=>c.values.length))}
@@ -22731,7 +22744,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 14  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08)
+CAT_LAYOUT_VERSION = 15  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

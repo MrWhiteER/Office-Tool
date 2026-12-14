@@ -11,6 +11,7 @@
   @font-face{font-family:'Bodoni Moda';src:url({{ bodonimoda_src }}) format('woff2');font-weight:100 900;font-display:swap}
   @font-face{font-family:'Onest';src:url({{ onest_src }}) format('woff2');font-weight:100 900;font-display:swap}
   @font-face{font-family:'Neuropol';src:url({{ neuropol_src }}) format('woff2');font-weight:100 900;font-display:swap}
+  {% if venera_src %}@font-face{font-family:'Venera';src:url({{ venera_src }});font-weight:100 900;font-display:swap}{% endif %}
   @font-face{font-family:'Gotham Black';src:url({{ gothamblack_src }}) format('woff2');font-weight:100 900;font-display:swap}
   /* Body copy font — everything except Product Name (stays Neuropol) and
      the Category label (stays 'Gotham Black', a distinct heavier face used
@@ -331,7 +332,8 @@
              color only, plain weight:700 (a no-op on this font, kept only
              for semantic correctness/in case the font file is ever
              swapped for one that does support it). -->
-        <div style="font-family:'Neuropol',sans-serif;font-weight:700;font-size:16.7px;letter-spacing:.5px;color:#ec6b2f;text-transform:uppercase;">{{ product_name }}</div>
+        <!-- Header font is Venera (Edy, 2026-12-14); Neuropol only if the Venera file is missing. -->
+        <div style="font-family:'Venera','Neuropol',sans-serif;font-weight:700;font-size:16.7px;letter-spacing:.5px;color:#ec6b2f;text-transform:uppercase;">{{ product_name }}</div>
         {% if series %}
         <div style="width:1.5px;align-self:stretch;background:#c7c7c7;"></div>
         <div style="font-family:'Gotham Black',sans-serif;font-weight:700;font-size:17px;color:#ec6b2f;white-space:nowrap;">{{ series }}</div>

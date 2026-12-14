@@ -59,8 +59,19 @@ def _font_data_uri(filename):
     if filename not in _font_cache:
         with open(os.path.join(FONTS_DIR, filename), "rb") as f:
             b64 = base64.b64encode(f.read()).decode("ascii")
-        _font_cache[filename] = f"data:font/woff2;base64,{b64}"
+        mime = {".otf": "font/otf", ".ttf": "font/ttf"}.get(os.path.splitext(filename)[1].lower(), "font/woff2")
+        _font_cache[filename] = f"data:{mime};base64,{b64}"
     return _font_cache[filename]
+
+
+def _venera_src():
+    """Venera, the datasheet header font (Edy, 2026-12-14). Whichever of
+    static/fonts/venera.woff2/.otf/.ttf is bundled; "" if none, and the
+    template then falls back to Neuropol."""
+    for ext in (".woff2", ".otf", ".ttf"):
+        if os.path.exists(os.path.join(FONTS_DIR, "venera" + ext)):
+            return _font_data_uri("venera" + ext)
+    return ""
 
 # Company masthead info — constant across every document for a brand.
 # Only Artemis is filled in for now (this design pack is Artemis-specific);
@@ -607,6 +618,7 @@ def render_pdf(template_name, context, out_path):
     context.setdefault("bodonimoda_src", _font_data_uri("bodoni-moda.woff2"))
     context.setdefault("onest_src", _font_data_uri("onest.woff2"))
     context.setdefault("neuropol_src", _font_data_uri("neuropol.woff2"))
+    context.setdefault("venera_src", _venera_src())
     context.setdefault("gothamblack_src", _font_data_uri("gotham-black.woff2"))
     context.setdefault("gothambook_src", _font_data_uri("gotham-book.woff2"))
     context.setdefault("gothambold_src", _font_data_uri("gotham-bold.woff2"))
@@ -1387,7 +1399,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
     # ones that might happen to repeat the same value on every row too)
     # keeps printing one-per-row exactly as before, per explicit scope.
     merge_col_idxs = {i for i, lbl in enumerate(labels)
-                      if _norm_spec_label(lbl) in ("cct", "beamangle", "controls", "finishoptions", "options")}
+                      if _norm_spec_label(lbl) in ("cct", "beamangle", "inputvoltage", "controls", "finishoptions", "options")}
     # Cut Out is a plain dimension spec, not a code+description pair like
     # CCT/Controls/Size/Finish Options — bolding its one and only line never
     # had anything to visually contrast against, so it's excluded here
@@ -1682,6 +1694,47 @@ def _compact_multivalue_spec_line(value):
     unit = unit_match.group().strip() if unit_match else ""
     return f"{min(nums):g}-{max(nums):g}{unit}"
 
+_MULTI_POWER_RE = re.compile(r"^([\d.]+)\s*[x\u00d7*]\s*([\d.]+)\s*([a-z]*)$", re.I)
+
+
+def power_total_text(v):
+    """ "2*9W" -> "18W" (Edy, 2026-12-14): a multi-source Power prints its
+    real total in Technical Specifications. Mirrors app.py's catPowerTotalText."""
+    s = str(v or "").strip()
+    m = _MULTI_POWER_RE.match(s)
+    if not m:
+        return s
+    total = round(float(m.group(1)) * float(m.group(2)), 2)
+    return f"{total:g}{m.group(3) or 'W'}"
+
+
+def spec_power_totals(specs, ord_cols):
+    """Technical Specifications' Power/Wattage line, rebuilt from the
+    Ordering Table's Power column when that column has multi-source values
+    ("2*9W, 2*15W, 3*9W" -> "18W, 27W, 30W"). Same compact rule as the
+    form's formatCatSpecPowerValue: 3 or fewer -> list, more -> min-max.
+    Datasheets without a multi-source Power are left exactly as saved."""
+    pcol = next((c for c in ord_cols or [] if _norm_spec_label(c.get("label", "")) == "power"), None)
+    vals = [str(v or "").strip() for v in (pcol or {}).get("values") or []]
+    vals = [v for v in vals if v]
+    if not any(power_total_text(v) != v for v in vals):
+        return specs
+    totals = []
+    for v in vals:
+        t = power_total_text(v)
+        if t not in totals:
+            totals.append(t)
+    num = lambda t: float((re.search(r"[\d.]+", t) or [0])[0] or 0)
+    totals.sort(key=num)
+    if len(totals) <= 3:
+        line = ", ".join(totals)
+    else:
+        unit = (re.search(r"[^\d.]+$", totals[0]) or [""])[0].strip() or "W"
+        line = f"{num(totals[0]):g}-{num(totals[-1]):g}{unit}"
+    return [dict(s, value=line) if _norm_spec_label(s.get("label", "")) in ("power", "wattage") else s
+            for s in specs or []]
+
+
 def voltage_order_code(full):
     """Short Input Voltage ordering code (Edy, 2026-12-04), mirrors app.py's
     voltageOrderCode: mains keeps the first two digits of its top value
@@ -1774,7 +1827,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
             "label": s.get("label", ""),
             "value": _compact_multivalue_spec_line(s.get("value", ""))
                 if _norm_spec_label(s.get("label", "")) == "luminareefficacy" else s.get("value", ""),
-        } for s in (data.get("specs") or [])],
+        } for s in spec_power_totals(data.get("specs") or [], ord_cols)],
         "note": _bold_by_request(data.get("note", "")),
         "finish_colors": [dict({"hex": c.get("hex", "#ffffff"), "label": c.get("label", "")},
                                **_finish_label_layout(c.get("label", "")))
