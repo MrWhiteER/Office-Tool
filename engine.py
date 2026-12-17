@@ -422,6 +422,10 @@ def build_markdown(doc_type, data, brand=None, badge_library=None):
             keys = sorted({k for it in items for k in it.keys() if k != "photo"})
             L += ["## Items", "", _md_table(keys, [[it.get(k, "") for k in keys] for it in items]), ""]
 
+    notes = [ln.strip() for ln in str(data.get("notes") or "").splitlines() if ln.strip()]
+    if notes and doc_type in ("QTN2", "DO"):
+        L += ["## Notes", ""] + [f"- {n}" for n in notes] + [""]
+
     return "\n".join(L).rstrip() + "\n"
 
 def markdown_path(doc_path):
@@ -1930,6 +1934,17 @@ def fill_delivery_order(data, out_path, brand=None):
         ws.cell(r, 8, _num(it.get("delivered")))      # H Delivered
         if it.get("photo"):
             _insert_photo(ws, it["photo"], r, PHOTO_COL["DO"])
+    # Notes box: the template's empty merged block right under the items
+    # (C18:I20 before the item rows were expanded).
+    notes = "\n".join(ln.rstrip() for ln in str(data.get("notes") or "").splitlines() if ln.strip())
+    if notes:
+        nr = 18 + max(0, len(items) - n_template)
+        c = ws.cell(nr, 3, "Notes:\n" + notes)
+        c.alignment = Alignment(vertical="top", wrap_text=True)
+        extra = notes.count("\n") + 2 - 3
+        if extra > 0:
+            for rr in range(nr, nr + 3):
+                ws.row_dimensions[rr].height = (ws.row_dimensions[rr].height or 15) + extra * 15 / 3
     wb.save(out_path)
     return out_path
 

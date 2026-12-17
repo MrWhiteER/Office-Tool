@@ -917,6 +917,14 @@ def load_cfg():
                                          "PARKING", "OFFICE SUPPLIES", "TRAVEL", "ACCOMMODATION", "MISCELLANEOUS"])
     c.setdefault("expense_products", ["Petrol", "Salik", "Material", "Repair"])
     c.setdefault("expense_descriptions", ["VEHICLE 36533", "CCT CHANGE", "PURCHASE FOR COMPANY"])
+    # Saved phrases for the Notes box on Quotations and Delivery Orders —
+    # one click inserts a phrase as a new line of the document's notes.
+    c.setdefault("doc_note_phrases", [
+        "Prices valid for 30 days from the quotation date.",
+        "Installation, cabling and civil works are not included.",
+        "Subject to stock availability at the time of order.",
+        "Please check all items on delivery and report any damage within 24 hours.",
+    ])
     # Per-label memory for Technical Specification VALUES (distinct from
     # cat_spec_labels, which remembers the label text itself) — keyed by
     # normalized label (see _norm_label_key) since "Body Material" and
@@ -1128,6 +1136,7 @@ MANAGED_STRING_LISTS = {
     "expense_categories": "Expense Categories",
     "expense_products": "Expense Products",
     "expense_descriptions": "Expense Descriptions",
+    "doc_note_phrases": "Saved Notes (Quotation / DO)",
 }
 # Per-label Technical Specification value memory (cat_spec_values, a dict
 # keyed by normalized label, not a flat list) is deliberately NOT in the
@@ -2897,6 +2906,22 @@ def api_expense_products_add():
         options.append(value)
         cfg["expense_products"] = options
         _log_change(cfg, "add", "expense_products", MANAGED_STRING_LISTS["expense_products"], value)
+        save_cfg(cfg)
+    return jsonify({"options": options})
+
+@app.get("/api/doc-note-phrases")
+def api_doc_note_phrases():
+    return jsonify({"options": load_cfg().get("doc_note_phrases", [])})
+
+@app.post("/api/doc-note-phrases-add")
+def api_doc_note_phrases_add():
+    value = " ".join((request.json or {}).get("value", "").split())
+    cfg = load_cfg()
+    options = cfg.get("doc_note_phrases", [])
+    if value and value not in options:
+        options.append(value)
+        cfg["doc_note_phrases"] = options
+        _log_change(cfg, "add", "doc_note_phrases", MANAGED_STRING_LISTS["doc_note_phrases"], value)
         save_cfg(cfg)
     return jsonify({"options": options})
 
@@ -7377,6 +7402,13 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 .bar h1{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:0}
 .btn{border:1px solid var(--border);background:var(--card-bg);color:var(--ink);padding:8px 14px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;transition:border-color .15s,background .15s}
 .btn:hover{border-color:var(--amber)}
+.noteschips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.notechip{display:inline-flex;align-items:center;border:1px solid var(--border);background:var(--card-bg);border-radius:14px;overflow:hidden;font-size:11.5px;font-weight:600;color:var(--ink)}
+.notechip button{border:0;background:none;color:inherit;font:inherit;padding:4px 10px;cursor:pointer}
+.notechip:hover{border-color:var(--amber)}
+.notechip .notechipx{padding:4px 8px 4px 2px;color:var(--muted)}
+.notechip .notechipx:hover,.notechip .notechipx.armed{color:#c0392b}
+button.notechip.notechipsave{padding:4px 10px;cursor:pointer;color:var(--muted);border-style:dashed}
 .btn.amber{background:var(--amber);border-color:var(--amber);color:var(--brand-dark)}.btn.amber:hover{background:var(--amber2);color:#fff}
 .btn.dark{background:var(--brand-dark);color:#fff;border-color:var(--brand-dark)}
 /* Which Align/Mask Position button matches the slot's actual current x/y
@@ -8973,6 +9005,13 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         <div class=f><label>Delivery</label><input id=po-terms-delivery oninput=schedulePreview()></div>
         <div class=f><label>Payment</label><input id=po-terms-payment oninput=schedulePreview()></div>
         <div class=f><label>Note</label><input id=po-terms-note oninput=schedulePreview()></div>
+      </div></div>
+
+      <div class="card hide" id=notes-card><div class=ch>Notes</div><div class=cb>
+        <div class=f><label>Notes <span class=muted style="text-transform:none;letter-spacing:0;font-weight:400">· printed on the document, one per line</span></label>
+          <textarea id=doc-notes rows=3 style="width:100%;resize:vertical;min-height:64px" placeholder="e.g. Prices valid for 30 days from the quotation date." oninput=schedulePreview()></textarea>
+          <div id=notes-chips class=noteschips></div>
+        </div>
       </div></div>
 
       <div style="display:flex;gap:8px">
@@ -11980,6 +12019,7 @@ const MANAGED_LISTS=[
   ['expense_categories','Expense Categories'],
   ['expense_products','Expense Products'],
   ['expense_descriptions','Expense Descriptions'],
+  ['doc_note_phrases','Saved Notes (Quotation / DO)'],
 ];
 const MANAGE_LIST_REFRESH={
   units:loadUnits,cat_spec_labels:loadCatSpecLabels,cat_series_labels:loadCatSeriesLabels,
@@ -11993,6 +12033,7 @@ const MANAGE_LIST_REFRESH={
   expense_payment_methods:loadExpPaymentMethods,
   expense_employees:loadExpEmployees,expense_categories:loadExpCategories,
   expense_products:loadExpProducts,expense_descriptions:loadExpDescriptions,
+  doc_note_phrases:loadNotePhrases,
 };
 // cat_size_index used to need a visible standing warning here — its
 // position once WAS the "D<n>" printed on generated datasheets, so
@@ -12166,6 +12207,37 @@ const VISIBLE_TYPES=['QTN2','INV','DO','PO','CAT','EXP'];
 // is about the FORM, not about Quotation-only workflow (Approved →
 // auto DO+INV, its Terms & Conditions builder), goes through this.
 function isQtnLike(t){t=t||TYPE;return t==='QTN2'||t==='PO'}
+// ---------------------------------------------------------------- Notes box (Quotation + Delivery Order)
+// Free text printed under the totals (QTN) / under the items (DO). Saved
+// phrases (doc_note_phrases, also in Settings > Manage Lists) insert as a
+// new line with one click; "Save as phrase" stores the selected text (or
+// the line the cursor is on) for next time.
+function hasDocNotes(t){t=t||TYPE;return t==='QTN2'||t==='DO'}
+let NOTE_PHRASES=[];
+async function loadNotePhrases(){try{const r=await fetch('/api/doc-note-phrases').then(r=>r.json());NOTE_PHRASES=r.options||[]}catch(e){}renderNoteChips()}
+function renderNoteChips(){
+  const box=$('notes-chips');if(!box)return;
+  box.innerHTML=NOTE_PHRASES.map((p,i)=>'<span class=notechip title="'+escHtml(p)+'"><button type=button onclick="insertNotePhrase('+i+')">+ '+escHtml(p.length>38?p.slice(0,36)+'…':p)+'</button>'+
+    '<button type=button class=notechipx onclick="removeNotePhrase('+i+',this)" title="Remove this saved phrase (click twice)">×</button></span>').join('')+
+    '<button type=button class="notechip notechipsave" onclick=saveNotePhrase() title="Save the selected text (or the line your cursor is on) as a phrase">★ Save as phrase</button>'}
+function insertNotePhrase(i){
+  const ta=$('doc-notes'),p=NOTE_PHRASES[i];if(!ta||!p)return;
+  const lines=ta.value.split('\n').map(l=>l.trim());
+  if(lines.includes(p.trim()))return;
+  ta.value=ta.value.replace(/\s+$/,'')+(ta.value.trim()?'\n':'')+p;
+  schedulePreview()}
+async function saveNotePhrase(){
+  const ta=$('doc-notes');if(!ta)return;
+  let v=ta.value.slice(ta.selectionStart,ta.selectionEnd).trim();
+  if(!v){const pos=ta.selectionStart,s=ta.value.lastIndexOf('\n',pos-1)+1,e=ta.value.indexOf('\n',pos);v=ta.value.slice(s,e<0?undefined:e).trim()}
+  if(!v){toast('Type a note first, then click in its line to save it as a phrase.');return}
+  const r=await fetch('/api/doc-note-phrases-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:v})}).then(r=>r.json());
+  NOTE_PHRASES=r.options||NOTE_PHRASES;renderNoteChips();toast('Saved as a phrase')}
+async function removeNotePhrase(i,btn){
+  // Two clicks: the first arms the × (turns red) for 3s, the second removes.
+  if(btn&&!btn.classList.contains('armed')){btn.classList.add('armed');btn.textContent='Remove?';setTimeout(()=>{if(btn.isConnected){btn.classList.remove('armed');btn.textContent='×'}},3000);return}
+  const r=await fetch('/api/settings-list-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({list_key:'doc_note_phrases',index:i})}).then(r=>r.json());
+  if(r.items){NOTE_PHRASES=r.items;renderNoteChips()}}
 // ---------------------------------------------------------------- Purchase Order "Item List" mode
 // Edy, 2026-12-04: the list sent to a supplier to prepare an order or check
 // availability. Same PO document and form, no prices; each line item gets
@@ -12247,6 +12319,7 @@ function setType(t,silent){TYPE=t;pvActivate(t);
   renderStatusSeg(t);
   $('qtn2-terms-card').classList.toggle('hide',t!=='QTN2');
   $('po-terms-card').classList.toggle('hide',t!=='PO');
+  $('notes-card').classList.toggle('hide',!hasDocNotes(t));
   applyPoModeUI();
   $('company').classList.toggle('hide',isQtnLike(t));
   $('company-rich').classList.toggle('hide',!isQtnLike(t));
@@ -12278,7 +12351,7 @@ function resetGenericDocForm(t){
   items=[{}];SELECTED_ITEMS.clear();renderItems();onCompany();nextNumber(true);resetDiscVat();
   setCompanyVal('');$('customer_attn').innerHTML='';$('customer_address').innerHTML='';
   $('customer_pobox').value='';$('customer_city').value='';setCountryValue('customer','');
-  setQtn2Status('Draft');resetTerms();resetPoTerms();
+  setQtn2Status('Draft');resetTerms();resetPoTerms();$('doc-notes').value='';
   if(t==='CAT')resetCatForm();
   if(t==='EXP')resetExpForm();
 }
@@ -17928,6 +18001,7 @@ async function runPreviewNow(){
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
   if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(hasDocNotes())data.notes=$('doc-notes').value.trim();
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
@@ -18137,6 +18211,7 @@ function collectDocData(){
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
   if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(hasDocNotes())data.notes=$('doc-notes').value.trim();
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
@@ -18510,7 +18585,8 @@ function populateGenericDocForm(doc_type,data){
     $('customer_address').innerHTML=escHtml(block).replace(/\n/g,'<br>');
     $('customer_pobox').value='';$('customer_city').value='';setCountryValue('customer','');
   }
-  if(doc_type!=='DO')restoreDiscVat(data.discount,data.vat,data.currency)}
+  if(doc_type!=='DO')restoreDiscVat(data.discount,data.vat,data.currency);
+  $('doc-notes').value=data.notes||''}
 // ---------------------------------------------------------------- multi-document Build tabs
 // One shared restore step (data blob -> live form) reused by every path
 // below — exactly the 3-way branch loadDraft() used to do inline.
@@ -21106,7 +21182,7 @@ function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'
 function bootApp(){
   loadUnits().then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadBrands();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
-  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();
+  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');
   initRichText();
   renderRichSwatches();

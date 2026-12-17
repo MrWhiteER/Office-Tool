@@ -134,6 +134,14 @@
   <div style="font-size:9px;color:#8a919b;margin-top:8px;line-height:1.5;">Quantities in PCS unless otherwise stated. Please verify goods on receipt.</div>
   {% endif %}
 
+  {% if notes %}
+  <!-- ===== NOTES (form's Notes box) ===== -->
+  <div style="margin-top:18px;page-break-inside:avoid;">
+    <div style="font-size:8px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#8a919b;margin-bottom:6px;">Notes</div>
+    <div style="border-left:3px solid #33526e;background:#f8fafb;padding:10px 14px;font-size:10px;line-height:1.7;color:#3f454d;border-radius:0 5px 5px 0;white-space:pre-line;">{{ notes }}</div>
+  </div>
+  {% endif %}
+
   <!-- ===== DELIVERED / RECEIVED ===== -->
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:34px;">
     <div style="border:1px solid #d6dbe1;border-radius:5px;padding:14px 16px;">

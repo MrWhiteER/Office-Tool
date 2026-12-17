@@ -801,6 +801,13 @@ def _render_html_to_pdf(html, out_path):
         raise
     return out_path
 
+def _clean_notes(v):
+    """The form's Notes box: free text, one note per line. Blank lines and
+    trailing spaces dropped; empty -> "" so the template prints nothing."""
+    lines = [ln.rstrip() for ln in str(v or "").replace("\r", "").split("\n")]
+    return "\n".join(ln for ln in lines if ln.strip())
+
+
 def render_quotation_pdf(data, out_path, brand=None):
     """data keys: number, rev, date, project, area, company(customer name),
     customer_attn, customer_address, status, items[{type,description,unit,
@@ -862,6 +869,7 @@ def render_quotation_pdf(data, out_path, brand=None):
         "total": f"{cur} {money(totals['total'])}",
         "amount_words": number_to_words(totals["total"], currency=cur),
         "currency": cur,
+        "notes": _html.escape(_clean_notes(data.get("notes"))),
         "terms": {
             "delivery": terms.get("delivery") or "10-12 weeks",
             "payment": terms.get("payment") or "50% advance, 50% upon delivery",
@@ -989,6 +997,7 @@ def render_delivery_order_pdf(data, out_path, brand=None):
         "sample_purpose": _html.escape(str(sample.get("purpose", "") or "")),
         "sample_notes": _html.escape(str(sample.get("notes", "") or "")),
         "sample_given_by": _html.escape(str(sample.get("given_by", "") or "")),
+        "notes": _html.escape(_clean_notes(data.get("notes"))),
     }
     return render_pdf("delivery_order.html", context, out_path)
 

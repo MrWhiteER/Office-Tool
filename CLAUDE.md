@@ -2734,3 +2734,16 @@ saved file, keeping returned quantities by item position.
   like "9 W"/"9W" merge). Custom-typed wattages are saved as "2*9W"
   (`appendCatSpecSuffix` glues W with no space). CAT_LAYOUT_VERSION 16 so
   every existing datasheet re-renders on the next release.
+
+## Notes box on Quotations and Delivery Orders (2026-12-17)
+
+QTN2 and DO forms have a "Notes" card (`#notes-card`, `#doc-notes`, shown
+by `hasDocNotes(t)`). One note per line, saved as `data.notes`. Printed as a
+NOTES box in the Terms style: QTN2 above Terms & Conditions, DO under the
+items table (both templates, `{% if notes %}`, escaped in html_engine via
+`_clean_notes`). The DO xlsx writes "Notes:" + lines into the template's
+empty merged block under the items (C18:I20, shifted by the expanded rows).
+Markdown sidecar gets a "## Notes" list. Saved phrases are the managed list
+`doc_note_phrases` (Settings > Manage Lists, "Saved Notes"): chips insert a
+phrase as a new line, "★ Save as phrase" stores the selected text or the
+cursor's line, and a chip's × removes it on a second click.
