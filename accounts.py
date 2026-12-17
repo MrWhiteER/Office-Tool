@@ -82,7 +82,7 @@ ACCOUNTS_KEY = "system/accounts.json"
 DIRTY_FLAG = os.path.join(engine.DATA_BASE, "accounts_dirty.flag")
 LOCAL_CACHE = os.path.join(engine.DATA_BASE, "accounts_cache.json")
 
-BLOCKABLE_TOOLS = ("settings", "clients", "submissions", "statement", "alldocs")
+BLOCKABLE_TOOLS = ("settings", "clients", "submissions", "statement", "conversion", "alldocs")
 # Per-document-type access, independent of and finer-grained than the
 # "alldocs" tool block above — per explicit request: "if i want for one
 # user to be able to have access to the Invoices folder in all docs i
@@ -472,6 +472,9 @@ def _public(u):
         "must_change_password": bool(u.get("must_change_password")),
         "own_only": [t for t in (u.get("own_only") or []) if t in BLOCKABLE_DOC_TYPES],
         "max_discount": _num_or_none(u.get("max_discount")),
+        # Quote to Order: whose figures this person may see besides their
+        # own (lowercase usernames; admins always see everyone)
+        "conversion_sees": sorted({str(x).strip().lower() for x in (u.get("conversion_sees") or []) if str(x).strip()}),
         "role_template": u.get("role_template") or "",
     }
 
@@ -554,7 +557,7 @@ def list_users():
 
 def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocked_doc_types=None, doc_access=None,
                 own_only=None, max_discount=None, must_change_password=None, role_template=None,
-                brand_doc_access=None):
+                brand_doc_access=None, conversion_sees=None):
     """Create or update a user. password=None on an edit keeps the
     existing hash. brand_lock: a list of brand codes (or a single bare
     string, accepted for backward compatibility — see
@@ -588,6 +591,8 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
             u.pop("brand_doc_access", None)
         u["own_only"] = own_only
         u["max_discount"] = max_discount
+        if conversion_sees is not None:
+            u["conversion_sees"] = sorted({str(x).strip().lower() for x in conversion_sees if str(x).strip()})
         u["role_template"] = (role_template or "")[:40]
         # A password set by the admin is temporary by default: the user is
         # asked for their own one at next login.

@@ -2831,3 +2831,35 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   sets `CLEAN_SIG`, and New file clears `EDITING`/`EDITING_DRAFT`.
 - The Sample DO tool is not covered: after generating it already switches
   to the tracker list, so there is no preview left to mark.
+
+## Quote to Order: conversion per person and company (2026-12-17)
+
+- Edy picked layout A (mockups in project files `conversion/`). New rail
+  entry and Menu tile **Quote to Order** (`#v-conversion`, `loadConversion`/
+  `renderConversion`). It's a table per person (or per company, using the
+  "By company" switch) with Quotations, Quoted, **LPO Received** (Edy's
+  name for the column), Completed, % and a bar. Click a row to see its
+  companies (or people), then click again to see the quotations. Period
+  filter (month/quarter/year/all, by quotation date) and a company filter.
+- `GET /api/conversion` → `_conversion_rows(brand)`: one row per QTN2
+  (latest revision via `_rev_group_key`), value = items after discount,
+  **before VAT** (`_net_value`), converted to AED with `FX_TO_AED` (USD
+  3.6725; override per code in admin rules `fx_to_aed`). Person = the
+  quotation's `generated_by` (earliest revision that has one). Legacy
+  Excel QTNs aren't counted (no author).
+- State: `meta.order` (`.meta.json`, newest `at` across all revisions) set
+  from All Docs' **Order ▾** button on QTN2 rows (`openOrderMenu`,
+  `POST /api/doc-order-status`: quoted/ordered/completed/lost + LPO number
+  + order value in the quotation's currency; needs Add new, and your own
+  quotation unless you have Full). It's uploaded to R2 like exp_status
+  (`order_history` makes the size change for the sync). With no mark, QTN2
+  status **Approved** counts as ordered at the quotation value. A Tax
+  Invoice xlsx whose Order Number (`qtn_number`, J5) is the quotation number
+  makes it Completed at the invoiced net value (`_inv_link`, cached by
+  mtime). Lost is never auto-completed.
+- Access: tool key `conversion` in `BLOCKABLE_TOOLS` ("Can open Quote to
+  Order" in People). Admins see everyone. Anyone else sees their own figures
+  plus the people ticked under "Quote to Order: whose figures they can see"
+  in People (`conversion_sees`, lowercase usernames on the account, synced
+  into the session like max_discount). Quotations are also filtered by
+  own_only.

@@ -91,6 +91,7 @@ _TOOL_PREFIXES = {
     "submissions": ("/api/submissions-delete", "/api/submissions-link-scanned-do", "/api/submissions-build-submittal",
                      "/submission-lpo", "/submission-submittal", "/api/browse-scanned-do", "/open-scanned-do"),
     "statement": ("/api/finance",),
+    "conversion": ("/api/conversion",),
     "alldocs": ("/api/alldocs-clone", "/api/alldocs-delete", "/api/alldocs-move"),
 }
 
@@ -231,7 +232,7 @@ def _sync_session_perms():
     if session.get("must_change_password") != pub["must_change_password"]:
         session["must_change_password"] = pub["must_change_password"]
     lock_before = session.get("brand_lock") or []
-    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access", "brand_doc_access", "own_only", "max_discount"):
+    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access", "brand_doc_access", "own_only", "max_discount", "conversion_sees"):
         if session.get(k) != pub[k]:
             session[k] = pub[k]
     # Newly locked out of the brand this PC is on: move to an allowed one,
@@ -261,6 +262,7 @@ def _establish_session(u, remember=True, how="password"):
     session["brand_doc_access"] = u.get("brand_doc_access") or {}
     session["own_only"] = u.get("own_only") or []
     session["max_discount"] = u.get("max_discount")
+    session["conversion_sees"] = u.get("conversion_sees") or []
     session["session_epoch"] = int(u.get("session_epoch") or 0)
     session["must_change_password"] = bool(u.get("must_change_password"))
     audit.log("login", u["username"], how=how)
@@ -579,9 +581,10 @@ def api_accounts_save():
                                   own_only=data.get("own_only"), max_discount=data.get("max_discount"),
                                   must_change_password=data.get("must_change_password", True),
                                   role_template=data.get("role_template"),
-                                  brand_doc_access=data.get("brand_doc_access"))
+                                  brand_doc_access=data.get("brand_doc_access"),
+                                  conversion_sees=data.get("conversion_sees"))
         changes = []
-        for k in ("role", "brand_lock", "blocked_tools", "own_only", "max_discount", "role_template"):
+        for k in ("role", "brand_lock", "blocked_tools", "own_only", "max_discount", "conversion_sees", "role_template"):
             if not before or before.get(k) != u.get(k):
                 changes.append(f"{k}: {before.get(k) if before else '-'} -> {u.get(k)}")
         for b, row in (u.get("brand_doc_access") or {}).items():
@@ -4670,6 +4673,10 @@ def api_index():
                 # QTN2 — the legacy xlsx pipeline has no such concept at all.
                 if sc.get("status"):
                     r["status"] = sc["status"]
+                if r.get("type", "").upper() == "QTN2":
+                    # Quote to Order: prefill for the Order menu's value box
+                    r["net_value"] = _net_value(sc.get("items"), sc.get("discount"))
+                    r["currency"] = html_engine.doc_currency(sc)
                 if sc.get("po_mode") in ("list", "item_list"):
                     r["po_mode"] = "list"
                 # Datasheet family (All Docs "Family" button lists the others).
@@ -4688,6 +4695,9 @@ def api_index():
             # Expense Report status (see /api/doc-exp-status).
             if meta.get("exp_status"):
                 r["exp_status"] = meta["exp_status"]
+            # Quotation order state (see /api/doc-order-status).
+            if isinstance(meta.get("order"), dict):
+                r["order"] = meta["order"]
             # Sample DO (see Samples): status for the SAMPLE pill.
             if meta.get("sample"):
                 r["sample"] = meta["sample"].get("status") or "out"
@@ -7979,6 +7989,32 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .xs-paid{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
 .xs-onhold{--xs:var(--muted);--xs-bg:var(--seg-bg);--xs-line:var(--line)}
 .xs-rejected{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
+.os-quoted{--xs:var(--muted);--xs-bg:var(--seg-bg);--xs-line:var(--line)}
+.os-ordered{--xs:var(--amber2);--xs-bg:var(--tint);--xs-line:var(--amber)}
+.os-completed{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
+.os-lost{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
+.rbtn.orderbtn.on{background:var(--xs-bg);color:var(--xs);border-color:var(--xs-line)}
+#v-conversion{--cv-o:var(--amber);--cv-c:var(--success)}
+.cvhead{display:flex;align-items:flex-end;margin-bottom:14px}
+.cvbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.cvcardhead{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:13px 16px;border-bottom:1px solid var(--line)}
+.cvlegend{display:flex;gap:14px;text-transform:none;letter-spacing:0;font-weight:600}
+.cvlegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.cvtable{width:100%;border-collapse:collapse}
+.cvtable th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);text-align:right;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:700;white-space:nowrap}
+.cvtable td{padding:11px 14px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cvtable th:first-child,.cvtable td:first-child{text-align:left;white-space:normal}
+.cvtable tr.cvtop{cursor:pointer}.cvtable tr.cvtop:hover td{background:var(--tint)}
+.cvtable tr.cvsub td{background:var(--seg-bg);font-size:13px}.cvtable tr.cvsub td:first-child{padding-left:46px}
+.cvtable tr.cvsub.cvq td{font-size:12px}.cvtable tr.cvsub.cvq td:first-child{padding-left:66px}
+.cvtable tr.cvtot td{font-weight:700;background:var(--seg-bg)}
+.cvav{display:inline-flex;width:26px;height:26px;border-radius:50%;background:var(--amber);color:#fff;font-weight:700;font-size:12px;align-items:center;justify-content:center;margin-right:9px;vertical-align:middle}
+.cvcaret{display:inline-block;width:14px;color:var(--muted);font-size:11px}
+.cvpct{display:inline-block;min-width:44px;text-align:center;font-size:11.5px;font-weight:700;padding:2px 7px;border-radius:20px;margin-left:6px}
+.cvpct.o{background:var(--tint);color:var(--amber2)}.cvpct.c{background:var(--success-bg);color:var(--success)}
+.cvmini{display:flex;height:8px;border-radius:5px;background:var(--line);overflow:hidden;width:150px;margin-left:auto}
+.cvmini span{display:block;height:100%}
+.cvstate{white-space:nowrap;font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 8px;background:var(--xs-bg);color:var(--xs);box-shadow:0 0 0 1px var(--xs-line)}
 .list .row.expst{position:relative}
 .list .row.expst::before{content:"";position:absolute;top:0;left:0;width:0;height:0;border-top:22px solid var(--xs);border-right:22px solid transparent;pointer-events:none}
 .list .row.expst:not(.selected){box-shadow:inset 3px 0 0 var(--xs)}
@@ -8544,6 +8580,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
    <button class=nav id=n-submissions onclick="view('submissions')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span class=navlabel>Submissions</span></button>
    <button class=nav id=n-samples onclick="view('samples')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg><span class=navlabel>Samples</span></button>
    <button class=nav id=n-statement onclick="view('statement')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><line x1=12 y1=20 x2=12 y2=10 /><line x1=18 y1=20 x2=18 y2=4 /><line x1=6 y1=20 x2=6 y2=16 /></svg><span class=navlabel>Statement</span></button>
+   <button class=nav id=n-conversion onclick="view('conversion')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 4h18l-7 8.5V19l-4 2v-8.5Z"/></svg><span class=navlabel>Quote to Order</span></button>
    <div style="flex:1"></div>
    <button class=nav id=n-clients onclick="view('clients')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class=navlabel>Clients</span></button>
    <button class=nav id=n-cloudmanager onclick="view('cloudmanager')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M17.5 19a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.5-2A5 5 0 0 0 6 18h11.5Z"/></svg><span class=navlabel>Cloud Manager</span></button>
@@ -8637,6 +8674,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <button class=launchertile id=t-submissions onclick="launcherGo('submissions')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span>Submissions</span></button>
       <button class=launchertile id=t-samples onclick="launcherGo('samples')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg></span><span>Samples</span></button>
       <button class=launchertile id=t-statement onclick="launcherGo('statement')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><line x1=12 y1=20 x2=12 y2=10 /><line x1=18 y1=20 x2=18 y2=4 /><line x1=6 y1=20 x2=6 y2=16 /></svg></span><span>Statement</span></button>
+      <button class=launchertile id=t-conversion onclick="launcherGo('conversion')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 4h18l-7 8.5V19l-4 2v-8.5Z"/></svg></span><span>Quote to Order</span></button>
       <button class=launchertile id=t-clients onclick="launcherGo('clients')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span>Clients</span></button>
       <button class=launchertile id=t-trash onclick="launcherGo('trash')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1=10 y1=11 x2=10 y2=17 /><line x1=14 y1=11 x2=14 y2=17 /></svg></span><span>Recycle Bin</span></button>
     </div>
@@ -9434,6 +9472,21 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
   </div>
 
   <!-- STATEMENT OF ACCOUNT -->
+  <div id=v-conversion class=hide style="padding:20px;max-width:1180px;margin:0 auto">
+    <div class=cvhead><div><h2 style="margin:0 0 4px;font-size:20px">Quote to Order</h2>
+      <div class=muted style="font-size:12.5px" id=cv-sub>How much of what each person quoted came back with an LPO, and how much was completed.</div></div></div>
+    <div class=cvbar>
+      <div class=seg id=cv-period><button data-p=month onclick="cvSet('period','month')">This month</button><button data-p=quarter onclick="cvSet('period','quarter')">Quarter</button><button data-p=year onclick="cvSet('period','year')">This year</button><button data-p=all onclick="cvSet('period','all')">All time</button></div>
+      <select id=cv-company onchange="cvSet('company',this.value)" style="width:auto;min-width:200px"></select>
+      <div class=seg id=cv-mode><button data-m=person onclick="cvSet('mode','person')">By person</button><button data-m=company onclick="cvSet('mode','company')">By company</button></div>
+      <span class=muted id=cv-note style="margin-left:auto;font-size:12px"></span>
+    </div>
+    <div class=card style="padding:0;overflow:hidden">
+      <div class=cvcardhead><span id=cv-cardtitle>Per person</span><span class=cvlegend><span><i style="background:var(--cv-o)"></i>LPO Received</span><span><i style="background:var(--cv-c)"></i>Completed</span></span></div>
+      <div id=cv-body><div class=muted style="padding:16px">Loading…</div></div>
+    </div>
+    <div class=muted style="font-size:12px;margin-top:8px">Counts every Quotation made in the app (latest revision only), before VAT. A Quotation counts as LPO Received when it's marked Ordered in All Docs (Order ▾) or its status is Approved. It counts as Completed when it's marked Completed or a Tax Invoice has its number in "Order Number". Old Excel quotations aren't counted, because they don't record who made them.</div>
+  </div>
   <div id=v-statement class=hide style="padding:20px;max-width:1100px;margin:0 auto">
     <div style="display:flex;justify-content:flex-end;margin:0 0 10px">
       <button type=button class=btn id=stmt-reveal-btn onclick=toggleStatementReveal() title="Figures stay blurred until you reveal them, and blur again the moment you look away">
@@ -9859,6 +9912,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
             <div class=pplqh>Untick a page they shouldn't open.</div>
             <div id=user-blocked-tools></div>
             <div class=pplrow2 style="margin-top:10px">
+              <div class=f style="grid-column:1/-1"><label>Quote to Order: whose figures they can see besides their own <a href="#" style="margin-left:6px" onclick="event.preventDefault();cvSeesAll()">tick all</a></label><div id=user-cvsees style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px"></div></div>
               <div class=f><label>Max discount without your approval (%)</label><input id=user-maxdisc type=number min=0 max=100 step=0.5 placeholder="No limit" oninput="renderUserSummary()"></div>
               <div class=f><label>Copy settings from</label>
                 <div style="display:flex;gap:6px"><select id=user-template onchange="applyRoleTemplate(this.value)" style="flex:1"></select>
@@ -10204,6 +10258,20 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <div id=paid-info class=muted style="font-size:11px;margin-bottom:8px"></div>
     <button class="btn dark" style="width:100%" onclick="saveExpStatus()">Save Status</button>
     <button id=paid-clear class=btn style="width:100%;margin-top:6px" onclick="saveExpStatus('')">Clear Status (Unpaid)</button>
+  </div>
+</div>
+<div class=clientpicker id=ordermenu style="width:300px">
+  <div style="padding:2px">
+    <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px" id=om-title>Order status</label>
+    <div class=xsopts id=om-opts></div>
+    <div id=om-lpo-wrap>
+      <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px">LPO number</label>
+      <input id=om-lpo type=text style="width:100%;box-sizing:border-box;margin-bottom:8px" placeholder="e.g. LTTR-PO-00241-1" onkeydown="if(event.key==='Enter'){event.preventDefault();saveOrderStatus()}else if(event.key==='Escape')closeOrderMenu()">
+      <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px" id=om-value-label>Order value</label>
+      <input id=om-value type=text inputmode=decimal style="width:100%;box-sizing:border-box;margin-bottom:8px" onkeydown="if(event.key==='Enter'){event.preventDefault();saveOrderStatus()}else if(event.key==='Escape')closeOrderMenu()">
+    </div>
+    <div id=om-info class=muted style="font-size:11px;margin-bottom:8px"></div>
+    <button class="btn dark" style="width:100%" onclick="saveOrderStatus()">Save</button>
   </div>
 </div>
 <div class=clientpicker id=revmenu style="width:370px">
@@ -11148,8 +11216,8 @@ function view(v){
   if(v!=='statement')stmtSetRevealed(false);
   const isDoc=DOC_VIEW_LIST.includes(v);
   if(isDoc)startDraftAutosaveLoop();else stopDraftAutosaveLoop();
-  $('v-menu').classList.toggle('hide',v!='menu');$('v-build').classList.toggle('hide',!isDoc);$('v-all').classList.toggle('hide',v!='all');$('v-clients').classList.toggle('hide',v!='clients');$('v-cloudmanager').classList.toggle('hide',v!='cloudmanager');$('v-trash').classList.toggle('hide',v!='trash');$('v-settings').classList.toggle('hide',v!='settings');$('v-submissions').classList.toggle('hide',v!='submissions');$('v-samples').classList.toggle('hide',v!='samples');$('v-statement').classList.toggle('hide',v!='statement');$('v-fullcatalog').classList.toggle('hide',v!='fullcatalog');$('v-scanner').classList.toggle('hide',v!='scanner');
-  $('n-launcher').classList.toggle('on',v=='menu');$('n-all').classList.toggle('on',v=='all');$('n-clients').classList.toggle('on',v=='clients');$('n-cloudmanager').classList.toggle('on',v=='cloudmanager');$('n-trash').classList.toggle('on',v=='trash');$('n-settings').classList.toggle('on',v=='settings');$('n-submissions').classList.toggle('on',v=='submissions');$('n-samples').classList.toggle('on',v=='samples');$('n-statement').classList.toggle('on',v=='statement');$('n-fullcatalog').classList.toggle('on',v=='fullcatalog');
+  $('v-menu').classList.toggle('hide',v!='menu');$('v-build').classList.toggle('hide',!isDoc);$('v-all').classList.toggle('hide',v!='all');$('v-clients').classList.toggle('hide',v!='clients');$('v-cloudmanager').classList.toggle('hide',v!='cloudmanager');$('v-trash').classList.toggle('hide',v!='trash');$('v-settings').classList.toggle('hide',v!='settings');$('v-submissions').classList.toggle('hide',v!='submissions');$('v-samples').classList.toggle('hide',v!='samples');$('v-statement').classList.toggle('hide',v!='statement');$('v-conversion').classList.toggle('hide',v!='conversion');$('v-fullcatalog').classList.toggle('hide',v!='fullcatalog');$('v-scanner').classList.toggle('hide',v!='scanner');
+  $('n-launcher').classList.toggle('on',v=='menu');$('n-all').classList.toggle('on',v=='all');$('n-clients').classList.toggle('on',v=='clients');$('n-cloudmanager').classList.toggle('on',v=='cloudmanager');$('n-trash').classList.toggle('on',v=='trash');$('n-settings').classList.toggle('on',v=='settings');$('n-submissions').classList.toggle('on',v=='submissions');$('n-samples').classList.toggle('on',v=='samples');$('n-statement').classList.toggle('on',v=='statement');$('n-conversion').classList.toggle('on',v=='conversion');$('n-fullcatalog').classList.toggle('on',v=='fullcatalog');
   // Update/Admin Tools buttons: only make sense while looking at Settings
   // (Admin Tools opens Settings' own admin sub-page; Update Center is
   // reachable from the same corner) — see bar-admin-update-group.
@@ -11160,7 +11228,7 @@ function view(v){
   // open to print right now (EDITING) vs. an unsaved in-progress draft.
   $('bar-print-btn').style.display=isDoc?'':'none';
   DOC_VIEW_LIST.forEach(dv=>$('n-'+dv).classList.toggle('on',v===dv));
-  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement')loadStatement();if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
+  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement')loadStatement();if(v=='conversion'){$('title').textContent='Quote to Order';loadConversion()}if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
 // The one way to open a document screen — every rail button and Menu tile
 // goes through here. Only resets the form when actually switching type, so
 // clicking the nav item you're already on never wipes work in progress
@@ -20381,6 +20449,111 @@ async function doBuildSubmittal(){
   if(r.error){alert(r.error);return}
   closeBuildSubmittal();await loadSubmissions();toast('Submittal built')}
 
+// ---------------------------------------------------------------- Quote to Order (conversion per person / company)
+// Edy, 2026-12-17. Rows come from /api/conversion (one per Quotation, latest
+// revision, AED before VAT). Grouping and filtering happen here.
+const ORDER_STATES=[['quoted','Quoted','No order yet'],['ordered','Ordered','Client sent an LPO'],['completed','Completed','Delivered and invoiced'],['lost','Lost','Client went elsewhere']];
+const ORDER_LABEL=Object.fromEntries(ORDER_STATES.map(([k,l])=>[k,l]));
+let ORDER_REL='',OM_PICK='';
+function renderOmOpts(){
+  $('om-opts').innerHTML=ORDER_STATES.map(([k,l,d])=>'<button type=button class="xsopt os-'+k+(OM_PICK===k?' on':'')+'" onclick="pickOm(\''+k+'\')"><span class=xsdot></span>'+l+'<small>'+d+'</small></button>').join('');
+  $('om-lpo-wrap').classList.toggle('hide',!['ordered','completed'].includes(OM_PICK))}
+function pickOm(k){OM_PICK=k;renderOmOpts();if(k==='ordered'&&!$('om-lpo').value)$('om-lpo').focus()}
+function openOrderMenu(rel,ev){
+  ev.stopPropagation();ORDER_REL=rel;
+  const rec=INDEX.find(x=>x.rel===rel)||{},cur=rec.order;
+  const box=$('ordermenu'),r=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(r.left),window.innerWidth-316))+'px';
+  box.style.top=Math.max(8,Math.min(Math.round(r.bottom)+6,window.innerHeight-430))+'px';
+  box.style.display='block';
+  $('om-title').textContent='Quotation '+(rec.number||'')+' · order status';
+  $('om-lpo').value=(cur&&cur.lpo_number)||'';
+  const curr=rec.currency||'AED';
+  $('om-value-label').textContent='Order value ('+curr+', before VAT)';
+  const v=cur&&cur.value!=null?cur.value:rec.net_value;
+  $('om-value').value=v!=null&&v!==''?Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
+  $('om-info').textContent=cur?('Set to '+(ORDER_LABEL[cur.status]||cur.status)+' by '+(cur.by||'?')+' on '+(cur.at||'').slice(0,10)):'';
+  OM_PICK=cur?cur.status:'ordered';renderOmOpts()}
+function closeOrderMenu(){$('ordermenu').style.display='none'}
+document.addEventListener('click',e=>{
+  if($('ordermenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#ordermenu')&&!e.target.closest('.orderbtn'))closeOrderMenu()});
+async function saveOrderStatus(){
+  if(!OM_PICK){toast('Pick a status first.');return}
+  const withLpo=['ordered','completed'].includes(OM_PICK);
+  const body={rel:ORDER_REL,status:OM_PICK,lpo_number:withLpo?$('om-lpo').value.trim():'',value:withLpo?$('om-value').value.trim():''};
+  const r=await fetch('/api/doc-order-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not save.');return}
+  closeOrderMenu();
+  const rec=INDEX.find(x=>x.rel===ORDER_REL);if(rec)rec.order=r.order;
+  renderList();toast('Marked '+ORDER_LABEL[OM_PICK])}
+
+let CV_ROWS=[],CV={period:'year',company:'',mode:'person'},CV_OPEN=new Set(),CV_ALL=true;
+async function loadConversion(){
+  $('cv-body').innerHTML='<div class=muted style="padding:16px">Loading…</div>';
+  const r=await fetch('/api/conversion').then(r=>r.json()).catch(e=>({error:e.message}));
+  if(r.error){$('cv-body').innerHTML='<div class=muted style="padding:16px">'+escHtml(r.error)+'</div>';return}
+  CV_ROWS=r.rows||[];CV_ALL=!!r.all_people;
+  $('cv-note').textContent='In AED · USD at '+(r.usd_rate||3.6725)+' · before VAT · latest revision only';
+  $('cv-sub').textContent=CV_ALL?'How much of what each person quoted came back with an LPO, and how much was completed.':'How much of what you quoted came back with an LPO, and how much was completed.';
+  renderConversion()}
+function cvSet(k,v){CV[k]=v;CV_OPEN.clear();renderConversion()}
+function cvToggle(key){CV_OPEN.has(key)?CV_OPEN.delete(key):CV_OPEN.add(key);renderConversion()}
+function cvPeriodStart(){
+  const d=new Date(),y=d.getFullYear(),m=d.getMonth(),pad=n=>String(n).padStart(2,'0');
+  if(CV.period==='month')return y+'-'+pad(m+1)+'-01';
+  if(CV.period==='quarter')return y+'-'+pad(Math.floor(m/3)*3+1)+'-01';
+  if(CV.period==='year')return y+'-01-01';
+  return ''}
+function cvCompanyKey(c){return String(c||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim()}
+function cvSum(rows){return rows.reduce((s,r)=>{s.n++;s.q+=r.quoted_aed;s.o+=r.ordered_aed;s.c+=r.completed_aed;return s},{n:0,q:0,o:0,c:0})}
+function cvMoney(n){return 'AED '+Math.round(n).toLocaleString('en-US')}
+function cvPct(a,b){return b?Math.round(a/b*100)+'%':'—'}
+function cvCells(t,count){
+  const ow=t.q?Math.min(100,t.o/t.q*100):0,cw=t.q?Math.min(ow,t.c/t.q*100):0;
+  return '<td>'+(count?t.n:'')+'</td><td>'+cvMoney(t.q)+'</td>'+
+    '<td>'+cvMoney(t.o)+'<span class="cvpct o">'+cvPct(t.o,t.q)+'</span></td>'+
+    '<td>'+cvMoney(t.c)+'<span class="cvpct c">'+cvPct(t.c,t.q)+'</span></td>'+
+    '<td style="width:170px"><div class=cvmini><span style="width:'+cw+'%;background:var(--cv-c)"></span><span style="width:'+(ow-cw)+'%;background:var(--cv-o)"></span></div></td>'}
+function cvGroup(rows,keyFn,labelFn){
+  const m=new Map();rows.forEach(r=>{const k=keyFn(r);if(!m.has(k))m.set(k,{label:labelFn(r),rows:[]});m.get(k).rows.push(r)});
+  return [...m.entries()].map(([k,g])=>({key:k,label:g.label,rows:g.rows,t:cvSum(g.rows)})).sort((a,b)=>b.t.q-a.t.q)}
+function cvQuoteRows(rows){
+  return rows.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(r=>{
+    const how=r.how==='invoice'?' · INV '+escHtml(r.invoices.join(', ')):r.how==='approved'?' · status Approved':(r.lpo_number?' · LPO '+escHtml(r.lpo_number):'');
+    return '<tr class="cvsub cvq"><td><a href="#" onclick="event.preventDefault();cvOpenQuote(\''+escHtml(r.rel)+'\')">QTN '+escHtml(r.number)+(r.rev?' R'+r.rev:'')+'</a> <span class=muted>'+escHtml(r.date)+(r.project?' · '+escHtml(r.project):'')+'</span> <span class="cvstate os-'+r.state+'">'+ORDER_LABEL[r.state]+how+'</span>'+
+      (r.currency!=='AED'?' <span class=muted>('+escHtml(r.currency)+' '+Number(r.value).toLocaleString('en-US')+')</span>':'')+'</td>'+
+      cvCells({n:1,q:r.quoted_aed,o:r.ordered_aed,c:r.completed_aed},false)+'</tr>'}).join('')}
+function cvOpenQuote(rel){view('all');setTimeout(()=>{const inp=$('search');const rec=CV_ROWS.find(x=>x.rel===rel);if(inp&&rec){inp.value=rec.number;inp.dispatchEvent(new Event('input'))}},400)}
+function renderConversion(){
+  document.querySelectorAll('#cv-period button').forEach(b=>b.classList.toggle('on',b.dataset.p===CV.period));
+  document.querySelectorAll('#cv-mode button').forEach(b=>b.classList.toggle('on',b.dataset.m===CV.mode));
+  $('cv-mode').classList.toggle('hide',!CV_ALL);
+  if(!CV_ALL)CV.mode='person';
+  const start=cvPeriodStart();
+  const inPeriod=CV_ROWS.filter(r=>!start||(r.date||'')>=start);
+  const comps=cvGroup(inPeriod,r=>cvCompanyKey(r.company),r=>r.company);
+  if(CV.company&&!comps.some(c=>c.key===CV.company))comps.unshift({key:CV.company,label:(CV_ROWS.find(r=>cvCompanyKey(r.company)===CV.company)||{}).company||CV.company,rows:[],t:cvSum([])});
+  $('cv-company').innerHTML='<option value="">All companies</option>'+comps.slice().sort((a,b)=>a.label.localeCompare(b.label)).map(c=>'<option value="'+escHtml(c.key)+'"'+(c.key===CV.company?' selected':'')+'>'+escHtml(c.label)+'</option>').join('');
+  const rows=inPeriod.filter(r=>!CV.company||cvCompanyKey(r.company)===CV.company);
+  if(!rows.length){$('cv-body').innerHTML='<div class=muted style="padding:16px">No quotations in this period yet.</div>';return}
+  const byPerson=CV.mode==='person';
+  $('cv-cardtitle').textContent=byPerson?'Per person':'Per company';
+  const outer=byPerson?cvGroup(rows,r=>(r.by||'?').toLowerCase(),r=>r.by||'Unknown'):cvGroup(rows,r=>cvCompanyKey(r.company),r=>r.company);
+  let h='<table class=cvtable><tr><th>'+(byPerson?'Person':'Company')+'</th><th>Quotations</th><th>Quoted</th><th>LPO Received</th><th>Completed</th><th></th></tr>';
+  outer.forEach(g=>{
+    const open=CV_OPEN.has(g.key);
+    h+='<tr class=cvtop onclick="cvToggle(\''+escHtml(g.key).replace(/'/g,"\\'")+'\')"><td><span class=cvcaret>'+(open?'▾':'▸')+'</span>'+
+      (byPerson?'<span class=cvav>'+escHtml((g.label||'?').charAt(0).toUpperCase())+'</span>':'')+'<b>'+escHtml(g.label)+'</b></td>'+cvCells(g.t,true)+'</tr>';
+    if(!open)return;
+    const inner=byPerson?cvGroup(g.rows,r=>cvCompanyKey(r.company),r=>r.company):cvGroup(g.rows,r=>(r.by||'?').toLowerCase(),r=>r.by||'Unknown');
+    inner.forEach(s=>{
+      const sk=g.key+'|'+s.key,sopen=CV_OPEN.has(sk);
+      h+='<tr class="cvsub cvtop" onclick="cvToggle(\''+escHtml(sk).replace(/'/g,"\\'")+'\')"><td><span class=cvcaret>'+(sopen?'▾':'▸')+'</span>'+escHtml(s.label)+'</td>'+cvCells(s.t,true)+'</tr>';
+      if(sopen)h+=cvQuoteRows(s.rows)})});
+  if(outer.length>1||!CV_ALL)h+='<tr class=cvtot><td>'+(CV_ALL?(byPerson?'Everyone':'All companies'):'Total')+'</td>'+cvCells(cvSum(rows),true)+'</tr>';
+  $('cv-body').innerHTML=h+'</table>'}
+
 // ---------------------------------------------------------------- Statement of Account
 // Deliberately only ever populated from today forward (see finance ledger
 // backend comment) — there's no reliable payment history for the
@@ -21362,6 +21535,10 @@ function renderList(){
     const xs=(r.type==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;
     if(rowGenType==='EXP'&&rowFull)
       actions+='<button class="rbtn xsbtn'+(xs?' on xs-'+xs.status:'')+'" onclick="openPaidMenu(\''+rel+'\',event)" title="Set the payment status">'+(xs?escHtml(xs.label)+' ▾':'Set Status ▾')+'</button>';
+    // Quotation: order status for Quote to Order (see openOrderMenu).
+    if(rowGenType==='QTN2'&&r.ext==='pdf'&&r.parsed&&docAccessLevel('QTN2')!=='view'){
+      const os=r.order&&ORDER_LABEL[r.order.status]?r.order:null;
+      actions+='<button class="rbtn orderbtn'+(os?' on os-'+os.status:'')+'" onclick="openOrderMenu(\''+rel+'\',event)" title="Did this quotation come back as an order?">'+(os?escHtml(ORDER_LABEL[os.status])+(os.lpo_number?' · '+escHtml(os.lpo_number):'')+' ▾':'Order ▾')+'</button>'}
     if(ROW_GEN_OPTIONS[rowGenType])
       actions+='<button class="rbtn qtngenbtn" onclick="openRowGenMenu(\''+rel+'\',\''+rowGenType+'\',event)" title="Generate the next document in this chain">Generate ▾</button>';
     // Download — per explicit request: cloud is the default home for
@@ -21528,7 +21705,7 @@ function applyAccessRestrictions(live){
   // Blocked tools: hide the corresponding rail nav button. Server-side
   // enforcement (app.py's before_request) is what actually matters —
   // this is just so a restricted user isn't shown a button that 403s.
-  const navByTool={settings:['n-settings','t-settings','t-settings-title'],clients:['n-clients','t-clients'],submissions:['n-submissions','t-submissions','t-scanner'],statement:['n-statement','t-statement'],alldocs:['n-all','t-all']};
+  const navByTool={settings:['n-settings','t-settings','t-settings-title'],clients:['n-clients','t-clients'],submissions:['n-submissions','t-submissions','t-scanner'],statement:['n-statement','t-statement'],conversion:['n-conversion','t-conversion'],alldocs:['n-all','t-all']};
   Object.entries(navByTool).forEach(([tool,ids])=>ids.forEach(id=>{
     const el=$(id);if(el)el.classList.toggle('hide',BLOCKED_TOOLS.includes(tool))}));
   applyDocAccessUI();
@@ -21574,7 +21751,7 @@ async function checkAccessChanged(){
   applyAccessRestrictions(true);
   if(lockChanged){const before=BRAND;await loadBrands();if(BRAND!==before){pvInvalidateAll();loadClients()}}
   // Move off a screen this user just lost.
-  const shown=['all','clients','settings','submissions','statement'].find(v=>!$('v-'+v).classList.contains('hide'));
+  const shown=['all','clients','settings','submissions','statement','conversion'].find(v=>!$('v-'+v).classList.contains('hide'));
   if(shown&&BLOCKED_TOOLS.includes(shown==='all'?'alldocs':shown))view('menu');
   else if(!$('v-build').classList.contains('hide')&&!EDIT_MODE&&!canMakeDoc(TYPE))view('menu');
   else if(shown==='all')loadIndex();
@@ -21755,7 +21932,15 @@ async function changeOwnPassword(btn){
 
 // ---- Admin: Users & Access (Settings) ----
 let USERS_LIST=[],USERS_BLOCKABLE=[],USERS_BRANDS=[],EDITING_USERNAME=null;
-const TOOL_LABEL={settings:'Settings',clients:'Clients',submissions:'Submissions',statement:'Statement',alldocs:'All Docs'};
+let USER_CVSEES=new Set(),CVSEES_FOR='';
+function renderCvSees(forUser){
+  CVSEES_FOR=(forUser||'').toLowerCase();
+  const others=USERS_LIST.map(u=>u.username).filter(n=>n.toLowerCase()!==CVSEES_FOR);
+  $('user-cvsees').innerHTML=others.length?others.map(n=>{const k=n.toLowerCase();
+    return '<label style="display:flex;gap:5px;align-items:center;cursor:pointer;font-weight:500;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink);margin:0"><input type=checkbox style="width:auto"'+(USER_CVSEES.has(k)?' checked':'')+
+      ' onchange="this.checked?USER_CVSEES.add(\''+escHtml(k)+'\'):USER_CVSEES.delete(\''+escHtml(k)+'\');renderUserSummary()"> '+escHtml(n)+'</label>'}).join(''):'<span class=muted>No other people yet.</span>'}
+function cvSeesAll(){USERS_LIST.forEach(u=>{const k=u.username.toLowerCase();if(k!==CVSEES_FOR)USER_CVSEES.add(k)});renderCvSees(CVSEES_FOR);renderUserSummary()}
+const TOOL_LABEL={settings:'Settings',clients:'Clients',submissions:'Submissions',statement:'Statement',conversion:'Quote to Order',alldocs:'All Docs'};
 const DOCTYPE_LABEL={QTN2:'Quotations',INV:'Tax Invoices',DO:'Delivery Orders',PO:'Purchase Orders',CAT:'Sololuce Datasheets',EXP:'Expense Reports',PI:'Proforma Invoices',RV:'Payment Receipts',CN:'Credit Notes'};
 let USERS_BLOCKABLE_DOCTYPES=[];
 // ---- People grid (Edy, 2026-12-17, Admin Tools option C): one access
@@ -21833,6 +22018,7 @@ function renderUserSummary(){
   const blocked=[...((PERM_GROUPS.tools||{}).selected||[])];
   if(blocked.length)s+=' Can\'t open '+list(blocked.map(t=>escHtml(TOOL_LABEL[t]||t)))+'.';
   const md=($('user-maxdisc')||{}).value;if(md!==''&&md!==undefined)s+=' Needs your approval above '+escHtml(md)+'% discount.';
+  if(!blocked.includes('conversion')&&$('user-role').value!=='admin')s+=USER_CVSEES.size?' In Quote to Order also sees '+list([...USER_CVSEES].map(escHtml))+'.':' In Quote to Order sees only their own figures.';
   el.innerHTML=s}
 // ---- Drag-and-drop two-zone permission pickers (brand lock / blocked
 // tools / blocked doc types) — per explicit request: "make it small
@@ -21945,6 +22131,7 @@ function editUser(username){
   USER_OWN_ONLY=new Set(u.own_only||[]);
   setUserGrid(u.brand_doc_access||null);
   $('user-maxdisc').value=(u.max_discount===null||u.max_discount===undefined)?'':u.max_discount;
+  USER_CVSEES=new Set(u.conversion_sees||[]);renderCvSees(u.username);
   renderRoleTemplateSelect(u.role_template||'');
   $('user-save-btn').textContent='Save '+u.username;
   renderUserRoleFields();renderUserActions();renderUsersList()}
@@ -21957,7 +22144,7 @@ function resetUserForm(){
   permSetSelected('tools',[]);
   USER_OWN_ONLY=new Set();
   setUserGrid(null);
-  $('user-maxdisc').value='';$('user-mustchange').checked=true;
+  $('user-maxdisc').value='';USER_CVSEES=new Set();renderCvSees('');$('user-mustchange').checked=true;
   renderRoleTemplateSelect('');
   $('user-save-btn').textContent='Add person';
   renderUserRoleFields();renderUserActions();if($('users-list'))renderUsersList()}
@@ -21974,6 +22161,7 @@ async function saveUserForm(){
     blocked_doc_types:Object.keys(docAccess).filter(t=>docAccess[t]==='none'),
     own_only:[...USER_OWN_ONLY].filter(t=>docAccess[t]!=='none'),
     max_discount:$('user-maxdisc').value===''?null:Number($('user-maxdisc').value),
+    conversion_sees:[...USER_CVSEES],
     must_change_password:$('user-mustchange').checked,
     role_template:$('user-template').value||null};
   const r=await fetch('/api/accounts-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
@@ -23133,6 +23321,208 @@ def api_admin_pcs():
         return jsonify({"pcs": pc_health.list_pcs()})
     except Exception as e:
         return jsonify({"error": f"Couldn't read PC status: {e}"}), 502
+
+# ---- Quote to Order (Edy, 2026-12-17): per person, how much of what they
+# quoted came back as an order (LPO) and how much was completed, per client
+# company and overall. Only app-made Quotations (QTN2) count: legacy Excel
+# quotations don't record who made them. A quotation's order state lives in
+# its .meta.json under "order" (synced to R2 like exp_status), set from All
+# Docs' "Order" button. A QTN2 whose status is Approved counts as ordered at
+# the quotation value until someone marks it. A Tax Invoice whose "Order
+# Number" (qtn_number) is the quotation's number marks it Completed by
+# itself, at the invoiced value. Amounts are before VAT, in AED.
+ORDER_STATES = {"quoted": "Quoted", "ordered": "Ordered", "completed": "Completed", "lost": "Lost"}
+FX_TO_AED = {"AED": 1.0, "USD": 3.6725, "SAR": 0.9793, "QAR": 1.0089, "EUR": 3.85, "GBP": 4.6, "INR": 0.043, "CNY": 0.51}
+_INV_LINK_CACHE = {}   # path -> (mtime, {qtn, value, currency, number})
+
+def _fx_to_aed(cur):
+    rates = dict(FX_TO_AED)
+    try:
+        rates.update({k.upper(): float(v) for k, v in (load_admin_rules().get("fx_to_aed") or {}).items()})
+    except Exception:
+        pass
+    return rates.get((cur or "AED").upper(), 1.0)
+
+def _num_key(n):
+    d = re.sub(r"[^0-9]", "", str(n or ""))
+    return d.lstrip("0") or ("0" if d else "")
+
+def _net_value(items, discount):
+    """Value before VAT, after discount."""
+    t = html_engine.compute_totals(items or [], discount, {"enabled": False})
+    return round(t["total"], 2)
+
+def _inv_link(path):
+    """Order Number + net value of one app-made Tax Invoice xlsx (cached by mtime)."""
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return None
+    hit = _INV_LINK_CACHE.get(path)
+    if hit and hit[0] == mt:
+        return hit[1]
+    out = None
+    try:
+        from openpyxl import load_workbook
+        ws = load_workbook(path, read_only=True, data_only=True).active
+        cells = engine.HEADER_CELLS["INV"]
+        qtn = ws[cells["qtn_number"]].value
+        items = []
+        cols = dict(engine.ITEM_COLS["INV"])
+        for row in ws.iter_rows(min_row=engine.ITEM_START["INV"], max_row=engine.ITEM_START["INV"] + 400, values_only=True):
+            desc = row[cols["description"] - 1] if len(row) >= cols["description"] else None
+            if desc is None or not str(desc).strip():
+                break
+            items.append({"qty": row[cols["qty"] - 1], "price": row[cols["price"] - 1]})
+        summ = engine.read_summary_block(path, "INV") or {}
+        out = {"qtn": _num_key(qtn), "value": _net_value(items, summ.get("discount")),
+               "currency": (summ.get("currency") or "AED").upper()}
+    except Exception:
+        out = None
+    _INV_LINK_CACHE[path] = (mt, out)
+    return out
+
+def _conversion_rows(brand):
+    """One row per Quotation (latest revision), with its order state."""
+    qfolder = folder_for("QTN2", brand=brand)
+    groups = {}
+    if qfolder and os.path.isdir(qfolder):
+        for r in engine.scan_all(qfolder):
+            if (r.get("type") or "").upper() != "QTN2" or r.get("ext") != "pdf" or not r.get("parsed"):
+                continue
+            if r.get("brand") and r["brand"] != brand:
+                continue
+            groups.setdefault(_rev_group_key(r), []).append(r)
+    # Tax Invoices that name a quotation in "Order Number"
+    inv_by_qtn = {}
+    ifolder = folder_for("INV", brand=brand)
+    if ifolder and os.path.isdir(ifolder):
+        for r in engine.scan_all(ifolder):
+            if (r.get("type") or "").upper() != "INV" or r.get("ext") != "xlsx" or not r.get("parsed"):
+                continue
+            if r.get("brand") and r["brand"] != brand:
+                continue
+            link = _inv_link(r["path"])
+            if link and link["qtn"]:
+                key = (_num_key(r.get("number")), r.get("company_label", ""))
+                inv_by_qtn.setdefault(link["qtn"], {})
+                # one entry per invoice (its newest revision wins)
+                prev = inv_by_qtn[link["qtn"]].get(key)
+                if not prev or int(r.get("rev") or 0) >= prev["rev"]:
+                    inv_by_qtn[link["qtn"]][key] = {"rev": int(r.get("rev") or 0), "number": r.get("number"),
+                                                    "value_aed": link["value"] * _fx_to_aed(link["currency"])}
+    rows = []
+    for g in groups.values():
+        g.sort(key=lambda r: int(r.get("rev") or 0), reverse=True)
+        top = g[0]
+        if not own_doc_ok("QTN2", top["path"]):
+            continue
+        sc = engine.read_sidecar(top["path"])
+        cur = html_engine.doc_currency(sc)
+        value = _net_value(sc.get("items"), sc.get("discount"))
+        rate = _fx_to_aed(cur)
+        metas = [_read_doc_meta(r["path"]) for r in g]
+        by = next((m.get("generated_by") for m in reversed(metas) if m.get("generated_by")), "") or ""
+        orders = [m["order"] for m in metas if isinstance(m.get("order"), dict)]
+        order = max(orders, key=lambda o: o.get("at") or "") if orders else None
+        company = re.sub(r"<[^>]*>", " ", sc.get("company") or "")
+        company = re.sub(r"\s+", " ", company).strip() or top.get("company_label") or ""
+        invs = list((inv_by_qtn.get(_num_key(top.get("number"))) or {}).values())
+        state, how = "quoted", ""
+        ordered = completed = 0.0
+        if order and order.get("status") in ORDER_STATES:
+            state, how = order["status"], "marked"
+        elif (sc.get("status") or "") == "Approved":
+            state, how = "ordered", "approved"
+        order_val = value
+        if order and order.get("value") not in (None, ""):
+            try:
+                order_val = float(order["value"])
+                if order.get("currency") and order["currency"] != cur:
+                    order_val = order_val * _fx_to_aed(order["currency"]) / rate
+            except (TypeError, ValueError):
+                pass
+        had_order = state in ("ordered", "completed")
+        if invs and state != "lost":
+            state, how = "completed", "invoice"
+        if state == "ordered":
+            ordered = order_val * rate
+        elif state == "completed":
+            completed = sum(i["value_aed"] for i in invs) if invs else order_val * rate
+            ordered = max(order_val * rate if had_order else 0, completed)
+        rows.append({
+            "rel": os.path.relpath(top["path"], qfolder).replace(os.sep, "/"),
+            "number": top.get("number"), "rev": int(top.get("rev") or 0), "date": top.get("date") or "",
+            "company": company, "project": top.get("project_label") or "", "by": by,
+            "currency": cur, "value": value, "quoted_aed": round(value * rate, 2),
+            "ordered_aed": round(ordered, 2), "completed_aed": round(completed, 2),
+            "state": state, "how": how, "status": sc.get("status") or "",
+            "lpo_number": (order or {}).get("lpo_number", ""),
+            "invoices": [i["number"] for i in invs],
+        })
+    return rows
+
+@app.get("/api/conversion")
+def api_conversion():
+    """Quote to Order report rows for the brand this PC is on. Admins see
+    everyone; anyone else sees only the quotations they made."""
+    brand = current_brand()
+    if not doc_access_ok("QTN2", "view", brand):
+        return jsonify({"error": "You don't have access to Quotations."}), 403
+    rows = _conversion_rows(brand)
+    see_all = session.get("role") == "admin"
+    if not see_all:
+        allowed = {(session.get("user") or "").lower()} | set(session.get("conversion_sees") or [])
+        rows = [r for r in rows if (r.get("by") or "").lower() in allowed]
+        see_all = len(allowed) > 1
+    return jsonify({"rows": rows, "brand": brand, "all_people": see_all,
+                    "usd_rate": _fx_to_aed("USD")})
+
+@app.post("/api/doc-order-status")
+def api_doc_order_status():
+    """Mark a Quotation Quoted / Ordered (LPO number + value) / Completed /
+    Lost. Stored in its .meta.json under "order" and uploaded to R2 so
+    every PC sees it."""
+    data = request.json or {}
+    rel = data.get("rel", "")
+    folder, path = resolve_rel(rel, need="create")
+    if not path:
+        return jsonify({"ok": False, "error": _missing_msg(rel)}), 404
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    if (rec.get("type") or "").upper() != "QTN2":
+        return jsonify({"ok": False, "error": "Only Quotations have an order status."}), 400
+    meta = _read_doc_meta(path)
+    if session.get("role") != "admin" and not doc_access_ok("QTN2", "full") and \
+            (meta.get("generated_by") or "").lower() != (session.get("user") or "").lower():
+        return jsonify({"ok": False, "error": "You can only mark your own quotations."}), 403
+    status = (data.get("status") or "").strip().lower()
+    if status not in ORDER_STATES:
+        return jsonify({"ok": False, "error": "Unknown order status."}), 400
+    entry = {"status": status, "by": session.get("user", ""), "at": datetime.datetime.now().isoformat()}
+    lpo = (data.get("lpo_number") or "").strip()
+    if lpo:
+        entry["lpo_number"] = lpo[:80]
+    val = str(data.get("value") or "").replace(",", "").strip()
+    if val:
+        try:
+            entry["value"] = round(float(val), 2)
+        except ValueError:
+            return jsonify({"ok": False, "error": "Order value must be a number."}), 400
+        entry["currency"] = html_engine.doc_currency(engine.read_sidecar(path))
+    note = (data.get("note") or "").strip()
+    if note:
+        entry["note"] = note[:300]
+    meta["order"] = entry
+    # history makes every change alter the file size, which the size-based
+    # document sync needs to pick it up on other PCs
+    meta.setdefault("order_history", []).append(entry)
+    meta["order_history"] = meta["order_history"][-30:]
+    _write_doc_meta(path, meta)
+    parts = os.path.normpath(folder).split(os.sep)
+    uploaded = True
+    if len(parts) >= 2:
+        uploaded = _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
+    return jsonify({"ok": True, "order": entry, "uploaded": bool(uploaded)})
 
 # ---- Dashboard
 def _scan_brand_docs(brand=None):
