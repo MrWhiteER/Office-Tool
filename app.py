@@ -8014,6 +8014,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .cvpct.o{background:var(--tint);color:var(--amber2)}.cvpct.c{background:var(--success-bg);color:var(--success)}
 .cvmini{display:flex;height:8px;border-radius:5px;background:var(--line);overflow:hidden;width:150px;margin-left:auto}
 .cvmini span{display:block;height:100%}
+.cvqline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cvqlink{color:var(--ink);font-weight:600;text-decoration:none}.cvqlink:hover{color:var(--amber2);text-decoration:underline}
+.cvqsub{color:var(--muted);font-size:11.5px;margin-top:3px;line-height:1.35}
 .cvstate{white-space:nowrap;font-size:10.5px;font-weight:700;border-radius:20px;padding:2px 8px;background:var(--xs-bg);color:var(--xs);box-shadow:0 0 0 1px var(--xs-line)}
 .list .row.expst{position:relative}
 .list .row.expst::before{content:"";position:absolute;top:0;left:0;width:0;height:0;border-top:22px solid var(--xs);border-right:22px solid transparent;pointer-events:none}
@@ -20520,9 +20523,10 @@ function cvGroup(rows,keyFn,labelFn){
   return [...m.entries()].map(([k,g])=>({key:k,label:g.label,rows:g.rows,t:cvSum(g.rows)})).sort((a,b)=>b.t.q-a.t.q)}
 function cvQuoteRows(rows){
   return rows.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(r=>{
-    const how=r.how==='invoice'?' · INV '+escHtml(r.invoices.join(', ')):r.how==='approved'?' · status Approved':(r.lpo_number?' · LPO '+escHtml(r.lpo_number):'');
-    return '<tr class="cvsub cvq"><td><a href="#" onclick="event.preventDefault();cvOpenQuote(\''+escHtml(r.rel)+'\')">QTN '+escHtml(r.number)+(r.rev?' R'+r.rev:'')+'</a> <span class=muted>'+escHtml(r.date)+(r.project?' · '+escHtml(r.project):'')+'</span> <span class="cvstate os-'+r.state+'">'+ORDER_LABEL[r.state]+how+'</span>'+
-      (r.currency!=='AED'?' <span class=muted>('+escHtml(r.currency)+' '+Number(r.value).toLocaleString('en-US')+')</span>':'')+'</td>'+
+    const how=r.how==='invoice'?'INV '+escHtml(r.invoices.join(', ')):r.how==='approved'?'status Approved':(r.lpo_number?'LPO '+escHtml(r.lpo_number):'');
+    const sub=[escHtml(r.date),r.project?escHtml(r.project):'',how,r.currency!=='AED'?escHtml(r.currency)+' '+Number(r.value).toLocaleString('en-US'):''].filter(Boolean).join(' · ');
+    return '<tr class="cvsub cvq"><td><div class=cvqline><a href="#" class=cvqlink onclick="event.preventDefault();cvOpenQuote(\''+escHtml(r.rel)+'\')">QTN '+escHtml(r.number)+(r.rev?' R'+r.rev:'')+'</a>'+
+      '<span class="cvstate os-'+r.state+'">'+ORDER_LABEL[r.state]+'</span></div><div class=cvqsub>'+sub+'</div></td>'+
       cvCells({n:1,q:r.quoted_aed,o:r.ordered_aed,c:r.completed_aed},false)+'</tr>'}).join('')}
 function cvOpenQuote(rel){view('all');setTimeout(()=>{const inp=$('search');const rec=CV_ROWS.find(x=>x.rel===rel);if(inp&&rec){inp.value=rec.number;inp.dispatchEvent(new Event('input'))}},400)}
 function renderConversion(){
