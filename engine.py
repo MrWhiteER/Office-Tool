@@ -133,7 +133,7 @@ def build_filename(doc_type, number, rev, company, project, date_iso, brand=None
     num = str(number).strip()
     if num.isdigit():
         num = num.zfill(4)
-    rev_token = f"R{re.sub('[^0-9]', '', str(rev)) or '0'}"
+    rev_token = f"R{int(re.sub('[^0-9]', '', str(rev)) or '0')}"  # "00" -> R0, never R00
     prefix = f"{brand.upper()}_" if brand else ""
     return (f"{prefix}{doc_type.upper()}_{num}_{rev_token}_"
             f"{_slug(company)}_{_slug(project)}_{date_iso}.{ext}")

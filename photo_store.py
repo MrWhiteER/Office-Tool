@@ -683,6 +683,7 @@ def sync_down_documents(local_base_folder, on_progress=None):
         bucket = _bucket()
         downloaded = 0
         token = None
+        seen = set()
         while True:
             kwargs = {"Bucket": bucket, "Prefix": DOCUMENTS_PREFIX}
             if token:
@@ -693,6 +694,7 @@ def sync_down_documents(local_base_folder, on_progress=None):
                 rest = key[len(DOCUMENTS_PREFIX):]
                 if not rest:
                     continue
+                seen.add(rest)
                 dest = os.path.join(local_base_folder, *rest.split("/"))
                 if os.path.isfile(dest) and os.path.getsize(dest) == obj["Size"]:
                     continue
@@ -704,9 +706,57 @@ def sync_down_documents(local_base_folder, on_progress=None):
             if not resp.get("IsTruncated"):
                 break
             token = resp.get("NextContinuationToken")
-        return {"ok": True, "downloaded": downloaded}
+        removed = _drop_cloud_deleted(local_base_folder, seen)
+        return {"ok": True, "downloaded": downloaded, "removed": removed}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+# Files another PC deleted or renamed in the cloud (an edit that changes the
+# date in the file name deletes the old name) used to stay on every other PC
+# forever: sync only ever downloaded. Edy, 2026-12-17: QTN 30763 showed R0,
+# R0, R1, R1, R2, R2 on one PC while the cloud had each Rev once.
+# _synced_keys.json remembers which cloud keys this PC has seen. A local file
+# whose key was seen before and is now gone from a COMPLETE listing was
+# deleted in the cloud, so it is moved to _cloud_deleted/<day>/ (kept, not
+# erased). Files never seen in the cloud (made here, upload still pending)
+# are left alone. Safety: nothing is moved when the listing is empty, or
+# when more than a quarter of the known keys vanish at once.
+SYNCED_KEYS_NAME = "_synced_keys.json"
+CLOUD_DELETED_DIR = "_cloud_deleted"
+
+def _drop_cloud_deleted(local_base_folder, seen):
+    path = os.path.join(local_base_folder, SYNCED_KEYS_NAME)
+    try:
+        with open(path, encoding="utf-8") as f:
+            known = set(json.load(f))
+    except (OSError, ValueError):
+        known = set()
+    gone = known - seen
+    removed = 0
+    if seen and gone and len(gone) <= max(5, len(known) // 4):
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d")
+        for rest in sorted(gone):
+            src = os.path.join(local_base_folder, *rest.split("/"))
+            if not os.path.isfile(src):
+                continue
+            dest = os.path.join(local_base_folder, CLOUD_DELETED_DIR, stamp, *rest.split("/"))
+            try:
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                os.replace(src, dest)
+                removed += 1
+            except OSError:
+                pass
+    elif gone:
+        seen = seen | gone   # not safe this time: remember them, decide next sync
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(sorted(seen), f)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+    return removed
 
 
 def sync_down(local_folder, on_progress=None):

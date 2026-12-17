@@ -2959,3 +2959,16 @@ Edy picked option A (mockups in project files `create-next/`).
 - A linked invoice counts for that quotation in `_job_index` (its
   `linked_qtn` beats the Order Number), so Sales Performance and the job
   tracker follow manual attachments too.
+
+## Sync removes cloud-deleted files; Rev "00" is R0 (2026-12-17)
+
+- Old copies piled up on other PCs (Edy's PC showed QTN 30763 as R0, R0,
+  R1, R1, R2, R2 while R2 holds each Rev once): an edit that changes the
+  date in the file name deletes the old name in R2, but
+  `sync_down_documents` only ever downloaded. Now `_drop_cloud_deleted`
+  remembers seen keys in `cloud_documents/_synced_keys.json`; a local file
+  whose key was seen before and is gone from a full listing is moved to
+  `cloud_documents/_cloud_deleted/<day>/` (kept, not erased). Never-seen
+  local files are left alone; nothing moves on an empty listing or when
+  more than a quarter of known keys vanish at once.
+- `build_filename` writes Rev as an integer, so a typed "00" saves as R0.
