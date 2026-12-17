@@ -8583,7 +8583,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
    <button class=nav id=n-submissions onclick="view('submissions')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span class=navlabel>Submissions</span></button>
    <button class=nav id=n-samples onclick="view('samples')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg><span class=navlabel>Samples</span></button>
    <button class=nav id=n-statement onclick="view('statement')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><line x1=12 y1=20 x2=12 y2=10 /><line x1=18 y1=20 x2=18 y2=4 /><line x1=6 y1=20 x2=6 y2=16 /></svg><span class=navlabel>Statement</span></button>
-   <button class=nav id=n-conversion onclick="view('conversion')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 4h18l-7 8.5V19l-4 2v-8.5Z"/></svg><span class=navlabel>Quote to Order</span></button>
+   <button class=nav id=n-conversion onclick="view('conversion')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg><span class=navlabel>Sales Performance</span></button>
    <div style="flex:1"></div>
    <button class=nav id=n-clients onclick="view('clients')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg><span class=navlabel>Clients</span></button>
    <button class=nav id=n-cloudmanager onclick="view('cloudmanager')"><svg class=navicon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M17.5 19a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.5-2A5 5 0 0 0 6 18h11.5Z"/></svg><span class=navlabel>Cloud Manager</span></button>
@@ -8677,7 +8677,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <button class=launchertile id=t-submissions onclick="launcherGo('submissions')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span>Submissions</span></button>
       <button class=launchertile id=t-samples onclick="launcherGo('samples')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></svg></span><span>Samples</span></button>
       <button class=launchertile id=t-statement onclick="launcherGo('statement')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><line x1=12 y1=20 x2=12 y2=10 /><line x1=18 y1=20 x2=18 y2=4 /><line x1=6 y1=20 x2=6 y2=16 /></svg></span><span>Statement</span></button>
-      <button class=launchertile id=t-conversion onclick="launcherGo('conversion')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 4h18l-7 8.5V19l-4 2v-8.5Z"/></svg></span><span>Quote to Order</span></button>
+      <button class=launchertile id=t-conversion onclick="launcherGo('conversion')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg></span><span>Sales Performance</span></button>
       <button class=launchertile id=t-clients onclick="launcherGo('clients')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg></span><span>Clients</span></button>
       <button class=launchertile id=t-trash onclick="launcherGo('trash')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1=10 y1=11 x2=10 y2=17 /><line x1=14 y1=11 x2=14 y2=17 /></svg></span><span>Recycle Bin</span></button>
     </div>
@@ -9476,8 +9476,8 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
 
   <!-- STATEMENT OF ACCOUNT -->
   <div id=v-conversion class=hide style="padding:20px;max-width:1180px;margin:0 auto">
-    <div class=cvhead><div><h2 style="margin:0 0 4px;font-size:20px">Quote to Order</h2>
-      <div class=muted style="font-size:12.5px" id=cv-sub>How much of what each person quoted came back with an LPO, and how much was completed.</div></div></div>
+    <div class=cvhead><div><h2 style="margin:0 0 4px;font-size:20px">Sales Performance</h2>
+      <div class=muted style="font-size:12.5px" id=cv-sub>Quote conversion per salesperson: what was quoted, how much came back with an LPO, and how much was completed.</div></div></div>
     <div class=cvbar>
       <div class=seg id=cv-period><button data-p=month onclick="cvSet('period','month')">This month</button><button data-p=quarter onclick="cvSet('period','quarter')">Quarter</button><button data-p=year onclick="cvSet('period','year')">This year</button><button data-p=all onclick="cvSet('period','all')">All time</button></div>
       <select id=cv-company onchange="cvSet('company',this.value)" style="width:auto;min-width:200px"></select>
@@ -9915,7 +9915,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
             <div class=pplqh>Untick a page they shouldn't open.</div>
             <div id=user-blocked-tools></div>
             <div class=pplrow2 style="margin-top:10px">
-              <div class=f style="grid-column:1/-1"><label>Quote to Order: whose figures they can see besides their own <a href="#" style="margin-left:6px" onclick="event.preventDefault();cvSeesAll()">tick all</a></label><div id=user-cvsees style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px"></div></div>
+              <div class=f style="grid-column:1/-1"><label>Sales Performance: whose figures they can see besides their own <a href="#" style="margin-left:6px" onclick="event.preventDefault();cvSeesAll()">tick all</a></label><div id=user-cvsees style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px"></div></div>
               <div class=f><label>Max discount without your approval (%)</label><input id=user-maxdisc type=number min=0 max=100 step=0.5 placeholder="No limit" oninput="renderUserSummary()"></div>
               <div class=f><label>Copy settings from</label>
                 <div style="display:flex;gap:6px"><select id=user-template onchange="applyRoleTemplate(this.value)" style="flex:1"></select>
@@ -11231,7 +11231,7 @@ function view(v){
   // open to print right now (EDITING) vs. an unsaved in-progress draft.
   $('bar-print-btn').style.display=isDoc?'':'none';
   DOC_VIEW_LIST.forEach(dv=>$('n-'+dv).classList.toggle('on',v===dv));
-  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement')loadStatement();if(v=='conversion'){$('title').textContent='Quote to Order';loadConversion()}if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
+  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement')loadStatement();if(v=='conversion'){$('title').textContent='Sales Performance';loadConversion()}if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
 // The one way to open a document screen — every rail button and Menu tile
 // goes through here. Only resets the form when actually switching type, so
 // clicking the nav item you're already on never wipes work in progress
@@ -20498,7 +20498,7 @@ async function loadConversion(){
   if(r.error){$('cv-body').innerHTML='<div class=muted style="padding:16px">'+escHtml(r.error)+'</div>';return}
   CV_ROWS=r.rows||[];CV_ALL=!!r.all_people;
   $('cv-note').textContent='In AED · USD at '+(r.usd_rate||3.6725)+' · before VAT · latest revision only';
-  $('cv-sub').textContent=CV_ALL?'How much of what each person quoted came back with an LPO, and how much was completed.':'How much of what you quoted came back with an LPO, and how much was completed.';
+  $('cv-sub').textContent=CV_ALL?'Quote conversion per salesperson: what was quoted, how much came back with an LPO, and how much was completed.':'Your quote conversion: what you quoted, how much came back with an LPO, and how much was completed.';
   renderConversion()}
 function cvSet(k,v){CV[k]=v;CV_OPEN.clear();renderConversion()}
 function cvToggle(key){CV_OPEN.has(key)?CV_OPEN.delete(key):CV_OPEN.add(key);renderConversion()}
@@ -21944,7 +21944,7 @@ function renderCvSees(forUser){
     return '<label style="display:flex;gap:5px;align-items:center;cursor:pointer;font-weight:500;text-transform:none;letter-spacing:0;font-size:13px;color:var(--ink);margin:0"><input type=checkbox style="width:auto"'+(USER_CVSEES.has(k)?' checked':'')+
       ' onchange="this.checked?USER_CVSEES.add(\''+escHtml(k)+'\'):USER_CVSEES.delete(\''+escHtml(k)+'\');renderUserSummary()"> '+escHtml(n)+'</label>'}).join(''):'<span class=muted>No other people yet.</span>'}
 function cvSeesAll(){USERS_LIST.forEach(u=>{const k=u.username.toLowerCase();if(k!==CVSEES_FOR)USER_CVSEES.add(k)});renderCvSees(CVSEES_FOR);renderUserSummary()}
-const TOOL_LABEL={settings:'Settings',clients:'Clients',submissions:'Submissions',statement:'Statement',conversion:'Quote to Order',alldocs:'All Docs'};
+const TOOL_LABEL={settings:'Settings',clients:'Clients',submissions:'Submissions',statement:'Statement',conversion:'Sales Performance',alldocs:'All Docs'};
 const DOCTYPE_LABEL={QTN2:'Quotations',INV:'Tax Invoices',DO:'Delivery Orders',PO:'Purchase Orders',CAT:'Sololuce Datasheets',EXP:'Expense Reports',PI:'Proforma Invoices',RV:'Payment Receipts',CN:'Credit Notes'};
 let USERS_BLOCKABLE_DOCTYPES=[];
 // ---- People grid (Edy, 2026-12-17, Admin Tools option C): one access
@@ -22022,7 +22022,7 @@ function renderUserSummary(){
   const blocked=[...((PERM_GROUPS.tools||{}).selected||[])];
   if(blocked.length)s+=' Can\'t open '+list(blocked.map(t=>escHtml(TOOL_LABEL[t]||t)))+'.';
   const md=($('user-maxdisc')||{}).value;if(md!==''&&md!==undefined)s+=' Needs your approval above '+escHtml(md)+'% discount.';
-  if(!blocked.includes('conversion')&&$('user-role').value!=='admin')s+=USER_CVSEES.size?' In Quote to Order also sees '+list([...USER_CVSEES].map(escHtml))+'.':' In Quote to Order sees only their own figures.';
+  if(!blocked.includes('conversion')&&$('user-role').value!=='admin')s+=USER_CVSEES.size?' In Sales Performance also sees '+list([...USER_CVSEES].map(escHtml))+'.':' In Sales Performance sees only their own figures.';
   el.innerHTML=s}
 // ---- Drag-and-drop two-zone permission pickers (brand lock / blocked
 // tools / blocked doc types) — per explicit request: "make it small

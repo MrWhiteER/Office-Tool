@@ -2832,10 +2832,14 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
 - The Sample DO tool is not covered: after generating it already switches
   to the tracker list, so there is no preview left to mark.
 
-## Quote to Order: conversion per person and company (2026-12-17)
+## Sales Performance (was "Quote to Order"): conversion per person and company (2026-12-17)
+
+- Renamed on Edy's request the same day: page/rail/tile/People label say
+  **Sales Performance**, icon is a trending-up line (was a funnel). The
+  internal key stays `conversion` (`#v-conversion`, `/api/conversion`).
 
 - Edy picked layout A (mockups in project files `conversion/`). New rail
-  entry and Menu tile **Quote to Order** (`#v-conversion`, `loadConversion`/
+  entry and Menu tile **Sales Performance** (`#v-conversion`, `loadConversion`/
   `renderConversion`). It's a table per person (or per company, using the
   "By company" switch) with Quotations, Quoted, **LPO Received** (Edy's
   name for the column), Completed, % and a bar. Click a row to see its
@@ -2859,7 +2863,7 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   mtime). Lost is never auto-completed.
 - Access: tool key `conversion` in `BLOCKABLE_TOOLS` ("Can open Quote to
   Order" in People). Admins see everyone. Anyone else sees their own figures
-  plus the people ticked under "Quote to Order: whose figures they can see"
+  plus the people ticked under "Sales Performance: whose figures they can see"
   in People (`conversion_sees`, lowercase usernames on the account, synced
   into the session like max_discount). Quotations are also filtered by
   own_only.
