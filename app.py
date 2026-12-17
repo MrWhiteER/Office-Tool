@@ -18894,6 +18894,18 @@ async function openNative(rel){
   const r=await fetch('/open-file?name='+encodeURIComponent(rel)).then(r=>r.json());
   if(!r.ok)toast(r.error||'Could not open that file.')}
 
+// Download ▾ on an All Docs row with more than one file: pick PDF / Excel / Word.
+let DL_FILES=[];
+function openDlMenu(rel,ev){
+  const r=INDEX.find(x=>x.rel===rel);if(!r)return;
+  const f=r.formats||[],base=revStem(r.rel);
+  DL_FILES=[];
+  if(f.includes('pdf'))DL_FILES.push(['PDF',base+'.pdf']);
+  if(f.includes('xlsx'))DL_FILES.push(['Excel',base+'.xlsx']);
+  if(f.includes('docx')||f.includes('doc'))DL_FILES.push(['Word',base+'.'+(f.includes('docx')?'docx':'doc')]);
+  const b=ev.currentTarget.getBoundingClientRect();
+  showCtxMenu({preventDefault(){},stopPropagation(){ev.stopPropagation()},clientX:b.left,clientY:b.bottom+4},
+    DL_FILES.map((x,i)=>'<div class=cpitem style="cursor:pointer" onclick="closeCtxMenu();downloadDocFromAllDocs(DL_FILES['+i+'][1])"><span class=cpname>⬇ '+x[0]+'</span></div>').join(''))}
 async function downloadDocFromAllDocs(rel){
   toast('Choose where to save…');
   const r=await fetch('/api/doc-download',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -21012,7 +21024,15 @@ function renderList(){
     // this is the one deliberate way a copy lands somewhere visible on
     // this PC. Records who/when (see /api/doc-download) — the small
     // badge below surfaces that same history right in the row.
-    actions+='<button class=rbtn onclick="event.stopPropagation();downloadDocFromAllDocs(\''+rel+'\')" title="Download a copy to this PC">⬇ Download</button>';
+    // A row can hold several files (e.g. a Delivery Order's Excel AND its
+    // PDF). r.rel points at only one of them (the xlsx when there is one),
+    // so the old one-click Download always saved the Excel even when the
+    // PDF was wanted (Edy, 2026-12-17). With more than one format, Download
+    // now asks which file to save; with one, it saves that file directly.
+    const dlCount=(hasPdf?1:0)+(hasXlsx?1:0)+(hasWord?1:0);
+    actions+=dlCount>1
+      ? '<button class=rbtn onclick="openDlMenu(\''+rel+'\',event)" title="Download a copy to this PC">⬇ Download ▾</button>'
+      : '<button class=rbtn onclick="event.stopPropagation();downloadDocFromAllDocs(\''+(hasPdf?pdfRel:hasXlsx?xlsxRel:hasWord?wordRel:rel)+'\')" title="Download a copy to this PC">⬇ Download</button>';
     // QTN2 shows the same short "QTN" badge as legacy QTN — they're one
     // merged "Quotation" filter now, so the badge shouldn't visibly split
     // back into two different-looking codes within it.
