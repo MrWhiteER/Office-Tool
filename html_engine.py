@@ -115,7 +115,7 @@ ADS_SHADES = {
     4: "#5c5650",   # warm grey
     5: "#475558",   # gunmetal
 }
-ADS_SHADE = 2
+ADS_SHADE = 1
 
 def _mix_white(hex_color, amount):
     h = hex_color.lstrip("#")
