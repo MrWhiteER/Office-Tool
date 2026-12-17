@@ -2776,3 +2776,24 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   numbering; drafts/tabs keep `doc_type:'INV'` + `inv_kind`. PI PDFs now
   show a Discount row when discount is on. PI files are still not editable
   from All Docs (not in `EDITABLE_HTML_DOC_TYPES`).
+
+## Admin Tools: tabs + People grid, access per brand (2026-12-17)
+
+- Admin Tools is split into tabs (`.admtabs`, `admTab()`): People, Waiting
+  for you, Overview, Documents, Backups & safety, Setup. Every card in
+  `#settings-admin-panel` carries `data-admtab`. The Settings view widens
+  to 1120px while Admin Tools is open.
+- "Users & Access" became the People card: person list on the left, and a
+  grid per person (documents down the side, brands across the top; click a
+  cell to cycle Edit/Add/Look/Hidden, click a brand name to set the whole
+  column), "Can open X" tick boxes for tools, copy settings from a template
+  or another person, and an "In short" plain-language summary.
+- Saved as `brand_doc_access` {BRAND: {TYPE: level}} on the account
+  (`accounts.normalize_brand_doc_access`). Sololuce Datasheets (CAT) only
+  count in the SOLOLUCE column. `brand_lock` and `doc_access` are derived
+  from the grid (`_legacy_from_grid`: brands with anything but Datasheets
+  open, most open level per type) so older PCs keep working. Accounts
+  without the grid get one built from brand_lock + doc_access.
+- `doc_access_level(dtype, brand=None)` checks the grid for the brand this
+  PC is on (`current_brand()`); the frontend's `docAccessLevel()` does the
+  same with `BRAND`, and re-applies on brand switch.

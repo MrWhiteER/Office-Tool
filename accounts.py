@@ -118,6 +118,56 @@ def normalize_doc_access(u):
     return out
 BRAND_CODES = tuple(engine.BRANDS.keys())
 
+# Per-brand document access (Edy, 2026-12-17, Admin Tools "People" grid):
+# brand_doc_access {BRAND: {TYPE: level}}, so one user can e.g. work in
+# ADS and Watt but, in Sololuce, only open Datasheets. Sololuce Datasheets
+# (CAT) always live under SOLOLUCE, so only the SOLOLUCE cell counts for
+# CAT. brand_lock and doc_access are still written (derived from the grid,
+# see _legacy_from_grid) so PCs on an older version keep working.
+CAT_BRAND = "SOLOLUCE"
+
+
+def normalize_brand_doc_access(u):
+    """{BRAND: {TYPE: level}} for every brand and blockable type. Accounts
+    saved before the grid existed get it from brand_lock + doc_access: a
+    brand outside the lock is all hidden, except Sololuce Datasheets,
+    which every brand could already see."""
+    raw = (u or {}).get("brand_doc_access")
+    out = {}
+    if isinstance(raw, dict) and raw:
+        for b in BRAND_CODES:
+            row = raw.get(b) if isinstance(raw.get(b), dict) else {}
+            out[b] = {t: (row.get(t) if row.get(t) in DOC_ACCESS_LEVELS else "none") for t in BLOCKABLE_DOC_TYPES}
+    else:
+        flat = normalize_doc_access(u)
+        lock = _normalize_brand_lock((u or {}).get("brand_lock"))
+        for b in BRAND_CODES:
+            ok = not lock or b in lock
+            out[b] = {t: (flat[t] if ok else "none") for t in BLOCKABLE_DOC_TYPES}
+        out[CAT_BRAND]["CAT"] = flat["CAT"]
+    cat = out[CAT_BRAND]["CAT"]
+    for b in BRAND_CODES:
+        out[b]["CAT"] = cat
+    return out
+
+
+def _legacy_from_grid(grid):
+    """brand_lock + one doc_access level per type, for older PCs: the
+    brands with any document other than Datasheets, and each type's most
+    open level across those brands."""
+    rank = {l: i for i, l in enumerate(reversed(DOC_ACCESS_LEVELS))}
+    used = [b for b in BRAND_CODES if any(l != "none" for t, l in grid[b].items() if t != "CAT")]
+    if not used:
+        used = [CAT_BRAND]
+    flat = {}
+    for t in BLOCKABLE_DOC_TYPES:
+        if t == "CAT":
+            flat[t] = grid[CAT_BRAND]["CAT"]
+        else:
+            flat[t] = max((grid[b][t] for b in used), key=lambda l: rank[l])
+    lock = [] if len(used) == len(BRAND_CODES) else used
+    return lock, flat
+
 
 def _default_accounts():
     # First-run fallback so the app still works before accounts.json has
@@ -403,6 +453,7 @@ def _public(u):
         "blocked_tools": u.get("blocked_tools", []),
         "blocked_doc_types": [t for t, l in normalize_doc_access(u).items() if l == "none"],
         "doc_access": normalize_doc_access(u),
+        "brand_doc_access": normalize_brand_doc_access(u),
         # Per-user preferences (currently just "theme") — see
         # save_user_setting() below. Included here so login and
         # /api/current-user hand it to the frontend for free, no extra
@@ -502,7 +553,8 @@ def list_users():
 
 
 def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocked_doc_types=None, doc_access=None,
-                own_only=None, max_discount=None, must_change_password=None, role_template=None):
+                own_only=None, max_discount=None, must_change_password=None, role_template=None,
+                brand_doc_access=None):
     """Create or update a user. password=None on an edit keeps the
     existing hash. brand_lock: a list of brand codes (or a single bare
     string, accepted for backward compatibility — see
@@ -520,12 +572,20 @@ def upsert_user(username, role, brand_lock, blocked_tools, password=None, blocke
         doc_access = normalize_doc_access({"doc_access": doc_access})
     else:
         doc_access = normalize_doc_access({"blocked_doc_types": blocked_doc_types or []})
+    grid = None
+    if isinstance(brand_doc_access, dict) and brand_doc_access:
+        grid = normalize_brand_doc_access({"brand_doc_access": brand_doc_access})
+        brand_lock, doc_access = _legacy_from_grid(grid)
     blocked_doc_types = [t for t, l in doc_access.items() if l == "none"]
     own_only = [t for t in (own_only or []) if t in BLOCKABLE_DOC_TYPES]
     max_discount = _num_or_none(max_discount)
     if password:
         check_password_rules(password)
     def extras(u):
+        if grid is not None:
+            u["brand_doc_access"] = grid
+        else:
+            u.pop("brand_doc_access", None)
         u["own_only"] = own_only
         u["max_discount"] = max_discount
         u["role_template"] = (role_template or "")[:40]

@@ -231,7 +231,7 @@ def _sync_session_perms():
     if session.get("must_change_password") != pub["must_change_password"]:
         session["must_change_password"] = pub["must_change_password"]
     lock_before = session.get("brand_lock") or []
-    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access", "own_only", "max_discount"):
+    for k in ("role", "brand_lock", "blocked_tools", "blocked_doc_types", "doc_access", "brand_doc_access", "own_only", "max_discount"):
         if session.get(k) != pub[k]:
             session[k] = pub[k]
     # Newly locked out of the brand this PC is on: move to an allowed one,
@@ -258,6 +258,7 @@ def _establish_session(u, remember=True, how="password"):
     session["blocked_tools"] = u["blocked_tools"]
     session["blocked_doc_types"] = u.get("blocked_doc_types", [])
     session["doc_access"] = u.get("doc_access") or {}
+    session["brand_doc_access"] = u.get("brand_doc_access") or {}
     session["own_only"] = u.get("own_only") or []
     session["max_discount"] = u.get("max_discount")
     session["session_epoch"] = int(u.get("session_epoch") or 0)
@@ -446,6 +447,7 @@ def api_current_user():
                      "brand_lock": session.get("brand_lock"), "blocked_tools": session.get("blocked_tools") or [],
                      "blocked_doc_types": session.get("blocked_doc_types") or [],
                      "doc_access": session.get("doc_access") or {},
+                     "brand_doc_access": session.get("brand_doc_access") or {},
                      "own_only": session.get("own_only") or [],
                      "max_discount": session.get("max_discount"),
                      "must_change_password": bool(session.get("must_change_password")),
@@ -576,15 +578,19 @@ def api_accounts_save():
                                   doc_access=data.get("doc_access"),
                                   own_only=data.get("own_only"), max_discount=data.get("max_discount"),
                                   must_change_password=data.get("must_change_password", True),
-                                  role_template=data.get("role_template"))
+                                  role_template=data.get("role_template"),
+                                  brand_doc_access=data.get("brand_doc_access"))
         changes = []
         for k in ("role", "brand_lock", "blocked_tools", "own_only", "max_discount", "role_template"):
             if not before or before.get(k) != u.get(k):
                 changes.append(f"{k}: {before.get(k) if before else '-'} -> {u.get(k)}")
-        for t, lvl in (u.get("doc_access") or {}).items():
-            old_lvl = (before or {}).get("doc_access", {}).get(t, "full") if before else "-"
-            if old_lvl != lvl:
-                changes.append(f"{t}: {old_lvl} -> {lvl}")
+        for b, row in (u.get("brand_doc_access") or {}).items():
+            for t, lvl in row.items():
+                if t == "CAT" and b != accounts.CAT_BRAND:
+                    continue
+                old_lvl = ((before or {}).get("brand_doc_access") or {}).get(b, {}).get(t, "full") if before else "-"
+                if old_lvl != lvl:
+                    changes.append(f"{b} {t}: {old_lvl} -> {lvl}")
         if data.get("password"):
             changes.append("password reset")
         audit.log("user_saved", session.get("user"), target=u["username"],
@@ -1800,17 +1806,25 @@ def _doc_category(dtype):
         return "DO"
     return t
 
-def doc_access_level(dtype):
-    """This session's access level for one document category."""
+def doc_access_level(dtype, brand=None):
+    """This session's access level for one document category, in `brand`
+    (default: the brand this PC is on). Sololuce Datasheets always count
+    as SOLOLUCE, where they live."""
     if session.get("role") == "admin":
         return "full"
-    lvl = (session.get("doc_access") or {}).get(_doc_category(dtype))
+    cat = _doc_category(dtype)
+    grid = session.get("brand_doc_access") or {}
+    if grid and cat in accounts.BLOCKABLE_DOC_TYPES:
+        b = accounts.CAT_BRAND if cat == "CAT" else (brand or current_brand() or "").upper()
+        lvl = (grid.get(b) or {}).get(cat)
+        return lvl if lvl in _ACCESS_RANK else "none"
+    lvl = (session.get("doc_access") or {}).get(cat)
     if lvl in _ACCESS_RANK:
         return lvl
     return "none" if _doc_category(dtype) in (session.get("blocked_doc_types") or []) else "full"
 
-def doc_access_ok(dtype, need):
-    return _ACCESS_RANK[doc_access_level(dtype)] >= _ACCESS_RANK[need]
+def doc_access_ok(dtype, need, brand=None):
+    return _ACCESS_RANK[doc_access_level(dtype, brand)] >= _ACCESS_RANK[need]
 
 def own_doc_ok(category, path):
     """"Own documents only": a user limited to their own documents in a
@@ -1837,7 +1851,7 @@ def resolve_rel(rel, brand=None, need="view"):
     Folders whose category this user can't reach at `need` level are
     skipped, so a blocked document reads as not found."""
     for folder in all_doc_folders(brand):
-        if not doc_access_ok(_folder_category(folder), need):
+        if not doc_access_ok(_folder_category(folder), need, brand):
             continue
         path = os.path.join(folder, rel)
         if os.path.isdir(folder) and os.path.abspath(path).startswith(os.path.abspath(folder)) and os.path.exists(path):
@@ -8351,6 +8365,49 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .userbadge.susp{background:rgba(224,70,79,.14);color:#c0303a}
 .forgotlink{background:none;border:0;color:var(--muted);font-size:12px;cursor:pointer;margin-top:10px;text-decoration:underline;padding:0}
 .forgotbox{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:11px;font-size:12.5px}
+/* Admin Tools tabs + People grid (Edy, 2026-12-17) */
+.admtabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:16px}
+.admtabs button{border:none;background:transparent;padding:10px 14px;font-size:13.5px;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;margin-bottom:-1px;cursor:pointer;display:inline-flex;gap:7px;align-items:center;font-family:inherit}
+.admtabs button:hover{color:var(--ink)}
+.admtabs button.on{color:var(--ink);border-bottom-color:var(--amber)}
+.admtabs .admbadge{margin:0}
+.admtabs button span:empty{display:none}
+.pplwrap{display:flex;gap:18px;align-items:flex-start}
+.pplleft{width:230px;flex-shrink:0}
+.pplright{flex:1;min-width:0}
+.pplperson{padding:9px 12px;border-radius:10px;border:1px solid transparent;cursor:pointer;margin-bottom:3px}
+.pplperson:hover{background:var(--surface-2)}
+.pplperson.on{background:var(--tint);border-color:var(--amber)}
+.pplperson b{font-size:13.5px}.pplperson .muted{font-size:11.5px;margin-top:1px}
+.pplhead{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px}
+.ppltitle{font-size:18px;font-weight:700}
+.pplactions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.pplactions .btn{padding:5px 11px;font-size:11.5px}
+.pplrow2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pplq{font-size:14.5px;font-weight:700;margin:16px 0 3px}
+.pplqh{font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.9}
+.pplgridwrap{overflow-x:auto}
+.pplgrid{border-collapse:collapse;width:100%;font-size:13px}
+.pplgrid th,.pplgrid td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:center}
+.pplgrid td:first-child,.pplgrid th:first-child{text-align:left;font-weight:600;white-space:nowrap}
+.pplgrid th{font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+.pplgrid th.gbrand{color:var(--ink);cursor:pointer;position:relative;user-select:none}
+.pplgrid th.gbrand:hover{color:var(--amber2)}
+.gcell{display:inline-block;white-space:nowrap;min-width:66px;padding:3px 9px;border-radius:11px;font-size:11.5px;font-weight:700;border:none;cursor:pointer;font-family:inherit;transition:transform .1s}
+button.gcell:hover{transform:scale(1.06)}
+.gcell.l-full{background:var(--success-bg);color:var(--success)}
+.gcell.l-create{background:var(--info-bg);color:var(--info)}
+.gcell.l-view{background:var(--warning-bg);color:var(--warning)}
+.gcell.l-none{background:var(--seg-bg);color:#9a978f}
+.gcell.na{background:transparent;color:#b8b5ad;cursor:default;font-weight:400}
+.gcolmenu{position:absolute;top:100%;left:50%;transform:translateX(-50%);z-index:30;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-md);padding:5px;display:flex;flex-direction:column;gap:3px;text-transform:none;letter-spacing:0}
+label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
+.pplchk{display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border:1.5px solid var(--border);border-radius:9px;margin:0 6px 6px 0;font-size:12.5px;font-weight:600;cursor:pointer;background:var(--card-bg);user-select:none}
+.pplchk.on{border-color:var(--amber);background:var(--tint)}
+.pplchk input{width:auto;margin:0}
+.pplsummary{background:var(--info-bg);color:var(--info);border-radius:10px;padding:11px 14px;font-size:13px;line-height:1.55;margin-top:14px}
+.pplsummary:empty{display:none}
+@media (max-width:900px){.pplwrap{flex-direction:column}.pplleft{width:100%}}
 .usercard{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:11px;border:1px solid var(--line);margin-bottom:6px}
 .usercard b{font-size:13px;flex:1}
 .userbadge{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:6px;background:var(--tint);color:var(--muted)}
@@ -9643,19 +9700,30 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         things like R2 connection settings and Sync Now stay on the main
         Settings page since every install, admin or not, needs those. -->
    <div id=settings-admin-panel class=hide>
-    <button type=button class=btn style="margin-bottom:16px" onclick="showSettingsMainPanel()">← Back to Settings</button>
+    <button type=button class=btn style="margin-bottom:12px" onclick="showSettingsMainPanel()">← Back to Settings</button>
+    <!-- Tabs (Edy, 2026-12-17: "i dont understand shit" about the one long
+         page) — every card below carries data-admtab; admTab() shows one
+         group at a time. People is first. -->
+    <div class=admtabs id=admtabs>
+      <button type=button data-t=people class=on onclick="admTab('people')">People</button>
+      <button type=button data-t=wait onclick="admTab('wait')">Waiting for you<span id=admtab-wait-n></span></button>
+      <button type=button data-t=overview onclick="admTab('overview')">Overview</button>
+      <button type=button data-t=docs onclick="admTab('docs')">Documents</button>
+      <button type=button data-t=safety onclick="admTab('safety')">Backups &amp; safety</button>
+      <button type=button data-t=setup onclick="admTab('setup')">Setup</button>
+    </div>
     <!-- Admin Tools additions (2026-12-05): requests waiting for an admin,
          dashboard, audit log, backups, PC health, numbering, approval
          limits, e-invoicing check and accountant export. -->
-    <div class=card id=adm-inbox-card><div class=ch>Waiting for You<span id=adm-inbox-count></span></div><div class=cb>
+    <div class="card hide" data-admtab=wait id=adm-inbox-card><div class=ch>Waiting for You<span id=adm-inbox-count></span></div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 6px">Password reset requests from the login page, and documents that need your approval (over a user's discount limit or over the amount limit below).</p>
       <div id=adm-inbox></div>
     </div></div>
-    <div class=card><div class=ch>Dashboard</div><div class=cb>
+    <div class="card hide" data-admtab=overview><div class=ch>Dashboard</div><div class=cb>
       <div class=admbar><span class=muted style="font-size:11.5px">This brand, made in the app.</span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadAdminDashboard(this)">Refresh</button></div>
       <div id=adm-dash><p class=muted style="font-size:12px">Loading…</p></div>
     </div></div>
-    <div class=card><div class=ch>Audit Log</div><div class=cb>
+    <div class="card hide" data-admtab=safety><div class=ch>Audit Log</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Every login, document made, edited, deleted, downloaded or printed, and every admin change, from every PC.</p>
       <div class=admbar>
         <select id=aud-days onchange="loadAuditLog()"><option value=7>Last 7 days</option><option value=30 selected>Last 30 days</option><option value=90>Last 90 days</option><option value=365>Last year</option></select>
@@ -9666,31 +9734,31 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       </div>
       <div id=aud-list class=admscroll></div>
     </div></div>
-    <div class=card><div class=ch>Backups</div><div class=cb>
+    <div class="card hide" data-admtab=safety><div class=ch>Backups</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC makes one backup a day by itself: user accounts, clients, settings, the Recycle Bin and a list of every document, plus this PC's ledger, submissions and drafts. Kept for 30 days in the cloud. Restoring makes a fresh backup first, so it can be undone.</p>
       <div class=admbar><span id=bk-status class=muted style="font-size:11.5px"></span><button type=button class="btn dark" style="margin-left:auto;padding:5px 10px;font-size:11px" onclick="backupNow(this)">Back Up Now</button></div>
       <div id=bk-list class=admscroll></div>
     </div></div>
-    <div class=card><div class=ch>PC Health</div><div class=cb>
+    <div class="card hide" data-admtab=safety><div class=ch>PC Health</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC running the app reports its version, cloud connection, uploads waiting, disk space and who's logged in, every 5 minutes.</p>
       <div class=admbar><span class=muted style="font-size:11.5px" id=pc-summary></span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadPcHealth(this)">Refresh</button></div>
       <div id=pc-list></div>
     </div></div>
-    <div class=card><div class=ch>Document Numbering</div><div class=cb>
+    <div class="card hide" data-admtab=docs><div class=ch>Document Numbering</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Set where each document type's numbers continue from. <b>Locked</b> means other users must use the next number (or an existing number of the same client, for a new revision). Also lists numbers used twice and skipped numbers.</p>
       <div id=num-list></div>
     </div></div>
-    <div class=card><div class=ch>Approval Limits</div><div class=cb>
-      <p class=muted style="font-size:11.5px;margin:0 0 8px">A non-admin needs your approval before making a document whose total is over this amount. Leave blank for no limit. Each user's discount limit is set on the user below.</p>
+    <div class="card hide" data-admtab=docs><div class=ch>Approval Limits</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">A non-admin needs your approval before making a document whose total is over this amount. Leave blank for no limit. Each person's discount limit is set in the People tab.</p>
       <div id=appr-rules></div>
       <button type=button class=btn style="width:100%;margin-top:8px" onclick="saveApprovalRules(this)">Save Approval Limits</button>
     </div></div>
-    <div class=card><div class=ch>E-Invoicing Readiness</div><div class=cb>
+    <div class="card hide" data-admtab=docs><div class=ch>E-Invoicing Readiness</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">UAE e-invoicing starts in phases from 2026. This checks the last year's Tax Invoices, Proformas, Credit Notes and Receipts for what an e-invoice will need: buyer TRN and address, a unique number, a date, quantities and prices, and VAT.</p>
       <div class=admbar><span id=einv-summary class=muted style="font-size:11.5px"></span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadEinvoiceCheck(this)">Run Check</button></div>
       <div id=einv-list class=admscroll></div>
     </div></div>
-    <div class=card><div class=ch>Accountant Export</div><div class=cb>
+    <div class="card hide" data-admtab=docs><div class=ch>Accountant Export</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">One Excel file for the accountant: every document of this brand, the invoice ledger (paid / unpaid) and expense reports with their status.</p>
       <button type=button class=btn style="width:100%" onclick="window.location.href='/api/admin/export-accountant'">Download Accountant Export (Excel)</button>
     </div></div>
@@ -9699,7 +9767,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
          photo_store.py's own comment). Only this admin-only page can see
          or change it (also enforced at the API level, app.py's
          before_request). -->
-    <div class=card><div class=ch>Cloud Storage</div><div class=cb>
+    <div class="card hide" data-admtab=setup><div class=ch>Cloud Storage</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px" id=ps-hint>Your Cloudflare R2 key — used on this machine directly, and bundled into the app itself so every other install works automatically with nothing for them to set up. Save here, then rebuild + GUPDATE to ship it to everyone.</p>
       <div class=f><label>Account ID</label><input id=ps-account_id placeholder="Cloudflare R2 Account ID"></div>
       <div class=f><label>Bucket name</label><input id=ps-bucket placeholder="e.g. office-tool-photos"></div>
@@ -9708,63 +9776,75 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <button class=btn style="width:100%" onclick="savePhotoStoreConfig(this)">Save Cloud Storage Key</button>
       <p class=muted id=ps-bundle-note style="font-size:11px;margin:6px 0 0"></p>
     </div></div>
-    <div class=card><div class=ch>Google Sign-In</div><div class=cb>
+    <div class="card hide" data-admtab=setup><div class=ch>Google Sign-In</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Lets anyone with a linked Google account use "Continue with Google" instead of a password. Needs a one-time Google Cloud Console setup on your own Google account first — see google_oauth.py's own top comment for the exact steps (Create OAuth client ID, type "Desktop app", redirect URI <code>http://127.0.0.1:5000/api/oauth/google-callback</code>). Paste the Client ID/Secret it gives you below.</p>
       <div class=f><label>Client ID</label><input id=goauth-client_id placeholder="xxxxxxxxxx.apps.googleusercontent.com"></div>
       <div class=f><label id=goauth-secret-label>Client Secret</label><input id=goauth-client_secret type=password placeholder="Leave blank to keep the saved secret"></div>
       <button class=btn style="width:100%" onclick="saveGoogleOAuthConfig(this)">Save Google Sign-In</button>
       <p class=muted id=goauth-bundle-note style="font-size:11px;margin:6px 0 0"></p>
     </div></div>
-    <div class=card><div class=ch>Users &amp; Access</div><div class=cb>
-      <p class=muted style="font-size:11.5px;margin:0 0 4px">Who can open this app, and — for non-admins — which brand, tools and documents they're limited to. Changes reach the user within a few seconds. Passwords need at least 8 characters, and 5 wrong tries lock the account for 15 minutes on that PC.</p>
-      <div id=users-list></div>
-      <div class=f style="margin-top:10px"><label>Username</label><input id=user-username></div>
-      <div class=f><label id=user-password-label>Password</label><input id=user-password type=password placeholder="Leave blank to keep current password when editing"></div>
-      <label class=dvcheck style="text-transform:none;font-size:12px;margin:-4px 0 8px"><input type=checkbox id=user-mustchange checked> Ask them to pick their own password at next login</label>
-      <div class=f><label>Role</label><select id=user-role onchange="renderUserRoleFields()"><option value=user>Limited user</option><option value=admin>Admin (full access)</option></select></div>
-      <!-- Drag-and-drop permission pickers — per explicit report/request:
-           the old wrapping-checkbox-label grid ("this should be normal
-           not like this... make it small boxes so it will look
-           symmetrical... admin panel role distribution should look like
-           a drag and drop... nice animation"). Small uniform .dspill
-           pills instead of wrapping checkbox labels; drag a pill between
-           the two zones (or just click it) to toggle, reusing the SAME
-           shared drag primitives (dragRowStart/dragRowEnd/DRAG_KEY) every
-           other reorderable list in this app already uses — see
-           permSetup()/permRender() in the page script. -->
-      <div id=user-restrict-fields>
-        <div class=f><label>Start from a role template</label>
-          <div style="display:flex;gap:6px"><select id=user-template onchange="applyRoleTemplate(this.value)" style="flex:1"></select>
-          <button type=button class=btn style="padding:4px 10px;font-size:11px" onclick="saveRoleTemplate(this)">Save as Template</button></div>
-          <p class=muted style="font-size:10.5px;margin:4px 0 0">Fills in tools, document access and discount limit below. You can still change anything after.</p></div>
-        <div class=f><label>Max discount without approval (%)</label><input id=user-maxdisc type=number min=0 max=100 step=0.5 placeholder="No limit"></div>
-        <div class=f><label>Locked to brand(s)</label>
-          <div id=user-brand-lock></div>
-          <p class=muted style="font-size:10.5px;margin:4px 0 0">Empty = sees the brand switcher, works in any brand. Drag brand(s) into "Locked" to restrict this user to just those.</p>
+    <!-- People (Edy, 2026-12-17, option C): a list of people on the left,
+         and one grid per person on the right: documents down the side,
+         brands across the top, so "ADS and Watt only, plus Sololuce
+         Datasheets" is a few clicks. Saved as brand_doc_access (see
+         accounts.normalize_brand_doc_access); brand_lock/doc_access are
+         derived from it for older PCs. -->
+    <div class=card data-admtab=people id=people-card><div class=ch>People</div><div class=cb>
+      <p class=muted style="font-size:12px;margin:0 0 12px">Who can open this app and what each person can do. Changes reach them within a few seconds.</p>
+      <div class=pplwrap>
+        <div class=pplleft>
+          <div id=users-list></div>
+          <button type=button class="btn amber" style="width:100%;margin-top:6px" onclick="resetUserForm();$('user-username').focus()">+ Add person</button>
         </div>
-        <div class=f><label>Blocked tools</label><div id=user-blocked-tools></div></div>
-        <div class=f><label>Document access (each category in All Docs)</label><div id=user-doc-access class=docacc></div>
-          <p class=muted style="font-size:10.5px;margin:4px 0 0"><b>Full</b>: see, edit, delete and make new. <b>Add new</b>: see and make new, but can't edit or delete existing ones. <b>View only</b>: see and download. <b>Hidden</b>: not shown at all and can't be made. <b>Own only</b>: they only see the ones they made themselves. Changes reach the user within a few seconds, no need to log in again.</p></div>
+        <div class=pplright>
+          <div class=pplhead>
+            <div style="flex:1;min-width:0"><div id=user-form-title class=ppltitle>New person</div><div id=user-form-sub class=muted style="font-size:12px"></div></div>
+            <div id=user-form-actions class=pplactions></div>
+          </div>
+          <div class=pplrow2>
+            <div class=f><label>Username</label><input id=user-username oninput="renderUserSummary()"></div>
+            <div class=f><label id=user-password-label>Password</label><input id=user-password type=password placeholder="Leave blank to keep current password when editing"></div>
+          </div>
+          <label class=dvcheck style="text-transform:none;font-size:12px;margin:-4px 0 10px"><input type=checkbox id=user-mustchange checked> Ask them to pick their own password at next login</label>
+          <div class=f><label>Type of account</label><select id=user-role onchange="renderUserRoleFields()"><option value=user>Limited: I choose what they can do</option><option value=admin>Admin: can do everything</option></select></div>
+          <div id=user-restrict-fields>
+            <div class=pplq>What can they do in each brand?</div>
+            <div class=pplqh>Click a square to change it. Click a brand name to set its whole column.
+              <span class="gcell l-full">✓ Edit</span> <span class="gcell l-create">+ Add</span> <span class="gcell l-view">👁 Look</span> <span class="gcell l-none">— Hidden</span></div>
+            <div id=user-doc-access class=pplgridwrap></div>
+            <p class=muted style="font-size:11px;margin:6px 0 0"><b>Edit</b>: see, change, delete and make new. <b>Add</b>: see and make new, but not change existing ones. <b>Look</b>: see and download only. <b>Hidden</b>: not shown at all. <b>Only their own</b>: they only see the ones they made.</p>
+            <div class=pplq>Anything else?</div>
+            <div class=pplqh>Untick a page they shouldn't open.</div>
+            <div id=user-blocked-tools></div>
+            <div class=pplrow2 style="margin-top:10px">
+              <div class=f><label>Max discount without your approval (%)</label><input id=user-maxdisc type=number min=0 max=100 step=0.5 placeholder="No limit" oninput="renderUserSummary()"></div>
+              <div class=f><label>Copy settings from</label>
+                <div style="display:flex;gap:6px"><select id=user-template onchange="applyRoleTemplate(this.value)" style="flex:1"></select>
+                <button type=button class=btn style="padding:4px 10px;font-size:11px" onclick="saveRoleTemplate(this)">Save as Template</button></div></div>
+            </div>
+          </div>
+          <div id=user-summary class=pplsummary></div>
+          <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end">
+            <button class=btn onclick=resetUserForm()>Cancel</button>
+            <button class="btn dark" id=user-save-btn onclick=saveUserForm()>Save</button>
+          </div>
+          <p class=muted id=users-publish-note style="font-size:11px;margin:8px 0 0;text-align:right">Changes save to the cloud right away, so every PC can log in with them.</p>
+          <!-- Only shown when this PC still holds user edits an older version
+               left unpublished (accounts.has_pending_changes()). -->
+          <button class="btn hide" id=users-publish-btn style="width:100%;margin-top:8px" onclick="publishAccounts(this)">Publish Older Unsaved Changes to Cloud</button>
+        </div>
       </div>
-      <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="btn dark" style="flex:1" onclick=saveUserForm()>+ Add / Save User</button>
-        <button class=btn onclick=resetUserForm()>Clear</button>
-      </div>
-      <p class=muted id=users-publish-note style="font-size:11px;margin:8px 0 0">Changes save to the cloud right away, so every PC can log in with them.</p>
-      <!-- Only shown when this PC still holds user edits an older version
-           left unpublished (accounts.has_pending_changes()). -->
-      <button class="btn hide" id=users-publish-btn style="width:100%;margin-top:8px" onclick="publishAccounts(this)">Publish Older Unsaved Changes to Cloud</button>
     </div></div>
     <!-- Re-render every saved Sololuce Datasheet with the current layout —
          see rerender_all_datasheets() in app.py. Also runs once by itself
          whenever CAT_LAYOUT_VERSION is bumped. -->
-    <div class=card><div class=ch>Sololuce Datasheets</div><div class=cb>
+    <div class="card hide" data-admtab=docs><div class=ch>Sololuce Datasheets</div><div class=cb>
       <p class=muted style="font-size:12px;margin:0 0 8px">Rebuild every generated datasheet with the latest layout, using each one's saved details. The old PDFs are kept as a backup on this PC.</p>
       <button class=btn style="width:100%" onclick="rerenderAllDatasheets(this)">Update All Datasheets to the Latest Layout</button>
     </div></div>
     <!-- Login/logout history + who's using the app right now, across every
          PC on this cloud connection — see activity.py. -->
-    <div class=card id=act-card><div class=ch>User Activity</div><div class=cb>
+    <div class="card hide" data-admtab=people id=act-card><div class=ch>User Activity</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Who logged in or out, when, and on which PC. "Active now" means the app is open and logged in on that PC right now.</p>
       <div class=actsummary><span class=actcount id=act-count>–</span><span class=muted>active now</span>
         <button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadUserActivity(this)">Refresh</button></div>
@@ -9774,7 +9854,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
       <div id=act-history class=acthistory></div>
       <p class=muted id=act-note style="font-size:11px;margin:6px 0 0"></p>
     </div></div>
-    <div class=card><div class=ch>Manage Cloud Photo Library</div><div class=cb>
+    <div class="card hide" data-admtab=setup><div class=ch>Manage Cloud Photo Library</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Add to or remove from the shared photo library everyone syncs from (any logged-in user can add photos too now — see Settings > Shared Product Photos for the everyday upload control; this is the admin view, and the only place photos can be removed).</p>
       <div class=f><label>Add individual photos (filename = product code, e.g. STAGNA-MS.png)</label><input type=file id=ps-upload-files multiple accept=".png"></div>
       <button class=btn style="width:100%" onclick="uploadPhotosToStore('ps-upload-files',this)">Upload Files</button>
@@ -10526,7 +10606,8 @@ function brandIcon(code,kind){
   const c=code.toLowerCase(),logo=BRAND_LOGOS[code],[imgCls,divCls]=ICON_CLS[kind];
   return logo?'<img class="'+imgCls+' b-'+c+'" src="'+logo+'" alt="">':'<div class="'+divCls+' b-'+c+'"></div>'}
 async function loadBrands(){const r=await fetch('/api/brands').then(r=>r.json());
-  BRAND=r.current;BRAND_LIST=r.brands||[];applyBrandUI()}
+  BRAND=r.current;BRAND_LIST=r.brands||[];applyBrandUI();
+  if(LOGGED_IN&&CURRENT_ROLE!=='admin')applyDocAccessUI()}
 function applyBrandUI(){
   const b=BRAND_LIST.find(x=>x.code===BRAND)||{code:BRAND,label:BRAND};
   $('brandbtnlabel').textContent=b.code;
@@ -10580,6 +10661,8 @@ async function launcherGoFullCatalog(){
 async function setBrand(code){
   await fetch('/api/set-brand',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({brand:code})});
   BRAND=code;applyBrandUI();
+  // Document rights can differ per brand (Admin Tools > People grid).
+  if(LOGGED_IN&&CURRENT_ROLE!=='admin'){applyDocAccessUI();if(!$('v-build').classList.contains('hide')&&!EDIT_MODE&&!canMakeDoc(TYPE))view('menu')}
   const b=BRAND_LIST.find(x=>x.code===code);toast('Switched to '+(b?b.label:code));
   pvInvalidateAll();
   if(!EDITING)await nextNumber(true).catch(()=>{});
@@ -11190,9 +11273,19 @@ function openAdminTools(){view('settings');showSettingsAdminPanel()}
 function showSettingsAdminPanel(){
   $('settings-main-panel').classList.add('hide');
   $('settings-admin-panel').classList.remove('hide');
+  $('v-settings').style.maxWidth='1120px';  // room for the People grid
+  admTab(ADM_TAB);
   loadUsersAdmin();loadUserActivity();loadPhotoStoreList();loadPhotoStoreAdminSettings();loadGoogleOAuthAdminSettings();loadAdminCards()}
+// Admin Tools tabs (Edy, 2026-12-17) — see the .admtabs markup.
+let ADM_TAB='people';
+function admTab(t){
+  ADM_TAB=t;
+  document.querySelectorAll('#settings-admin-panel [data-admtab]').forEach(c=>c.classList.toggle('hide',c.dataset.admtab!==t));
+  document.querySelectorAll('#admtabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  if(t==='people'&&typeof loadUserActivity==='function')loadUserActivity()}
 function showSettingsMainPanel(){
   $('settings-admin-panel').classList.add('hide');
+  $('v-settings').style.maxWidth='640px';
   $('settings-main-panel').classList.remove('hide')}
 const SETTINGS_TABS=['folders','clients','lists','appearance','printer'];
 function showSettingsTab(name){
@@ -21277,7 +21370,7 @@ async function deleteDraftFromAllDocs(id){
 // initResizer()'s own calls stay outside: they only wire up drag behavior
 // on static DOM elements, no API calls, safe to run immediately.
 let LOGGED_IN=false, CURRENT_USER=null, CURRENT_ROLE=null, BRAND_LOCK=null, BLOCKED_TOOLS=[], CURRENT_SETTINGS={}, CURRENT_GOOGLE_EMAIL='';
-let DOC_ACCESS={};
+let DOC_ACCESS={},BRAND_DOC_ACCESS={};
 // Per-category access for this user ('full'|'create'|'view'|'none'; a
 // missing category is full). Admins always get full. Legacy QTN counts
 // as Quotations. The server enforces the same rules; this only hides
@@ -21285,6 +21378,10 @@ let DOC_ACCESS={};
 function docAccessLevel(t){
   if(CURRENT_ROLE==='admin')return 'full';
   t=(t||'').toUpperCase();if(t==='QTN')t='QTN2';
+  // Per-brand grid (Admin Tools > People): the level in the brand this
+  // window is on; Sololuce Datasheets always count as SOLOLUCE.
+  if(BRAND_DOC_ACCESS&&Object.keys(BRAND_DOC_ACCESS).length&&t in (BRAND_DOC_ACCESS[t==='CAT'?'SOLOLUCE':BRAND]||{}))
+    return BRAND_DOC_ACCESS[t==='CAT'?'SOLOLUCE':BRAND][t]||'none';
   return DOC_ACCESS[t]||'full'}
 function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'}
 function bootApp(){
@@ -21339,7 +21436,7 @@ function hideSplash(){
   },wait)}
 function applySession(u){
   LOGGED_IN=true;CURRENT_USER=u.username;CURRENT_ROLE=u.role;BRAND_LOCK=u.brand_lock;BLOCKED_TOOLS=u.blocked_tools||[];CURRENT_SETTINGS=u.settings||{};CURRENT_GOOGLE_EMAIL=u.google_email||'';
-  DOC_ACCESS=docAccessFrom(u);ACCESS_SIG=accessSig(u);startAccessWatch();
+  DOC_ACCESS=docAccessFrom(u);BRAND_DOC_ACCESS=u.brand_doc_access||{};ACCESS_SIG=accessSig(u);startAccessWatch();
   checkForcedPassword(u);if(u.role==='admin')applyAdminAlerts(u.admin_alerts);
   // Per-user theme — "let the theme be linked to the user account": this
   // account's own saved choice (settings.theme, synced via the same R2
@@ -21395,7 +21492,7 @@ function docAccessFrom(u){
 // account on every request (_sync_session_perms); this polls
 // /api/current-user so the screen catches up too.
 let ACCESS_SIG='',ACCESS_WATCH=null;
-function accessSig(u){return JSON.stringify([u.role,u.brand_lock||[],u.blocked_tools||[],docAccessFrom(u)])}
+function accessSig(u){return JSON.stringify([u.role,u.brand_lock||[],u.blocked_tools||[],docAccessFrom(u),u.brand_doc_access||{}])}
 function startAccessWatch(){if(!ACCESS_WATCH)ACCESS_WATCH=setInterval(checkAccessChanged,10000)}
 async function checkAccessChanged(){
   if(!LOGGED_IN)return;
@@ -21405,7 +21502,7 @@ async function checkAccessChanged(){
   checkForcedPassword(r);if(r.role==='admin')applyAdminAlerts(r.admin_alerts);
   const sig=accessSig(r);if(sig===ACCESS_SIG)return;
   const lockChanged=JSON.stringify(r.brand_lock||[])!==JSON.stringify(BRAND_LOCK||[]);
-  ACCESS_SIG=sig;CURRENT_ROLE=r.role;BRAND_LOCK=r.brand_lock;BLOCKED_TOOLS=r.blocked_tools||[];DOC_ACCESS=docAccessFrom(r);
+  ACCESS_SIG=sig;CURRENT_ROLE=r.role;BRAND_LOCK=r.brand_lock;BLOCKED_TOOLS=r.blocked_tools||[];DOC_ACCESS=docAccessFrom(r);BRAND_DOC_ACCESS=r.brand_doc_access||{};
   applyAccessRestrictions(true);
   if(lockChanged){const before=BRAND;await loadBrands();if(BRAND!==before){pvInvalidateAll();loadClients()}}
   // Move off a screen this user just lost.
@@ -21593,26 +21690,82 @@ let USERS_LIST=[],USERS_BLOCKABLE=[],USERS_BRANDS=[],EDITING_USERNAME=null;
 const TOOL_LABEL={settings:'Settings',clients:'Clients',submissions:'Submissions',statement:'Statement',alldocs:'All Docs'};
 const DOCTYPE_LABEL={QTN2:'Quotations',INV:'Tax Invoices',DO:'Delivery Orders',PO:'Purchase Orders',CAT:'Sololuce Datasheets',EXP:'Expense Reports',PI:'Proforma Invoices',RV:'Payment Receipts',CN:'Credit Notes'};
 let USERS_BLOCKABLE_DOCTYPES=[];
-// ---- Per-category document access (Users & Access) — one row per All
-// Docs category with a Full / Add new / View only / Hidden switch. Saved
-// as doc_access {TYPE: level}; see accounts.DOC_ACCESS_LEVELS.
-const DOC_ACCESS_LEVELS=[['full','Full'],['create','Add new'],['view','View only'],['none','Hidden']];
-let USER_DOC_ACCESS={};
+// ---- People grid (Edy, 2026-12-17, Admin Tools option C): one access
+// level per brand AND document type — documents down the side, brands
+// across the top. Saved as brand_doc_access {BRAND: {TYPE: level}}; see
+// accounts.normalize_brand_doc_access. Sololuce Datasheets live under
+// SOLOLUCE only, so that row has a single cell, in the Sololuce column.
+const DOC_ACCESS_LEVELS=[['full','✓ Edit'],['create','+ Add'],['view','👁 Look'],['none','— Hidden']];
+const GRID_CYCLE={full:'create',create:'view',view:'none',none:'full'};
+const GRID_CAT_BRAND='SOLOLUCE';
+const GRID_DOC_LABEL=t=>t==='CAT'?'Sololuce Datasheets':(DOCTYPE_LABEL[t]||t);
+let USER_GRID={},USER_DOC_ACCESS={},GRID_COLMENU=null;
+function gridTypes(){return USERS_BLOCKABLE_DOCTYPES.filter(t=>t!=='CAT').concat(USERS_BLOCKABLE_DOCTYPES.includes('CAT')?['CAT']:[])}
+function gridBrandShort(b){const l=engineBrandLabel(b);return (l||b).split(' ')[0]}
+function setUserGrid(grid){
+  USER_GRID={};USERS_BRANDS.forEach(b=>{USER_GRID[b]={};USERS_BLOCKABLE_DOCTYPES.forEach(t=>USER_GRID[b][t]=(grid&&grid[b]&&grid[b][t])||(grid&&Object.keys(grid).length?'none':'full'))});
+  renderUserDocAccess()}
+// Templates (and older code) still speak one level per type: put it on
+// every brand that's open now (all brands if none is).
 function setUserDocAccess(map){
-  USER_DOC_ACCESS={};USERS_BLOCKABLE_DOCTYPES.forEach(t=>USER_DOC_ACCESS[t]=(map&&map[t])||'full');
+  if(!Object.keys(USER_GRID).length)setUserGrid(null);
+  const open=gridOpenBrands();const targets=open.length?open:USERS_BRANDS;
+  targets.forEach(b=>USERS_BLOCKABLE_DOCTYPES.forEach(t=>{if(t!=='CAT')USER_GRID[b][t]=(map&&map[t])||'full'}));
+  if(USER_GRID[GRID_CAT_BRAND])USER_GRID[GRID_CAT_BRAND].CAT=(map&&map.CAT)||'full';
   renderUserDocAccess()}
-function setUserDocLevel(t,l){
-  if(t==='*')USERS_BLOCKABLE_DOCTYPES.forEach(x=>USER_DOC_ACCESS[x]=l);else USER_DOC_ACCESS[t]=l;
-  renderUserDocAccess()}
+function gridOpenBrands(){return USERS_BRANDS.filter(b=>USER_GRID[b]&&Object.entries(USER_GRID[b]).some(([t,l])=>t!=='CAT'&&l!=='none'))}
+// One level per type (most open across brands), for templates.
+function gridFlat(){
+  const rank={none:0,view:1,create:2,full:3},out={},open=gridOpenBrands();
+  USERS_BLOCKABLE_DOCTYPES.forEach(t=>{
+    if(t==='CAT'){out[t]=(USER_GRID[GRID_CAT_BRAND]||{}).CAT||'none';return}
+    out[t]=open.reduce((m,b)=>rank[USER_GRID[b][t]]>rank[m]?USER_GRID[b][t]:m,'none')});
+  return out}
+function gridCellClick(b,t){USER_GRID[b][t]=GRID_CYCLE[USER_GRID[b][t]||'full'];renderUserDocAccess()}
+function gridSetColumn(b,l){USERS_BLOCKABLE_DOCTYPES.forEach(t=>{if(t!=='CAT'||b===GRID_CAT_BRAND)USER_GRID[b][t]=l});GRID_COLMENU=null;renderUserDocAccess()}
+function gridToggleColMenu(e,b){e.stopPropagation();GRID_COLMENU=GRID_COLMENU===b?null:b;renderUserDocAccess()}
+document.addEventListener('click',()=>{if(GRID_COLMENU){GRID_COLMENU=null;renderUserDocAccess()}});
+function setUserDocLevel(t,l){USERS_BRANDS.forEach(b=>{if(t!=='CAT'||b===GRID_CAT_BRAND)USER_GRID[b][t]=l});renderUserDocAccess()}
 function renderUserDocAccess(){
+  USER_DOC_ACCESS=gridFlat();
   const el=$('user-doc-access');if(!el)return;
-  const seg=(t,cur)=>'<div class=seg>'+DOC_ACCESS_LEVELS.map(([l,lab])=>
-    '<button type=button data-l='+l+(cur===l?' class=on':'')+' onclick="setUserDocLevel(\''+t+'\',\''+l+'\')">'+lab+'</button>').join('')+'</div>';
-  const vals=USERS_BLOCKABLE_DOCTYPES.map(t=>USER_DOC_ACCESS[t]);
-  const allSame=vals.length&&vals.every(v=>v===vals[0])?vals[0]:'';
-  el.innerHTML='<div class="docaccrow docaccall"><span>Set all</span>'+seg('*',allSame)+'</div>'+
-    USERS_BLOCKABLE_DOCTYPES.map(t=>'<div class=docaccrow><span style="flex:1">'+escHtml(DOCTYPE_LABEL[t]||t)+'</span>'+seg(t,USER_DOC_ACCESS[t])+
-      '<label class=docaccown title="Only see the ones they made themselves"><input type=checkbox'+(USER_OWN_ONLY.has(t)?' checked':'')+(USER_DOC_ACCESS[t]==='none'?' disabled':'')+' onchange="toggleUserOwnOnly(\''+t+'\',this.checked)"> Own only</label></div>').join('')}
+  const cell=(b,t)=>{
+    if(t==='CAT'&&b!==GRID_CAT_BRAND)return '<span class="gcell na" title="Datasheets belong to Sololuce">·</span>';
+    const l=USER_GRID[b][t],lab=(DOC_ACCESS_LEVELS.find(x=>x[0]===l)||['',''])[1];
+    return '<button type=button class="gcell l-'+l+'" title="Click to change" onclick="gridCellClick(\''+b+'\',\''+t+'\')">'+lab+'</button>'};
+  const head='<tr><th>Document</th>'+USERS_BRANDS.map(b=>'<th class=gbrand title="Set the whole '+escHtml(engineBrandLabel(b))+' column" onclick="gridToggleColMenu(event,\''+b+'\')">'+escHtml(gridBrandShort(b))+' ▾'+
+    (GRID_COLMENU===b?'<div class=gcolmenu onclick="event.stopPropagation()">'+DOC_ACCESS_LEVELS.map(([l,lab])=>'<button type=button class="gcell l-'+l+'" onclick="gridSetColumn(\''+b+'\',\''+l+'\')">'+(l==='none'?'— Hide all':lab+' all')+'</button>').join('')+'</div>':'')+
+    '</th>').join('')+'<th title="They only see the ones they made themselves">Only their own</th></tr>';
+  const rows=gridTypes().map(t=>{
+    const anyOpen=t==='CAT'?(USER_GRID[GRID_CAT_BRAND]||{}).CAT!=='none':USERS_BRANDS.some(b=>USER_GRID[b][t]!=='none');
+    return '<tr><td>'+escHtml(GRID_DOC_LABEL(t))+'</td>'+USERS_BRANDS.map(b=>'<td>'+cell(b,t)+'</td>').join('')+
+      '<td><input type=checkbox style="width:auto"'+(USER_OWN_ONLY.has(t)?' checked':'')+(anyOpen?'':' disabled')+' onchange="toggleUserOwnOnly(\''+t+'\',this.checked)"></td></tr>'}).join('');
+  el.innerHTML='<table class=pplgrid>'+head+rows+'</table>';
+  renderUserSummary()}
+// Plain-language summary under the form ("In short: …").
+function renderUserSummary(){
+  const el=$('user-summary');if(!el)return;
+  const name=escHtml(($('user-username')||{}).value||'').trim()||'This person';
+  if($('user-role')&&$('user-role').value==='admin'){el.innerHTML='<b>In short:</b> '+name+' is an admin and can do everything.';return}
+  if(!Object.keys(USER_GRID).length){el.innerHTML='';return}
+  const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+  const B=b=>'<b>'+escHtml(engineBrandLabel(b))+'</b>';
+  const open=gridOpenBrands(),parts=[];
+  if(!open.length)parts.push(name+' can\'t open any brand');
+  else if(open.length===USERS_BRANDS.length)parts.push(name+' works in every brand');
+  else parts.push(name+' works in '+list(open.map(B))+' only');
+  const cat=(USER_GRID[GRID_CAT_BRAND]||{}).CAT||'none';
+  if(cat!=='none')parts[0]+=(open.includes(GRID_CAT_BRAND)?', ':', and can also ')+(cat==='view'?'look at':cat==='create'?'make':'edit')+' <b>Sololuce Datasheets</b>';
+  let s='<b>In short:</b> '+parts[0]+'.';
+  const types=gridTypes().filter(t=>t!=='CAT');
+  const hidden=types.filter(t=>open.length&&open.every(b=>USER_GRID[b][t]==='none'));
+  if(hidden.length)s+=' Hidden: '+list(hidden.map(t=>escHtml(GRID_DOC_LABEL(t))))+'.';
+  const look=types.filter(t=>open.length&&open.every(b=>USER_GRID[b][t]==='view'));
+  if(look.length)s+=' Can only look at '+list(look.map(t=>escHtml(GRID_DOC_LABEL(t))))+'.';
+  const blocked=[...((PERM_GROUPS.tools||{}).selected||[])];
+  if(blocked.length)s+=' Can\'t open '+list(blocked.map(t=>escHtml(TOOL_LABEL[t]||t)))+'.';
+  const md=($('user-maxdisc')||{}).value;if(md!==''&&md!==undefined)s+=' Needs your approval above '+escHtml(md)+'% discount.';
+  el.innerHTML=s}
 // ---- Drag-and-drop two-zone permission pickers (brand lock / blocked
 // tools / blocked doc types) — per explicit request: "make it small
 // boxes so it will look symetrical also the admin pannel role
@@ -21636,6 +21789,14 @@ function permSetSelected(group,values){
   permRender(group)}
 function permRender(group){
   const g=PERM_GROUPS[group];if(!g)return;
+  // People tab: plain "Can open X" tick boxes (ticked = allowed, i.e. NOT
+  // in the blocked set).
+  if(g.checks){
+    const esc=v=>String(v).replace(/'/g,"\\'");
+    $(g.containerId).innerHTML=g.items.map(v=>'<label class="pplchk'+(g.selected.has(v)?'':' on')+'"><input type=checkbox'+(g.selected.has(v)?'':' checked')+
+      ' onchange="permApplyToggle(\''+group+'\',\''+esc(v)+'\',!this.checked)"> Can open '+escHtml(g.labelFn(v))+'</label>').join('');
+    if(typeof renderUserSummary==='function')renderUserSummary();
+    return}
   const off=g.items.filter(v=>!g.selected.has(v));
   const on=g.items.filter(v=>g.selected.has(v));
   const esc=v=>String(v).replace(/'/g,"\\'");
@@ -21663,6 +21824,7 @@ function permToggle(group,value){
   permApplyToggle(group,value,!g.selected.has(value))}
 function permApplyToggle(group,value,toOn){
   const g=PERM_GROUPS[group];if(!g)return;
+  if(group==='tools')$('user-template')&&($('user-template').value='');
   if(toOn)g.selected.add(value);else g.selected.delete(value);
   permRender(group)}
 async function loadUsersAdmin(){
@@ -21671,24 +21833,87 @@ async function loadUsersAdmin(){
   USERS_LIST=r.users;USERS_BLOCKABLE=r.blockable_tools;
   $('users-publish-btn').classList.toggle('hide',!r.pending_publish);
   if(r.pending_publish){const n=$('users-publish-note');n.style.color='var(--danger)';n.textContent='This PC has older user changes that never reached the cloud, so other PCs can\'t see them yet.'}USERS_BRANDS=r.brands;USERS_BLOCKABLE_DOCTYPES=r.blockable_doc_types||[];
-  permSetup('brand',USERS_BRANDS,engineBrandLabel,'user-brand-lock','Available (unrestricted)','Locked to');
   permSetup('tools',USERS_BLOCKABLE,t=>TOOL_LABEL[t]||t,'user-blocked-tools','Allowed','Blocked');
-  if(!EDITING_USERNAME)setUserDocAccess({});
+  PERM_GROUPS.tools.checks=true;
+  const still=EDITING_USERNAME&&USERS_LIST.find(x=>x.username===EDITING_USERNAME);
+  if(still)editUser(EDITING_USERNAME);else resetUserForm();
   renderUsersList()}
 function engineBrandLabel(code){
-  const b=BRAND_LIST.find(x=>x.code===code);return b?b.label:code}
+  const b=BRAND_LIST.find(x=>x.code===code);return b?b.label:({ARTEMIS:'Artemis Lightings',SOLOLUCE:'Sololuce Lightings',ADS:'ADS Lightings',WATT:'Watt Electricals'}[code]||code)}
+// One line per person for the list on the left.
+function userShortLine(u){
+  if(u.role==='admin')return 'Admin';
+  const g=u.brand_doc_access||{};
+  const open=Object.keys(g).filter(b=>Object.entries(g[b]).some(([t,l])=>t!=='CAT'&&l!=='none'));
+  let s=!open.length?'No brands':open.length===Object.keys(g).length?'All brands':open.map(gridBrandShort).join(', ');
+  if((g[GRID_CAT_BRAND]||{}).CAT&&g[GRID_CAT_BRAND].CAT!=='none'&&!open.includes(GRID_CAT_BRAND))s+=' + Datasheets';
+  return s}
 function renderUsersList(){
+  const q=s=>escHtml(s).replace(/'/g,"\\'");
   $('users-list').innerHTML=USERS_LIST.map(u=>
-    '<div class=usercard><b>'+escHtml(u.username)+'</b>'+
-      '<span class="userbadge'+(u.role==='admin'?' admin':'')+'">'+(u.role==='admin'?'Admin':((u.brand_lock&&u.brand_lock.length)?escHtml(u.brand_lock.map(engineBrandLabel).join(', ')):'All brands'))+'</span>'+
-      (u.suspended?'<span class="userbadge susp">Suspended</span>':'')+(u.must_change_password?'<span class=userbadge title="Must pick a new password at next login">New password due</span>':'')+
-      '<span style="margin-left:auto"></span>'+
-      (u.username.toLowerCase()!==(CURRENT_USER||'').toLowerCase()?
-        '<button type=button class=btn style="padding:4px 9px;font-size:11px" title="Log this user out on every PC" onclick="signOutUserEverywhere(\''+escHtml(u.username).replace(/'/g,"\\'")+'\',this)">Sign out</button>'+
-        '<button type=button class=btn style="padding:4px 9px;font-size:11px" onclick="setUserSuspended(\''+escHtml(u.username).replace(/'/g,"\\'")+'\','+(!u.suspended)+',this)">'+(u.suspended?'Unsuspend':'Suspend')+'</button>':'')+
-      '<button type=button class=btn style="padding:4px 9px;font-size:11px" onclick="editUser(\''+escHtml(u.username).replace(/'/g,"\\'")+'\')">Edit</button>'+
-      '<button type=button class=btn style="padding:4px 9px;font-size:11px" onclick="deleteUserConfirm(\''+escHtml(u.username).replace(/'/g,"\\'")+'\',this)">✕</button></div>').join('')
-    || '<p class=muted style="font-size:12px">No users yet.</p>'}
+    '<div class="pplperson'+(u.username===EDITING_USERNAME?' on':'')+'" onclick="editUser(\''+q(u.username)+'\')"><b>'+escHtml(u.username)+'</b>'+
+      (u.suspended?' <span class="userbadge susp">Paused</span>':'')+
+      '<div class=muted>'+escHtml(userShortLine(u))+'</div></div>').join('')
+    || '<p class=muted style="font-size:12px">No people yet.</p>'}
+function renderUserActions(){
+  const el=$('user-form-actions');if(!el)return;
+  const u=EDITING_USERNAME&&USERS_LIST.find(x=>x.username===EDITING_USERNAME);
+  if(!u){el.innerHTML='';return}
+  const q=escHtml(u.username).replace(/'/g,"\\'");
+  const me=u.username.toLowerCase()===(CURRENT_USER||'').toLowerCase();
+  el.innerHTML=(me?'':
+    '<button type=button class=btn title="Log them out on every PC" onclick="signOutUserEverywhere(\''+q+'\',this)">Sign out everywhere</button>'+
+    '<button type=button class=btn onclick="setUserSuspended(\''+q+'\','+(!u.suspended)+',this)">'+(u.suspended?'Turn account back on':'Pause account')+'</button>')+
+    (me?'':'<button type=button class=btn style="color:var(--danger)" onclick="deleteUserConfirm(\''+q+'\',this)">Remove</button>')}
+function editUser(username){
+  const u=USERS_LIST.find(x=>x.username===username);if(!u)return;
+  EDITING_USERNAME=username;
+  $('user-form-title').textContent=u.username;
+  $('user-form-sub').textContent=(u.role==='admin'?'Admin':'Limited user')+(u.suspended?' · paused':'')+(u.must_change_password?' · new password due':'');
+  $('user-username').value=u.username;$('user-username').disabled=true;
+  $('user-password').value='';$('user-password-label').textContent='New password (leave blank to keep current)';
+  $('user-role').value=u.role;
+  permSetSelected('tools',u.blocked_tools||[]);
+  USER_OWN_ONLY=new Set(u.own_only||[]);
+  setUserGrid(u.brand_doc_access||null);
+  $('user-maxdisc').value=(u.max_discount===null||u.max_discount===undefined)?'':u.max_discount;
+  renderRoleTemplateSelect(u.role_template||'');
+  $('user-save-btn').textContent='Save '+u.username;
+  renderUserRoleFields();renderUserActions();renderUsersList()}
+function resetUserForm(){
+  EDITING_USERNAME=null;
+  $('user-form-title').textContent='New person';$('user-form-sub').textContent='Pick a username and password, then choose what they can do.';
+  $('user-username').value='';$('user-username').disabled=false;
+  $('user-password').value='';$('user-password-label').textContent='Password';
+  $('user-role').value='user';
+  permSetSelected('tools',[]);
+  USER_OWN_ONLY=new Set();
+  setUserGrid(null);
+  $('user-maxdisc').value='';$('user-mustchange').checked=true;
+  renderRoleTemplateSelect('');
+  $('user-save-btn').textContent='Add person';
+  renderUserRoleFields();renderUserActions();if($('users-list'))renderUsersList()}
+function renderUserRoleFields(){
+  $('user-restrict-fields').style.display=$('user-role').value==='admin'?'none':'';renderUserSummary()}
+async function saveUserForm(){
+  const username=$('user-username').value.trim();
+  if(!username){toast('Type a username first');$('user-username').focus();return}
+  const blocked=[...(PERM_GROUPS.tools?PERM_GROUPS.tools.selected:[])];
+  const docAccess=gridFlat();
+  const body={username,password:$('user-password').value||undefined,role:$('user-role').value,
+    brand_lock:[],blocked_tools:blocked,doc_access:docAccess,
+    brand_doc_access:JSON.parse(JSON.stringify(USER_GRID)),
+    blocked_doc_types:Object.keys(docAccess).filter(t=>docAccess[t]==='none'),
+    own_only:[...USER_OWN_ONLY].filter(t=>docAccess[t]!=='none'),
+    max_discount:$('user-maxdisc').value===''?null:Number($('user-maxdisc').value),
+    must_change_password:$('user-mustchange').checked,
+    role_template:$('user-template').value||null};
+  const r=await fetch('/api/accounts-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  const note=$('users-publish-note');
+  if(!r.ok){note.style.color='var(--danger)';note.textContent=r.error||'Could not save';toast('Could not save '+username+', see the note below');return}
+  note.style.color='var(--success)';note.textContent='Saved '+username+' to the cloud. It works on every PC now.';
+  toast('Saved '+username);
+  EDITING_USERNAME=r.user&&r.user.username||username;loadUsersAdmin()}
 async function setUserSuspended(username,suspended,btn){
   if(suspended&&btn.dataset.confirm!=='1'){
     btn.dataset.confirm='1';btn.textContent='Sure?';
@@ -21701,56 +21926,10 @@ async function signOutUserEverywhere(username,btn){
   const restore=startBtnLoading(btn,'…');
   const r=await fetch('/api/accounts-signout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
   restore();toast(r.ok?username+' will be signed out on every PC within a few seconds':(r.error||'Could not sign out'))}
-function editUser(username){
-  const u=USERS_LIST.find(x=>x.username===username);if(!u)return;
-  EDITING_USERNAME=username;
-  $('user-username').value=u.username;$('user-username').disabled=true;
-  $('user-password').value='';$('user-password-label').textContent='New password (leave blank to keep current)';
-  $('user-role').value=u.role;
-  permSetSelected('brand',u.brand_lock||[]);
-  permSetSelected('tools',u.blocked_tools||[]);
-  USER_OWN_ONLY=new Set(u.own_only||[]);
-  setUserDocAccess(u.doc_access||{});
-  $('user-maxdisc').value=(u.max_discount===null||u.max_discount===undefined)?'':u.max_discount;
-  renderRoleTemplateSelect(u.role_template||'');
-  renderUserRoleFields()}
-function resetUserForm(){
-  EDITING_USERNAME=null;
-  $('user-username').value='';$('user-username').disabled=false;
-  $('user-password').value='';$('user-password-label').textContent='Password';
-  $('user-role').value='user';
-  permSetSelected('brand',[]);
-  permSetSelected('tools',[]);
-  USER_OWN_ONLY=new Set();
-  setUserDocAccess({});
-  $('user-maxdisc').value='';$('user-mustchange').checked=true;
-  renderRoleTemplateSelect('');
-  renderUserRoleFields()}
-function renderUserRoleFields(){
-  $('user-restrict-fields').style.display=$('user-role').value==='admin'?'none':''}
-async function saveUserForm(){
-  const username=$('user-username').value.trim();
-  if(!username){toast('Username required');return}
-  const brandLock=[...(PERM_GROUPS.brand?PERM_GROUPS.brand.selected:[])];
-  const blocked=[...(PERM_GROUPS.tools?PERM_GROUPS.tools.selected:[])];
-  const docAccess={...USER_DOC_ACCESS};
-  const body={username,password:$('user-password').value||undefined,role:$('user-role').value,
-    brand_lock:brandLock,blocked_tools:blocked,doc_access:docAccess,
-    blocked_doc_types:Object.keys(docAccess).filter(t=>docAccess[t]==='none'),
-    own_only:[...USER_OWN_ONLY].filter(t=>docAccess[t]!=='none'),
-    max_discount:$('user-maxdisc').value===''?null:Number($('user-maxdisc').value),
-    must_change_password:$('user-mustchange').checked,
-    role_template:$('user-template').value||null};
-  const r=await fetch('/api/accounts-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
-  const note=$('users-publish-note');
-  if(!r.ok){note.style.color='var(--danger)';note.textContent=r.error||'Could not save user';toast('Could not save '+username+' — see the note below');return}
-  note.style.color='var(--success)';note.textContent='Saved '+username+' to the cloud — it works on every PC now.';
-  toast('Saved '+username+' to the cloud');
-  resetUserForm();loadUsersAdmin()}
 function deleteUserConfirm(username,btn){
   if(btn.dataset.confirm!=='1'){
     btn.dataset.confirm='1';btn.textContent='Sure?';
-    setTimeout(()=>{if(btn.dataset.confirm==='1'){btn.dataset.confirm='';btn.textContent='✕'}},2500);
+    setTimeout(()=>{if(btn.dataset.confirm==='1'){btn.dataset.confirm='';btn.textContent='Remove'}},2500);
     return}
   actuallyDeleteUser(username)}
 async function actuallyDeleteUser(username){
@@ -21775,9 +21954,17 @@ let CUSTOM_ROLE_TEMPLATES=[],USER_OWN_ONLY=new Set();
 function allRoleTemplates(){return BUILTIN_ROLE_TEMPLATES.concat(CUSTOM_ROLE_TEMPLATES)}
 function renderRoleTemplateSelect(cur){
   const sel=$('user-template');if(!sel)return;
-  sel.innerHTML='<option value="">Choose…</option>'+allRoleTemplates().map(t=>
-    '<option value="'+escHtml(t.name)+'"'+(t.name===cur?' selected':'')+'>'+escHtml(t.name)+(t.builtin?'':' (yours)')+'</option>').join('')}
+  sel.innerHTML='<option value="">Choose…</option><optgroup label="Templates">'+allRoleTemplates().map(t=>
+    '<option value="'+escHtml(t.name)+'"'+(t.name===cur?' selected':'')+'>'+escHtml(t.name)+(t.builtin?'':' (yours)')+'</option>').join('')+'</optgroup>'+
+    '<optgroup label="Another person">'+USERS_LIST.filter(u=>u.role!=='admin'&&u.username!==EDITING_USERNAME).map(u=>
+    '<option value="user:'+escHtml(u.username)+'">'+escHtml(u.username)+'</option>').join('')+'</optgroup>'}
 function applyRoleTemplate(name){
+  if(name&&name.startsWith('user:')){
+    // Copy another person's whole grid, pages and discount limit.
+    const u=USERS_LIST.find(x=>x.username===name.slice(5));if(!u)return;
+    permSetSelected('tools',u.blocked_tools||[]);USER_OWN_ONLY=new Set(u.own_only||[]);setUserGrid(u.brand_doc_access||null);
+    $('user-maxdisc').value=(u.max_discount===null||u.max_discount===undefined)?'':u.max_discount;
+    $('user-template').value='';toast('Copied from '+u.username);return}
   const t=allRoleTemplates().find(x=>x.name===name);if(!t)return;
   permSetSelected('tools',(t.blocked_tools||[]).filter(x=>USERS_BLOCKABLE.includes(x)));
   setUserDocAccess(t.doc_access||{});
@@ -21945,6 +22132,7 @@ async function loadAdminInbox(){
   const apprs=(a.approvals||[]).filter(r=>r.status==='pending');
   const n=resets.length+apprs.length;
   $('adm-inbox-count').innerHTML=n?'<span class=admbadge>'+n+'</span>':'';
+  $('admtab-wait-n').innerHTML=n?'<span class=admbadge>'+n+'</span>':'';
   const recent=[...(p.resets||[]),...(a.approvals||[])].filter(r=>r.status!=='pending'&&r.status!=='replaced').slice(0,0);
   let h='';
   resets.forEach(r=>{h+='<div class=admrow><span class="admchip warn">Password reset</span><b>'+escHtml(r.username)+'</b>'+
