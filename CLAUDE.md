@@ -2747,3 +2747,7 @@ Markdown sidecar gets a "## Notes" list. Saved phrases are the managed list
 `doc_note_phrases` (Settings > Manage Lists, "Saved Notes"): chips insert a
 phrase as a new line, "★ Save as phrase" stores the selected text or the
 cursor's line, and a chip's × removes it on a second click.
+Notes history: on Generate, each note line goes to `doc_note_history`
+(newest first, max 40, no repeats, saved phrases skipped) and shows under
+"Recently used" on the Notes card (8 shown, "Show all"). Each entry has a
+two-click ×, plus "Clear all"; also in Settings > Manage Lists.

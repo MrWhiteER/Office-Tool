@@ -1137,6 +1137,7 @@ MANAGED_STRING_LISTS = {
     "expense_products": "Expense Products",
     "expense_descriptions": "Expense Descriptions",
     "doc_note_phrases": "Saved Notes (Quotation / DO)",
+    "doc_note_history": "Recently Used Notes (Quotation / DO)",
 }
 # Per-label Technical Specification value memory (cat_spec_values, a dict
 # keyed by normalized label, not a flat list) is deliberately NOT in the
@@ -2924,6 +2925,35 @@ def api_doc_note_phrases_add():
         _log_change(cfg, "add", "doc_note_phrases", MANAGED_STRING_LISTS["doc_note_phrases"], value)
         save_cfg(cfg)
     return jsonify({"options": options})
+
+DOC_NOTE_HISTORY_MAX = 40
+
+@app.post("/api/doc-note-history-add")
+def api_doc_note_history_add():
+    """Every note line of a generated Quotation/DO, newest first, no
+    repeats, capped at DOC_NOTE_HISTORY_MAX (oldest fall off). Lines that
+    are already saved phrases are skipped. Each entry can be deleted from
+    the Notes card or Settings > Manage Lists."""
+    lines = (request.json or {}).get("lines") or []
+    lines = [" ".join(str(l).split()) for l in lines if str(l).strip()][:20]
+    cfg = load_cfg()
+    saved = set(cfg.get("doc_note_phrases", []))
+    hist = [h for h in cfg.get("doc_note_history", []) if h not in lines]
+    new = [l for l in dict.fromkeys(lines) if l not in saved]
+    cfg["doc_note_history"] = (new + hist)[:DOC_NOTE_HISTORY_MAX]
+    save_cfg(cfg)
+    return jsonify({"options": cfg["doc_note_history"]})
+
+@app.get("/api/doc-note-history")
+def api_doc_note_history():
+    return jsonify({"options": load_cfg().get("doc_note_history", [])})
+
+@app.post("/api/doc-note-history-clear")
+def api_doc_note_history_clear():
+    cfg = load_cfg()
+    cfg["doc_note_history"] = []
+    save_cfg(cfg)
+    return jsonify({"options": []})
 
 @app.get("/api/expense-descriptions")
 def api_expense_descriptions():
@@ -7402,7 +7432,12 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 .bar h1{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:0}
 .btn{border:1px solid var(--border);background:var(--card-bg);color:var(--ink);padding:8px 14px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;transition:border-color .15s,background .15s}
 .btn:hover{border-color:var(--amber)}
-.noteschips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.noteschips{margin-top:8px}
+.noteschipsrow{display:flex;flex-wrap:wrap;gap:6px}
+.noteshisthead{display:flex;align-items:center;gap:10px;margin:10px 0 6px;font-size:11px;font-weight:600;letter-spacing:.6px;text-transform:uppercase;color:var(--muted)}
+.noteshisthead .sp{flex:1}
+.noteshisthead .linkbtn{border:0;background:none;padding:0;font:inherit;text-transform:none;letter-spacing:0;color:var(--amber2);cursor:pointer}
+.noteshisthead .linkbtn.armed{color:#c0392b}
 .notechip{display:inline-flex;align-items:center;border:1px solid var(--border);background:var(--card-bg);border-radius:14px;overflow:hidden;font-size:11.5px;font-weight:600;color:var(--ink)}
 .notechip button{border:0;background:none;color:inherit;font:inherit;padding:4px 10px;cursor:pointer}
 .notechip:hover{border-color:var(--amber)}
@@ -12020,6 +12055,7 @@ const MANAGED_LISTS=[
   ['expense_products','Expense Products'],
   ['expense_descriptions','Expense Descriptions'],
   ['doc_note_phrases','Saved Notes (Quotation / DO)'],
+  ['doc_note_history','Recently Used Notes (Quotation / DO)'],
 ];
 const MANAGE_LIST_REFRESH={
   units:loadUnits,cat_spec_labels:loadCatSpecLabels,cat_series_labels:loadCatSeriesLabels,
@@ -12033,7 +12069,7 @@ const MANAGE_LIST_REFRESH={
   expense_payment_methods:loadExpPaymentMethods,
   expense_employees:loadExpEmployees,expense_categories:loadExpCategories,
   expense_products:loadExpProducts,expense_descriptions:loadExpDescriptions,
-  doc_note_phrases:loadNotePhrases,
+  doc_note_phrases:loadNotePhrases,doc_note_history:loadNotePhrases,
 };
 // cat_size_index used to need a visible standing warning here — its
 // position once WAS the "D<n>" printed on generated datasheets, so
@@ -12213,15 +12249,45 @@ function isQtnLike(t){t=t||TYPE;return t==='QTN2'||t==='PO'}
 // new line with one click; "Save as phrase" stores the selected text (or
 // the line the cursor is on) for next time.
 function hasDocNotes(t){t=t||TYPE;return t==='QTN2'||t==='DO'}
-let NOTE_PHRASES=[];
-async function loadNotePhrases(){try{const r=await fetch('/api/doc-note-phrases').then(r=>r.json());NOTE_PHRASES=r.options||[]}catch(e){}renderNoteChips()}
+// History (doc_note_history): every note line of a generated document is
+// remembered, newest first, capped server-side; shown under "Recently used"
+// with its own × per entry and a "Clear all" so it never clogs up.
+let NOTE_PHRASES=[],NOTE_HISTORY=[],NOTE_HISTORY_ALL=false;
+const NOTE_HISTORY_SHOWN=8;
+async function loadNotePhrases(){
+  try{const [a,b]=await Promise.all([fetch('/api/doc-note-phrases').then(r=>r.json()),fetch('/api/doc-note-history').then(r=>r.json())]);
+    NOTE_PHRASES=a.options||[];NOTE_HISTORY=b.options||[]}catch(e){}
+  renderNoteChips()}
+function noteChipHtml(list,p,i){
+  const ins=list==='h'?'insertNoteHistory':'insertNotePhrase',rm=list==='h'?'removeNoteHistory':'removeNotePhrase';
+  return '<span class=notechip title="'+escHtml(p)+'"><button type=button onclick="'+ins+'('+i+')">+ '+escHtml(p.length>38?p.slice(0,36)+'…':p)+'</button>'+
+    '<button type=button class=notechipx onclick="'+rm+'('+i+',this)" title="Remove (click twice)">×</button></span>'}
 function renderNoteChips(){
   const box=$('notes-chips');if(!box)return;
-  box.innerHTML=NOTE_PHRASES.map((p,i)=>'<span class=notechip title="'+escHtml(p)+'"><button type=button onclick="insertNotePhrase('+i+')">+ '+escHtml(p.length>38?p.slice(0,36)+'…':p)+'</button>'+
-    '<button type=button class=notechipx onclick="removeNotePhrase('+i+',this)" title="Remove this saved phrase (click twice)">×</button></span>').join('')+
-    '<button type=button class="notechip notechipsave" onclick=saveNotePhrase() title="Save the selected text (or the line your cursor is on) as a phrase">★ Save as phrase</button>'}
-function insertNotePhrase(i){
-  const ta=$('doc-notes'),p=NOTE_PHRASES[i];if(!ta||!p)return;
+  let h='<div class=noteschipsrow>'+NOTE_PHRASES.map((p,i)=>noteChipHtml('p',p,i)).join('')+
+    '<button type=button class="notechip notechipsave" onclick=saveNotePhrase() title="Save the selected text (or the line your cursor is on) as a phrase">★ Save as phrase</button></div>';
+  if(NOTE_HISTORY.length){
+    const shown=NOTE_HISTORY_ALL?NOTE_HISTORY:NOTE_HISTORY.slice(0,NOTE_HISTORY_SHOWN);
+    h+='<div class=noteshisthead><span>Recently used</span><span class=sp></span>'+
+      (NOTE_HISTORY.length>NOTE_HISTORY_SHOWN?'<button type=button class=linkbtn onclick="NOTE_HISTORY_ALL=!NOTE_HISTORY_ALL;renderNoteChips()">'+(NOTE_HISTORY_ALL?'Show less':'Show all '+NOTE_HISTORY.length)+'</button>':'')+
+      '<button type=button class=linkbtn id=noteshistclear onclick="clearNoteHistory(this)">Clear all</button></div>'+
+      '<div class=noteschipsrow>'+shown.map((p,i)=>noteChipHtml('h',p,i)).join('')+'</div>'}
+  box.innerHTML=h}
+function insertNoteHistory(i){insertNoteText(NOTE_HISTORY[i])}
+function insertNotePhrase(i){insertNoteText(NOTE_PHRASES[i])}
+async function removeNoteHistory(i,btn){
+  if(btn&&!btn.classList.contains('armed')){btn.classList.add('armed');btn.textContent='Remove?';setTimeout(()=>{if(btn.isConnected){btn.classList.remove('armed');btn.textContent='×'}},3000);return}
+  const r=await fetch('/api/settings-list-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({list_key:'doc_note_history',index:i})}).then(r=>r.json());
+  if(r.items){NOTE_HISTORY=r.items;renderNoteChips()}}
+async function clearNoteHistory(btn){
+  if(!btn.classList.contains('armed')){btn.classList.add('armed');btn.textContent='Click again to clear';setTimeout(()=>{if(btn.isConnected){btn.classList.remove('armed');btn.textContent='Clear all'}},3000);return}
+  await fetch('/api/doc-note-history-clear',{method:'POST'});NOTE_HISTORY=[];renderNoteChips()}
+async function rememberUsedNotes(text){
+  const lines=String(text).split('\n').map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
+  try{const r=await fetch('/api/doc-note-history-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines})}).then(r=>r.json());
+    if(r.options){NOTE_HISTORY=r.options;renderNoteChips()}}catch(e){}}
+function insertNoteText(p){
+  const ta=$('doc-notes');if(!ta||!p)return;
   const lines=ta.value.split('\n').map(l=>l.trim());
   if(lines.includes(p.trim()))return;
   ta.value=ta.value.replace(/\s+$/,'')+(ta.value.trim()?'\n':'')+p;
@@ -18249,6 +18315,7 @@ async function generate(){
   restoreGenBtn();
   if(r.needs_approval||r.numbering_locked){showApprovalNeeded(r,data);return r}
   if(r.error){alert(r.error);return r}
+  if(data.notes)rememberUsedNotes(data.notes);
   EDITING=r.xlsx||null;
   // The form now matches a real saved document, so autosave stays quiet
   // until something is actually changed (see autosaveDraft).
