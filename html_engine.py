@@ -80,6 +80,7 @@ COMPANY_INFO = {
     "ADS": {
         "name": "ADS Lighting L.L.C",
         "poBox": "", "city": "", "mobile": "", "tel": "", "trn": "",
+        "website": "adslightings.com",
     },
     "ARTEMIS": {
         "name": "Artemis Electricals Est",
@@ -150,6 +151,16 @@ def company_info(brand):
 # "only Artemis is really configured, everyone else inherits it" state as
 # COMPANY_INFO above.
 BANK_INFO = {
+    "ADS": {
+        "heading": "ADS LIGHTING L.L.C BANK INFO:",
+        "account_name": "ADS LIGHTING L.L.C",
+        "account_no": "3004018910000001",
+        "iban": "AE680973004018910000001",
+        "currency": "AED",
+        "bank_name": "Al Maryah Community Bank LLC",
+        "branch": "",
+        "swift_code": "E097AEXX",
+    },
     "ARTEMIS": {
         "heading": "ARTEMIS ELECTRICAL EST BANK INFO:",
         "account_name": "Artemis Electrical Est",
@@ -359,7 +370,7 @@ def _logo_data_uri():
 # switcher already uses (static/logos/<brand>.png), unlike the QTN2 pipeline's
 # own baked-in Artemis-only logo above.
 STATIC_LOGOS = os.path.join(BASE, "static", "logos")
-BRAND_WEBSITE = {"SOLOLUCE": "www.sololucelightings.com"}
+BRAND_WEBSITE = {"SOLOLUCE": "www.sololucelightings.com", "ADS": "adslightings.com"}
 
 def _brand_logo_data_uri(brand):
     path = os.path.join(STATIC_LOGOS, f"{(brand or 'sololuce').lower()}.png")

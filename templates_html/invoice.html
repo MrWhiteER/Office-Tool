@@ -24,7 +24,7 @@
       <div style="font-family:'Archivo',sans-serif;font-weight:700;font-size:12px;color:#1f2328;letter-spacing:.2px;">{{ company.name }}</div>
       {% if company.poBox %}<div>P.O. Box No: {{ company.poBox }}, {{ company.city }}</div>{% endif %}
       {% if company.mobile %}<div>Mob: {{ company.mobile }} &nbsp;&middot;&nbsp; Tel: {{ company.tel }}</div>{% endif %}
-      {% if company.trn %}<div>TRN: {{ company.trn }}</div>{% endif %}
+      {% if company.trn %}<div>TRN: {{ company.trn }}</div>{% endif %}{% if company.website %}<div>{{ company.website }}</div>{% endif %}
     </div>
   </div>
 
@@ -151,8 +151,9 @@
         <div><strong style="color:#1f2328;">Account Name:</strong> {{ bank.account_name }}</div>
         <div><strong style="color:#1f2328;">Account No:</strong> {{ bank.account_no }}</div>
         <div><strong style="color:#1f2328;">IBAN:</strong> {{ bank.iban }}</div>
+        {% if bank.currency %}<div><strong style="color:#1f2328;">Currency:</strong> {{ bank.currency }}</div>{% endif %}
         <div><strong style="color:#1f2328;">Bank Name:</strong> {{ bank.bank_name }}</div>
-        <div><strong style="color:#1f2328;">Branch:</strong> {{ bank.branch }}</div>
+        {% if bank.branch %}<div><strong style="color:#1f2328;">Branch:</strong> {{ bank.branch }}</div>{% endif %}
         <div><strong style="color:#1f2328;">Swift Code:</strong> {{ bank.swift_code }}</div>
       </div>
     </div>
