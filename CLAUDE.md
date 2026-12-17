@@ -2867,3 +2867,14 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   in People (`conversion_sees`, lowercase usernames on the account, synced
   into the session like max_discount). Quotations are also filtered by
   own_only.
+- **Completed needs a signed DO** (Edy, 2026-12-17). A Tax Invoice with the
+  quotation's number in Order Number makes it **Invoiced** (counts in LPO
+  Received, not Completed). It becomes **Completed** once every linked
+  invoice has a signed DO: All Docs → invoice row → "Attach Signed DO"
+  (`openSdoMenu`, `POST /api/doc-signed-do`, `/open-signed-do`). The file
+  goes to the brand's `SCANNED_DO` folder as `<BRAND>-SIGNED-DO-<inv no>-…`
+  (hidden from All Docs, reached through the invoice) and the invoice meta
+  gets `signed_do` (+ `signed_do_history`). A Submissions scanned DO for
+  that invoice number counts too. Completed = signed invoices' value
+  (partial deliveries count partly). "Completed" can no longer be picked in
+  Order ▾ (`ORDER_MARKABLE`); old manual Completed marks read as Ordered.

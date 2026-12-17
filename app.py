@@ -4698,9 +4698,16 @@ def api_index():
             # Quotation order state (see /api/doc-order-status).
             if isinstance(meta.get("order"), dict):
                 r["order"] = meta["order"]
+            # Tax Invoice: signed Delivery Order attached (see /api/doc-signed-do).
+            if isinstance(meta.get("signed_do"), dict):
+                r["signed_do"] = meta["signed_do"]
             # Sample DO (see Samples): status for the SAMPLE pill.
             if meta.get("sample"):
                 r["sample"] = meta["sample"].get("status") or "out"
+            # A signed DO attached to a Tax Invoice is reached from that
+            # invoice's "Signed DO" button, not listed as a document of its own.
+            if "SIGNED-DO" in os.path.basename(r["path"]).upper() and os.path.basename(os.path.normpath(folder)).upper() == "SCANNED_DO":
+                continue
             if not own_doc_ok(_folder_category(folder), r["path"]):
                 continue
             r.pop("path", None)
@@ -7991,7 +7998,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .xs-rejected{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
 .os-quoted{--xs:var(--muted);--xs-bg:var(--seg-bg);--xs-line:var(--line)}
 .os-ordered{--xs:var(--amber2);--xs-bg:var(--tint);--xs-line:var(--amber)}
+.os-invoiced{--xs:var(--info);--xs-bg:var(--info-bg);--xs-line:var(--info)}
 .os-completed{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
+.rbtn.sdobtn.on{background:var(--success-bg);color:var(--success);border-color:var(--success-line)}
 .os-lost{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
 .rbtn.orderbtn.on{background:var(--xs-bg);color:var(--xs);border-color:var(--xs-line)}
 #v-conversion{--cv-o:var(--amber);--cv-c:var(--success)}
@@ -9488,7 +9497,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <div class=cvcardhead><span id=cv-cardtitle>Per person</span><span class=cvlegend><span><i style="background:var(--cv-o)"></i>LPO Received</span><span><i style="background:var(--cv-c)"></i>Completed</span></span></div>
       <div id=cv-body><div class=muted style="padding:16px">Loading…</div></div>
     </div>
-    <div class=muted style="font-size:12px;margin-top:8px">Counts every Quotation made in the app (latest revision only), before VAT. A Quotation counts as LPO Received when it's marked Ordered in All Docs (Order ▾) or its status is Approved. It counts as Completed when it's marked Completed or a Tax Invoice has its number in "Order Number". Old Excel quotations aren't counted, because they don't record who made them.</div>
+    <div class=muted style="font-size:12px;margin-top:8px">Counts every Quotation made in the app (latest revision only), before VAT. A Quotation counts as LPO Received when it's marked Ordered in All Docs (Order ▾) or its status is Approved. It counts as Invoiced when a Tax Invoice has its number in "Order Number", and as Completed once that invoice has its signed DO attached (All Docs, Signed DO on the invoice). Completed counts the invoiced amount. Old Excel quotations aren't counted, because they don't record who made them.</div>
   </div>
   <div id=v-statement class=hide style="padding:20px;max-width:1100px;margin:0 auto">
     <div style="display:flex;justify-content:flex-end;margin:0 0 10px">
@@ -10275,6 +10284,18 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     </div>
     <div id=om-info class=muted style="font-size:11px;margin-bottom:8px"></div>
     <button class="btn dark" style="width:100%" onclick="saveOrderStatus()">Save</button>
+  </div>
+</div>
+<div class=clientpicker id=sdomenu style="width:300px">
+  <div style="padding:2px">
+    <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px" id=sdo-title>Signed DO</label>
+    <div id=sdo-info style="font-size:12.5px;margin-bottom:10px;line-height:1.45"></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button class="btn dark" id=sdo-open onclick="openSignedDo()">Open</button>
+      <button class=btn id=sdo-pick onclick="$('sdo-file').click()">Choose file…</button>
+      <button class=btn id=sdo-remove style="color:var(--danger)" onclick="removeSignedDo(this)">Remove</button>
+    </div>
+    <input type=file id=sdo-file accept=".pdf,.jpg,.jpeg,.png" style="display:none" onchange="uploadSignedDo(this)">
   </div>
 </div>
 <div class=clientpicker id=revmenu style="width:370px">
@@ -11208,6 +11229,7 @@ syncThemeIcon();
 const DOC_VIEWS={QTN2:'qtn2',INV:'inv',DO:'do',PO:'po',EXP:'exp',CAT:'catbuild'};
 const DOC_VIEW_LIST=Object.values(DOC_VIEWS);
 function view(v){
+  ['sdomenu','ordermenu'].forEach(id=>{const m=document.getElementById(id);if(m)m.style.display='none'});
   // Defense in depth for a restricted user — the corresponding nav
   // button/tile is already hidden (see applyAccessRestrictions()), this
   // just stops a direct view('settings')-style console call too. The
@@ -20455,12 +20477,14 @@ async function doBuildSubmittal(){
 // ---------------------------------------------------------------- Quote to Order (conversion per person / company)
 // Edy, 2026-12-17. Rows come from /api/conversion (one per Quotation, latest
 // revision, AED before VAT). Grouping and filtering happen here.
-const ORDER_STATES=[['quoted','Quoted','No order yet'],['ordered','Ordered','Client sent an LPO'],['completed','Completed','Delivered and invoiced'],['lost','Lost','Client went elsewhere']];
-const ORDER_LABEL=Object.fromEntries(ORDER_STATES.map(([k,l])=>[k,l]));
+// Completed can't be picked by hand: it comes from a Tax Invoice with this
+// quotation's number plus its signed DO (Edy, 2026-12-17).
+const ORDER_STATES=[['quoted','Quoted','No order yet'],['ordered','Ordered','Client sent an LPO'],['lost','Lost','Client went elsewhere']];
+const ORDER_LABEL={quoted:'Quoted',ordered:'Ordered',invoiced:'Invoiced',completed:'Completed',lost:'Lost'};
 let ORDER_REL='',OM_PICK='';
 function renderOmOpts(){
   $('om-opts').innerHTML=ORDER_STATES.map(([k,l,d])=>'<button type=button class="xsopt os-'+k+(OM_PICK===k?' on':'')+'" onclick="pickOm(\''+k+'\')"><span class=xsdot></span>'+l+'<small>'+d+'</small></button>').join('');
-  $('om-lpo-wrap').classList.toggle('hide',!['ordered','completed'].includes(OM_PICK))}
+  $('om-lpo-wrap').classList.toggle('hide',OM_PICK!=='ordered')}
 function pickOm(k){OM_PICK=k;renderOmOpts();if(k==='ordered'&&!$('om-lpo').value)$('om-lpo').focus()}
 function openOrderMenu(rel,ev){
   ev.stopPropagation();ORDER_REL=rel;
@@ -20476,13 +20500,13 @@ function openOrderMenu(rel,ev){
   const v=cur&&cur.value!=null?cur.value:rec.net_value;
   $('om-value').value=v!=null&&v!==''?Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'';
   $('om-info').textContent=cur?('Set to '+(ORDER_LABEL[cur.status]||cur.status)+' by '+(cur.by||'?')+' on '+(cur.at||'').slice(0,10)):'';
-  OM_PICK=cur?cur.status:'ordered';renderOmOpts()}
+  OM_PICK=cur&&cur.status!=='completed'?cur.status:'ordered';renderOmOpts()}
 function closeOrderMenu(){$('ordermenu').style.display='none'}
 document.addEventListener('click',e=>{
   if($('ordermenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#ordermenu')&&!e.target.closest('.orderbtn'))closeOrderMenu()});
 async function saveOrderStatus(){
   if(!OM_PICK){toast('Pick a status first.');return}
-  const withLpo=['ordered','completed'].includes(OM_PICK);
+  const withLpo=OM_PICK==='ordered';
   const body={rel:ORDER_REL,status:OM_PICK,lpo_number:withLpo?$('om-lpo').value.trim():'',value:withLpo?$('om-value').value.trim():''};
   const r=await fetch('/api/doc-order-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
     .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
@@ -20490,6 +20514,43 @@ async function saveOrderStatus(){
   closeOrderMenu();
   const rec=INDEX.find(x=>x.rel===ORDER_REL);if(rec)rec.order=r.order;
   renderList();toast('Marked '+ORDER_LABEL[OM_PICK])}
+
+// Signed DO on a Tax Invoice: attaching it makes the invoice's quotation
+// count as Completed in Sales Performance (see /api/doc-signed-do).
+let SDO_REL='';
+function openSdoMenu(rel,ev){
+  ev.stopPropagation();SDO_REL=rel;
+  const rec=INDEX.find(x=>x.rel===rel)||{},sd=rec.signed_do,canEdit=docAccessLevel('INV')!=='view';
+  $('sdo-title').textContent='Tax Invoice '+(rec.number||'')+' · signed DO';
+  $('sdo-info').innerHTML=sd?'<b>'+escHtml(sd.name||sd.file)+'</b><br><span class=muted>Attached by '+escHtml(sd.by||'?')+' on '+escHtml((sd.at||'').slice(0,10))+'</span>'
+    :'No signed DO yet. Attach the scan or a photo of the DO the client signed. Until then the quotation shows as Invoiced, not Completed.';
+  $('sdo-open').classList.toggle('hide',!sd);$('sdo-remove').classList.toggle('hide',!sd||!canEdit);
+  $('sdo-pick').classList.toggle('hide',!canEdit);$('sdo-pick').textContent=sd?'Replace…':'Choose file…';
+  $('sdo-remove').textContent='Remove';delete $('sdo-remove').dataset.armed;
+  const box=$('sdomenu'),r=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(r.left),window.innerWidth-316))+'px';
+  box.style.top=Math.max(8,Math.min(Math.round(r.bottom)+6,window.innerHeight-200))+'px';
+  box.style.display='block'}
+function closeSdoMenu(){$('sdomenu').style.display='none'}
+document.addEventListener('click',e=>{
+  if($('sdomenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#sdomenu')&&!e.target.closest('.sdobtn'))closeSdoMenu()});
+async function sdoPost(body){
+  const r=await fetch('/api/doc-signed-do',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not save.');return null}
+  const rec=INDEX.find(x=>x.rel===body.rel);if(rec){if(r.signed_do)rec.signed_do=r.signed_do;else delete rec.signed_do}
+  closeSdoMenu();renderList();return r}
+function uploadSignedDo(inp){
+  const f=inp.files&&inp.files[0];inp.value='';if(!f)return;
+  const rd=new FileReader();
+  rd.onload=async()=>{if(await sdoPost({rel:SDO_REL,file:rd.result,name:f.name}))toast('Signed DO attached. The quotation now counts as completed.')};
+  rd.readAsDataURL(f)}
+async function removeSignedDo(btn){
+  if(!btn.dataset.armed){btn.dataset.armed='1';btn.textContent='Click again to remove';setTimeout(()=>{delete btn.dataset.armed;btn.textContent='Remove'},2500);return}
+  if(await sdoPost({rel:SDO_REL,remove:true}))toast('Signed DO removed.')}
+async function openSignedDo(){
+  const r=await fetch('/open-signed-do?rel='+encodeURIComponent(SDO_REL)).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok)toast(r.error||'Could not open it.');closeSdoMenu()}
 
 let CV_ROWS=[],CV={period:'year',company:'',mode:'person'},CV_OPEN=new Set(),CV_ALL=true;
 async function loadConversion(){
@@ -20523,7 +20584,7 @@ function cvGroup(rows,keyFn,labelFn){
   return [...m.entries()].map(([k,g])=>({key:k,label:g.label,rows:g.rows,t:cvSum(g.rows)})).sort((a,b)=>b.t.q-a.t.q)}
 function cvQuoteRows(rows){
   return rows.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(r=>{
-    const how=r.how==='invoice'?'INV '+escHtml(r.invoices.join(', ')):r.how==='approved'?'status Approved':(r.lpo_number?'LPO '+escHtml(r.lpo_number):'');
+    const how=r.how==='invoice'?r.invoices.map(n=>'INV '+escHtml(n)+((r.invoices_signed||[]).includes(n)?' (signed DO)':' (waiting for signed DO)')).join(', '):r.how==='approved'?'status Approved':(r.lpo_number?'LPO '+escHtml(r.lpo_number):'');
     const sub=[escHtml(r.date),r.project?escHtml(r.project):'',how,r.currency!=='AED'?escHtml(r.currency)+' '+Number(r.value).toLocaleString('en-US'):''].filter(Boolean).join(' · ');
     return '<tr class="cvsub cvq"><td><div class=cvqline><a href="#" class=cvqlink onclick="event.preventDefault();cvOpenQuote(\''+escHtml(r.rel)+'\')">QTN '+escHtml(r.number)+(r.rev?' R'+r.rev:'')+'</a>'+
       '<span class="cvstate os-'+r.state+'">'+ORDER_LABEL[r.state]+'</span></div><div class=cvqsub>'+sub+'</div></td>'+
@@ -21543,6 +21604,11 @@ function renderList(){
     if(rowGenType==='QTN2'&&r.ext==='pdf'&&r.parsed&&docAccessLevel('QTN2')!=='view'){
       const os=r.order&&ORDER_LABEL[r.order.status]?r.order:null;
       actions+='<button class="rbtn orderbtn'+(os?' on os-'+os.status:'')+'" onclick="openOrderMenu(\''+rel+'\',event)" title="Did this quotation come back as an order?">'+(os?escHtml(ORDER_LABEL[os.status])+(os.lpo_number?' · '+escHtml(os.lpo_number):'')+' ▾':'Order ▾')+'</button>'}
+    // Tax Invoice: the signed DO that makes its quotation Completed (see openSdoMenu).
+    if(rowGenType==='INV'&&r.ext==='xlsx'&&r.parsed){
+      const sd=r.signed_do;
+      if(sd||docAccessLevel('INV')!=='view')
+        actions+='<button class="rbtn sdobtn'+(sd?' on':'')+'" onclick="openSdoMenu(\''+rel+'\',event)" title="The signed Delivery Order for this invoice">'+(sd?'✓ Signed DO ▾':'Attach Signed DO')+'</button>'}
     if(ROW_GEN_OPTIONS[rowGenType])
       actions+='<button class="rbtn qtngenbtn" onclick="openRowGenMenu(\''+rel+'\',\''+rowGenType+'\',event)" title="Generate the next document in this chain">Generate ▾</button>';
     // Download — per explicit request: cloud is the default home for
@@ -23336,6 +23402,9 @@ def api_admin_pcs():
 # Number" (qtn_number) is the quotation's number marks it Completed by
 # itself, at the invoiced value. Amounts are before VAT, in AED.
 ORDER_STATES = {"quoted": "Quoted", "ordered": "Ordered", "completed": "Completed", "lost": "Lost"}
+# What a person can still set by hand. Completed comes only from a Tax
+# Invoice with the quotation's number plus its signed DO (Edy, 2026-12-17).
+ORDER_MARKABLE = ("quoted", "ordered", "lost")
 FX_TO_AED = {"AED": 1.0, "USD": 3.6725, "SAR": 0.9793, "QAR": 1.0089, "EUR": 3.85, "GBP": 4.6, "INR": 0.043, "CNY": 0.51}
 _INV_LINK_CACHE = {}   # path -> (mtime, {qtn, value, currency, number})
 
@@ -23397,7 +23466,11 @@ def _conversion_rows(brand):
             if r.get("brand") and r["brand"] != brand:
                 continue
             groups.setdefault(_rev_group_key(r), []).append(r)
-    # Tax Invoices that name a quotation in "Order Number"
+    # Tax Invoices that name a quotation in "Order Number". An invoice only
+    # counts as Completed once its signed DO is attached (Edy, 2026-12-17):
+    # on the invoice itself (meta "signed_do") or via Submissions' scanned DO.
+    sub_signed = {_num_key(s.get("inv_number")) for s in load_submissions(brand)
+                  if s.get("scanned_do_rel") and s.get("inv_number")}
     inv_by_qtn = {}
     ifolder = folder_for("INV", brand=brand)
     if ifolder and os.path.isdir(ifolder):
@@ -23412,9 +23485,16 @@ def _conversion_rows(brand):
                 inv_by_qtn.setdefault(link["qtn"], {})
                 # one entry per invoice (its newest revision wins)
                 prev = inv_by_qtn[link["qtn"]].get(key)
+                signed = isinstance(_read_doc_meta(r["path"]).get("signed_do"), dict) or \
+                    _num_key(r.get("number")) in sub_signed
+                if prev:
+                    signed = signed or prev["signed"]
                 if not prev or int(r.get("rev") or 0) >= prev["rev"]:
                     inv_by_qtn[link["qtn"]][key] = {"rev": int(r.get("rev") or 0), "number": r.get("number"),
-                                                    "value_aed": link["value"] * _fx_to_aed(link["currency"])}
+                                                    "value_aed": link["value"] * _fx_to_aed(link["currency"]),
+                                                    "signed": signed}
+                else:
+                    prev["signed"] = signed
     rows = []
     for g in groups.values():
         g.sort(key=lambda r: int(r.get("rev") or 0), reverse=True)
@@ -23436,6 +23516,8 @@ def _conversion_rows(brand):
         ordered = completed = 0.0
         if order and order.get("status") in ORDER_STATES:
             state, how = order["status"], "marked"
+            if state == "completed":  # old manual mark: no longer proof of completion
+                state = "ordered"
         elif (sc.get("status") or "") == "Approved":
             state, how = "ordered", "approved"
         order_val = value
@@ -23446,14 +23528,15 @@ def _conversion_rows(brand):
                     order_val = order_val * _fx_to_aed(order["currency"]) / rate
             except (TypeError, ValueError):
                 pass
-        had_order = state in ("ordered", "completed")
+        had_order = state == "ordered"
         if invs and state != "lost":
-            state, how = "completed", "invoice"
-        if state == "ordered":
+            invoiced = sum(i["value_aed"] for i in invs)
+            completed = sum(i["value_aed"] for i in invs if i["signed"])
+            state = "completed" if all(i["signed"] for i in invs) else "invoiced"
+            how = "invoice"
+            ordered = max(order_val * rate if had_order else 0, invoiced)
+        elif state == "ordered":
             ordered = order_val * rate
-        elif state == "completed":
-            completed = sum(i["value_aed"] for i in invs) if invs else order_val * rate
-            ordered = max(order_val * rate if had_order else 0, completed)
         rows.append({
             "rel": os.path.relpath(top["path"], qfolder).replace(os.sep, "/"),
             "number": top.get("number"), "rev": int(top.get("rev") or 0), "date": top.get("date") or "",
@@ -23463,6 +23546,7 @@ def _conversion_rows(brand):
             "state": state, "how": how, "status": sc.get("status") or "",
             "lpo_number": (order or {}).get("lpo_number", ""),
             "invoices": [i["number"] for i in invs],
+            "invoices_signed": [i["number"] for i in invs if i["signed"]],
         })
     return rows
 
@@ -23500,7 +23584,9 @@ def api_doc_order_status():
             (meta.get("generated_by") or "").lower() != (session.get("user") or "").lower():
         return jsonify({"ok": False, "error": "You can only mark your own quotations."}), 403
     status = (data.get("status") or "").strip().lower()
-    if status not in ORDER_STATES:
+    if status == "completed":
+        return jsonify({"ok": False, "error": "A quotation is completed once its Tax Invoice has the signed DO attached."}), 400
+    if status not in ORDER_MARKABLE:
         return jsonify({"ok": False, "error": "Unknown order status."}), 400
     entry = {"status": status, "by": session.get("user", ""), "at": datetime.datetime.now().isoformat()}
     lpo = (data.get("lpo_number") or "").strip()
@@ -23527,6 +23613,91 @@ def api_doc_order_status():
     if len(parts) >= 2:
         uploaded = _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
     return jsonify({"ok": True, "order": entry, "uploaded": bool(uploaded)})
+
+# ---- Signed DO on a Tax Invoice (Edy, 2026-12-17): attaching the signed
+# Delivery Order is what makes the invoice's quotation count as Completed in
+# Sales Performance. The file goes into the brand's SCANNED_DO folder (synced
+# like every document); the invoice's .meta.json records it.
+SIGNED_DO_EXTS = (".pdf", ".jpg", ".jpeg", ".png")
+
+def _inv_meta_target(rel, need):
+    folder, path = resolve_rel(rel, need=need)
+    if not path:
+        return None, None, (jsonify({"ok": False, "error": _missing_msg(rel)}), 404)
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    if (rec.get("type") or "").upper() != "INV":
+        return None, None, (jsonify({"ok": False, "error": "A signed DO can only be attached to a Tax Invoice."}), 400)
+    return folder, path, None
+
+@app.post("/api/doc-signed-do")
+def api_doc_signed_do():
+    """{rel, file: data URL, name} attaches; {rel, remove: true} detaches."""
+    data = request.json or {}
+    rel = data.get("rel", "")
+    folder, path, err = _inv_meta_target(rel, "create")
+    if err:
+        return err
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    brand = (rec.get("brand") or current_brand()).upper()
+    meta = _read_doc_meta(path)
+    now = datetime.datetime.now().isoformat()
+    user = session.get("user", "")
+    if data.get("remove"):
+        if not isinstance(meta.get("signed_do"), dict):
+            return jsonify({"ok": True, "signed_do": None})
+        meta.setdefault("signed_do_history", []).append({"removed": meta["signed_do"].get("file"), "by": user, "at": now})
+        meta.pop("signed_do", None)
+    else:
+        url = data.get("file") or ""
+        name = os.path.basename(data.get("name") or "signed-do.pdf")
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in SIGNED_DO_EXTS:
+            return jsonify({"ok": False, "error": "Attach a PDF or a photo (JPG or PNG) of the signed DO."}), 400
+        if "," not in url:
+            return jsonify({"ok": False, "error": "No file received."}), 400
+        try:
+            raw = base64.b64decode(url.split(",", 1)[1])
+        except Exception:
+            return jsonify({"ok": False, "error": "Could not read that file."}), 400
+        if not raw:
+            return jsonify({"ok": False, "error": "That file is empty."}), 400
+        sfolder = scanned_do_folder(brand)
+        stem = engine._slug(f"{brand}_SIGNED-DO_{rec.get('number') or ''}_{rec.get('company') or ''}") or "SIGNED-DO"
+        fn = f"{stem}_{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}{ext}"
+        out = os.path.join(sfolder, fn)
+        with open(out, "wb") as f:
+            f.write(raw)
+        threading.Thread(target=photo_store.upload_document, args=(out, f"{brand}/SCANNED_DO/{fn}"), daemon=True).start()
+        entry = {"file": fn, "name": name, "by": user, "at": now}
+        meta["signed_do"] = entry
+        meta.setdefault("signed_do_history", []).append(entry)
+    meta["signed_do_history"] = meta.get("signed_do_history", [])[-30:]
+    _write_doc_meta(path, meta)
+    parts = os.path.normpath(folder).split(os.sep)
+    uploaded = True
+    if len(parts) >= 2:
+        uploaded = _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
+    return jsonify({"ok": True, "signed_do": meta.get("signed_do"), "uploaded": bool(uploaded)})
+
+@app.get("/open-signed-do")
+def open_signed_do():
+    """Open the signed DO attached to a Tax Invoice with the PC's own viewer."""
+    folder, path, err = _inv_meta_target(request.args.get("rel", ""), "view")
+    if err:
+        return err
+    sd = _read_doc_meta(path).get("signed_do") or {}
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    f = os.path.join(scanned_do_folder((rec.get("brand") or current_brand()).upper()), os.path.basename(sd.get("file") or ""))
+    if not sd.get("file") or not os.path.isfile(f):
+        return jsonify({"ok": False, "error": "The signed DO file isn't on this PC yet. Wait for the document sync and try again."})
+    import subprocess, sys
+    try:
+        if sys.platform.startswith("win"): os.startfile(f)
+        elif sys.platform == "darwin": subprocess.Popen(["open", f])
+        else: subprocess.Popen(["xdg-open", f])
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Could not open that file: {e}"})
+    return jsonify({"ok": True})
 
 # ---- Dashboard
 def _scan_brand_docs(brand=None):
