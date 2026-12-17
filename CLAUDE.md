@@ -2776,6 +2776,16 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   numbering; drafts/tabs keep `doc_type:'INV'` + `inv_kind`. PI PDFs now
   show a Discount row when discount is on. PI files are still not editable
   from All Docs (not in `EDITABLE_HTML_DOC_TYPES`).
+- Numbering fix (2026-12-17): flipping the switch on an open file (just
+  generated, or opened with Edit) kept `EDITING`, so Generate sent the Tax
+  Invoice as `replace` and the server deleted it while saving the PI; its
+  number then came back as "next" and was reused. Now the switch makes a
+  NEW document of the other kind (`INV_SWITCH_BACK` restores the open file
+  and its number when switched back), `/api/generate` never deletes a
+  `replace` file of another category, `nextNumber()` ignores stale
+  replies (`NN_SEQ`), a generated PI stays the open file (`EDITING=r.rel`),
+  and CLEAN_SIG comes from the form data (not the PI copy) so a finished
+  Proforma isn't autosaved as a draft.
 
 ## Admin Tools: tabs + People grid, access per brand (2026-12-17)
 

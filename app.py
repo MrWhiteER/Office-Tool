@@ -5378,6 +5378,15 @@ def api_generate():
     # cloud-first storage model this replaced).
     folder = folder_for(dtype, brand=gen_brand)
     replace = (data.get("replace", "") or "").strip()
+    # Never delete a document of another kind (Edy, 2026-12-17): a Tax
+    # Invoice switched to Proforma came in with the invoice as `replace`,
+    # and saving the PI deleted the invoice, so its number was reused.
+    # QTN -> QTN2 still counts as the same kind (_doc_category).
+    if replace:
+        _of, _op = resolve_rel(replace)
+        _old = engine.parse_filename(os.path.basename(_op)) if _op else None
+        if _old and _doc_category(_old["type"]) != _doc_category(dtype):
+            replace = ""
     extra_xlsx = None
     new_revision = False
     # Editing a Sample DO keeps it a Sample DO (title, return-by box) and
@@ -12634,12 +12643,27 @@ function applyInvKindUI(){
   if(TYPE==='INV'&&n&&n.previousElementSibling)n.previousElementSibling.textContent=INV_KIND==='PI'?'PI Number':'INV Number';
   const g=$('genbtn');
   if(TYPE==='INV'&&g)g.textContent=INV_KIND==='PI'?'Generate PDF':'Generate Excel + PDF'}
+// Numbering fix (Edy, 2026-12-17): flipping the switch on an OPEN file
+// used to keep EDITING pointed at it, so Generate sent it as `replace` and
+// the server deleted the Tax Invoice while saving the Proforma (its number
+// then came back as "next" and got reused). Now the switch turns the form
+// into a NEW document of the other kind (next number of that kind, nothing
+// replaced); switching back restores the open file and its own number.
+let INV_SWITCH_BACK=null;
 function setInvKind(k,silent){
+  const prev=INV_KIND;
   INV_KIND=k==='PI'?'PI':'INV';
   applyInvKindUI();
-  if(silent)return;
+  if(silent){INV_SWITCH_BACK=null;return}
+  if(INV_KIND===prev)return;
+  const n=$('h-number');
+  if(INV_SWITCH_BACK&&INV_SWITCH_BACK.kind===INV_KIND){
+    EDITING=INV_SWITCH_BACK.editing;if(n)n.value=INV_SWITCH_BACK.number;INV_SWITCH_BACK=null}
+  else{
+    if(EDITING){INV_SWITCH_BACK={kind:prev,editing:EDITING,number:n?n.value:''};EDITING=null}
+    nextNumber(true)}
   if(!EDITING)$('title').textContent=INV_KIND==='PI'?'New Proforma Invoice':'New Tax Invoice';
-  nextNumber(true);runPreview()}
+  runPreview()}
 function invKindForSend(data){
   if(!isProforma())return data;
   data.doc_type='PI';
@@ -17996,7 +18020,10 @@ async function loadCfg(){await fetch('/api/config').then(r=>r.json());
   // folder, see folder_for()'s own comment, so there's no more "not set
   // up yet" state to check for here at all.
   nextNumber();onCompany()}
-async function nextNumber(force){const r=await fetch('/api/next-number?type='+(isProforma()?'PI':TYPE)).then(r=>r.json());const el=$('h-number');if(el&&(force||!el.value))el.value=String(r.next).padStart(4,'0')}
+// NN_SEQ: only the latest request may fill the box, so a quick
+// Tax Invoice -> Proforma -> Tax Invoice flip can't leave the PI number behind.
+let NN_SEQ=0;
+async function nextNumber(force){const seq=++NN_SEQ,t=isProforma()?'PI':TYPE;const r=await fetch('/api/next-number?type='+t).then(r=>r.json());if(seq!==NN_SEQ)return;const el=$('h-number');if(el&&(force||!el.value))el.value=String(r.next).padStart(4,'0')}
 
 function companyVal(){return isQtnLike()?richText($('company-rich')):$('company').value.trim()}
 function setCompanyVal(v){$('company').value=v;$('company-rich').textContent=v}
@@ -18649,7 +18676,11 @@ function genDoneNew(){
   startNewDocument()}
 document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('#buildwrap .left'))hideGenDone()},true);
 async function generate(){
-  const data=invKindForSend(collectDocData());data.replace=EDITING||'';
+  // invKindForSend changes a Proforma's copy (doc_type PI, valid_until...),
+  // so CLEAN_SIG below must come from the untouched form data, or autosave
+  // sees a "changed" form and saves the finished Proforma as a draft.
+  const formData=collectDocData();
+  const data=invKindForSend({...formData});data.replace=EDITING||'';
   if(!data.company){alert(TYPE==='CAT'?'Enter the product name.':TYPE==='EXP'?'Enter the employee name.':'Enter the company name.');return null}
   if(!data.number){alert('Enter a document number.');return null}
   if(TYPE==='CAT'&&!EDITING){
@@ -18682,10 +18713,14 @@ async function generate(){
   if(r.needs_approval||r.numbering_locked){showApprovalNeeded(r,data);return r}
   if(r.error){alert(r.error);return r}
   if(data.notes)rememberUsedNotes(data.notes);
-  EDITING=r.xlsx||null;
+  // A Proforma is PDF-only (no xlsx): keep its PDF as the open file, so
+  // "Continue on this file" updates it instead of making a second PI with
+  // the same number.
+  EDITING=r.xlsx||(data.doc_type==='PI'?r.rel:null)||null;
+  INV_SWITCH_BACK=null;
   // The form now matches a real saved document, so autosave stays quiet
   // until something is actually changed (see autosaveDraft).
-  GEN_SEQ++;CLEAN_SIG=docSig(data);
+  GEN_SEQ++;CLEAN_SIG=docSig(formData);
   // a draft's job is done once it becomes a real generated document — skip
   // the Recycle Bin here, see deleteDraft's own comment
   if(EDITING_DRAFT){deleteDraft(EDITING_DRAFT,true);EDITING_DRAFT=null}
