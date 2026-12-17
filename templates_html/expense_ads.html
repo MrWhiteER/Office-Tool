@@ -28,8 +28,8 @@
     <!-- Angled two-tone rule, echoing the logo's own slanted "A" stroke —
          a clean chevron rather than a straight line, without overdoing it. -->
     <div style="display:flex;gap:5px;margin-top:11px;">
-      <div style="height:5px;flex:1;background:#111111;clip-path:polygon(0 0,100% 0,calc(100% - 16px) 100%,0 100%);"></div>
-      <div style="height:5px;width:78px;background:#e2231a;clip-path:polygon(16px 0,100% 0,100% 100%,0 100%);"></div>
+      <div style="height:5px;flex:1;background:{{ theme.rule }};clip-path:polygon(0 0,100% 0,calc(100% - 16px) 100%,0 100%);"></div>
+      <div style="height:5px;width:78px;background:{{ theme.accent }};clip-path:polygon(16px 0,100% 0,100% 100%,0 100%);"></div>
     </div>
   </div>
 
@@ -49,15 +49,15 @@
       {% endif %}
     </div>
     <div style="display:flex;flex-direction:column;border:1px solid #e8e8e8;border-radius:2px;overflow:hidden;">
-      <div style="padding:8px 16px;border-bottom:1px solid #e8e8e8;border-left:3px solid #e2231a;flex:1;">
+      <div style="padding:8px 16px;border-bottom:1px solid #e8e8e8;border-left:3px solid {{ theme.edge }};flex:1;">
         <div style="font-family:'IBM Plex Sans',sans-serif;font-size:8px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9a9a9a;">Report No.</div>
         <div style="font-size:12px;font-weight:700;margin-top:2px;" class="num">{{ report_number }}</div>
       </div>
-      <div style="padding:8px 16px;border-bottom:1px solid #e8e8e8;border-left:3px solid #e2231a;flex:1;">
+      <div style="padding:8px 16px;border-bottom:1px solid #e8e8e8;border-left:3px solid {{ theme.edge }};flex:1;">
         <div style="font-family:'IBM Plex Sans',sans-serif;font-size:8px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9a9a9a;">Date</div>
         <div style="font-size:12px;font-weight:700;margin-top:2px;">{{ date }}</div>
       </div>
-      <div style="padding:8px 16px;border-left:3px solid #e2231a;flex:1;">
+      <div style="padding:8px 16px;border-left:3px solid {{ theme.edge }};flex:1;">
         <div style="font-family:'IBM Plex Sans',sans-serif;font-size:8px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9a9a9a;">Period</div>
         <div style="font-size:12px;font-weight:700;margin-top:2px;">{{ period_from }} &ndash; {{ period_to }}</div>
       </div>
@@ -67,7 +67,7 @@
   <!-- ===== LINE ITEMS ===== -->
   <table style="width:100%;border-collapse:collapse;font-size:10px;">
     <thead>
-      <tr style="background:#e2231a;color:#fff;font-family:'IBM Plex Sans',sans-serif;">
+      <tr style="background:{{ theme.thead }};color:#fff;font-family:'IBM Plex Sans',sans-serif;">
         <th style="padding:8px 6px;text-align:center;font-weight:700;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:28px;">No</th>
         <th style="padding:8px 6px;text-align:left;font-weight:700;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:64px;">Date</th>
         <th style="padding:8px 6px;text-align:left;font-weight:700;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:90px;">Product</th>
@@ -78,7 +78,7 @@
     </thead>
     <tbody>
       {% for row in rows %}
-      <tr style="background:{{ '#fbf2f1' if loop.index0 is even else '#ffffff' }};">
+      <tr style="background:{{ theme.row_tint if loop.index0 is even else '#ffffff' }};">
         <td style="padding:7px 6px;text-align:center;color:#9a9a9a;border-bottom:1px solid #eee;" class="num">{{ row.no }}</td>
         <td style="padding:7px 6px;color:#5a5a5a;border-bottom:1px solid #eee;" class="num">{{ row.date }}</td>
         <td style="padding:7px 6px;font-weight:700;color:#111111;border-bottom:1px solid #eee;">{{ row.product }}</td>
@@ -96,9 +96,9 @@
       <div style="font-family:'IBM Plex Sans',sans-serif;font-size:8px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#9a9a9a;margin-bottom:4px;">Amount in Words</div>
       <div style="font-size:10.5px;color:#3a3a3a;line-height:1.5;">{{ amount_words }}</div>
     </div>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:28px;width:260px;flex-shrink:0;padding:11px 16px;background:#111111;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:28px;width:260px;flex-shrink:0;padding:11px 16px;background:{{ theme.total }};">
       <span style="font-family:'IBM Plex Sans',sans-serif;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#fff;">Total</span>
-      <span class="num" style="font-size:16px;font-weight:800;color:#ff4136;">{{ total }}</span>
+      <span class="num" style="font-size:16px;font-weight:800;color:{{ theme.total_amount }};">{{ total }}</span>
     </div>
   </div>
 
