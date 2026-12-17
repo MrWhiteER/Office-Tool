@@ -2878,3 +2878,31 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   that invoice number counts too. Completed = signed invoices' value
   (partial deliveries count partly). "Completed" can no longer be picked in
   Order ▾ (`ORDER_MARKABLE`); old manual Completed marks read as Ordered.
+
+## All Docs rows: job tracker on click + invoice payment (2026-12-17)
+
+Edy picked option C (mockups in project files `alldocs-rows/`).
+- **Row**: chevron, type pill, number, name, a job chip (`JOB_CHIP`,
+  `r.job.state` from `/api/index`), Print, **Open with ▾** (PDF reader /
+  Excel / Word, `openOpenWithMenu`), a download icon button (`DL_ICON_SVG`,
+  tray + arrow, always a menu: `openDlMenu`), Edit always far right. The
+  separate PDF/Excel/Word buttons are gone.
+- **Click a row** (`toggleRowJob`, `JOB_OPEN`) to open `.jobpanel` under it:
+  the job tracker from `GET /api/doc-job?rel=` (Quotation → LPO Received →
+  Invoiced → Signed DO → Paid, `_job_steps`; works from QTN2, INV, DO via
+  Submissions, PI sidecar `qtn_number`, RV/CN via their invoice number) and
+  the buttons that used to crowd the row: Signed DO, Payment ▾ (INV),
+  Order ▾ (QTN2), Set Status ▾ (EXP), **RV ▾** (was "Revisions"), Family,
+  **Create next ▾** (was "Generate": makes the next document in the chain).
+- **Invoice payment** (`PAYMENT_STATES` pending/partial/paid,
+  `_inv_payment`): a status set by hand (`POST /api/doc-payment-status`,
+  meta `payment` + `payment_history`, synced via R2) wins; otherwise
+  Payment Receipts whose sidecar `invoice_number` matches decide it (sum vs
+  the invoice's gross total, `_rv_paid_by_invoice`); otherwise the Statement
+  of Account Paid tick. Statement's mark-paid also writes the invoice meta,
+  and a hand-set status updates this PC's ledger.
+- `_job_index(brand)` (replaces the body of `_conversion_rows`) returns the
+  Sales Performance rows plus every app-made invoice (quotation link,
+  signed, payment, AED values). Quotation state `paid` = every linked
+  invoice signed and paid. Sales Performance has a **Paid** column
+  (`paid_aed`, partial payments count pro rata, % of Completed).

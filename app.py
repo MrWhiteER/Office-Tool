@@ -4733,6 +4733,25 @@ def api_index():
             r["in_progress"] = True
     companies = sorted({r["company_label"] for r in recs}, key=str.lower)
     projects = sorted({r["project_label"] for r in recs if r.get("project_label")}, key=str.lower)
+    # Job state chip (Edy, 2026-12-17): quotations show how far the job got,
+    # Tax Invoices show signed DO / payment. See _job_index.
+    try:
+        _jrows, _jinvs = _job_index(brand)
+        qstate = {_num_key(x["number"]): x for x in _jrows}
+        istate = {(k[0], k[1]): v for k, v in _jinvs.items()}
+        for r in recs:
+            t = (r.get("type") or "").upper()
+            if t == "QTN2" and r.get("parsed"):
+                q = qstate.get(_num_key(r.get("number")))
+                if q and q["state"] != "quoted":
+                    r["job"] = {"state": q["state"]}
+            elif t == "INV" and r.get("parsed"):
+                i = istate.get((_num_key(r.get("number")), r.get("company_label", "")))
+                if i:
+                    r["payment"] = i["payment"]
+                    r["job"] = {"state": i["payment"]["status"] if i["signed"] else "awaiting_do"}
+    except Exception:
+        traceback.print_exc()
     recs = _collapse_revisions(recs)
     return jsonify({"records": recs, "companies": companies, "projects": projects,
                      "attns": sorted(attns), "addresses": sorted(addresses), "brand": brand})
@@ -5774,6 +5793,20 @@ def api_finance_mark_paid():
     entry["paid"] = bool(data.get("paid"))
     entry["paid_date"] = (data.get("paid_date") or datetime.date.today().isoformat()) if entry["paid"] else None
     save_ledger(brand, entries)
+    # same state on the invoice itself, so All Docs and other PCs see it
+    try:
+        ipath = os.path.join(folder_for("INV", brand=brand), entry["rel"])
+        if os.path.isfile(ipath):
+            meta = _read_doc_meta(ipath)
+            pe = {"status": "paid" if entry["paid"] else "pending", "by": session.get("user", ""),
+                  "at": datetime.datetime.now().isoformat(), "note": "Statement of Account"}
+            meta["payment"] = pe
+            meta.setdefault("payment_history", []).append(pe)
+            meta["payment_history"] = meta["payment_history"][-30:]
+            _write_doc_meta(ipath, meta)
+            _upload_doc_meta(ipath, f"{brand}/INV/{os.path.basename(ipath)}")
+    except Exception:
+        pass
     return jsonify({"ledger": entries})
 
 @app.post("/api/browse-scanned-do")
@@ -8000,6 +8033,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .os-ordered{--xs:var(--amber2);--xs-bg:var(--tint);--xs-line:var(--amber)}
 .os-invoiced{--xs:var(--info);--xs-bg:var(--info-bg);--xs-line:var(--info)}
 .os-completed{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
+.os-paid{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
+.ps-pending,.ps-partial{--xs:var(--amber2);--xs-bg:var(--tint);--xs-line:var(--amber)}
+.ps-paid{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
 .rbtn.sdobtn.on{background:var(--success-bg);color:var(--success);border-color:var(--success-line)}
 .os-lost{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
 .rbtn.orderbtn.on{background:var(--xs-bg);color:var(--xs);border-color:var(--xs-line)}
@@ -8046,7 +8082,30 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .famchip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;padding:4px 5px 4px 10px;border-radius:20px;background:var(--tint);color:var(--amber2);margin:0 6px 6px 0}
 .famchip button{border:none;background:transparent;cursor:pointer;font-size:13px;line-height:1;color:inherit;padding:3px;border-radius:50%;display:flex;align-items:center;justify-content:center}
 .famchip button:hover{background:rgba(0,0,0,.1)}
-.rowactions{display:flex;gap:6px;flex-shrink:0}
+.rowactions{display:flex;gap:6px;flex-shrink:0;align-items:center}
+/* All Docs job tracker (Edy, 2026-12-17, option C): click a row to open it. */
+.list .row .rowchev{width:12px;color:var(--muted);font-size:10px;flex-shrink:0;transition:transform .18s cubic-bezier(.23,1,.32,1)}
+.list .row.rowopen{background:var(--tint)}
+.list .row.rowopen .rowchev{transform:rotate(90deg)}
+.jobpanel{display:flex;gap:22px;align-items:flex-start;padding:14px 18px 14px 46px;border-bottom:1px solid var(--line);background:var(--surface-2,#faf9f6);cursor:default}
+.rowgroup .jobpanel:last-child{border-bottom:none}
+.jobtrack{display:flex;align-items:flex-start;flex:1;min-width:0}
+.jobstep{display:flex;flex-direction:column;align-items:center;gap:4px;width:100px;flex-shrink:0;text-align:center;font-size:11.5px;font-weight:600;color:var(--muted)}
+.jobstep .jc{width:22px;height:22px;border-radius:50%;background:var(--line);display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;font-weight:700}
+.jobstep.done{color:var(--ink)}.jobstep.done .jc{background:var(--success)}
+.jobstep.now{color:var(--amber2)}.jobstep.now .jc{background:var(--amber);box-shadow:0 0 0 4px var(--tint)}
+.jobstep small{font-weight:500;color:var(--muted);font-size:10.5px;max-width:100px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jobline{flex:0 1 26px;min-width:8px;height:2px;background:var(--line);margin-top:10px}.jobline.done{background:var(--success)}
+.jobacts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:300px;margin-left:auto;flex-shrink:0}
+.jobnote{font-size:12px;color:var(--muted);padding-top:3px}
+.jobchip{white-space:nowrap;font-size:10.5px;font-weight:700;border-radius:20px;padding:3px 9px;background:var(--xs-bg);color:var(--xs);box-shadow:0 0 0 1px var(--xs-line)}
+.js-ordered,.js-pending,.js-partial,.js-completed{--xs:var(--amber2);--xs-bg:var(--tint);--xs-line:var(--amber)}
+.js-invoiced,.js-awaiting_do{--xs:var(--info);--xs-bg:var(--info-bg);--xs-line:var(--info)}
+.js-paid{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
+.js-lost{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
+.rbtn.dlicon{display:inline-flex;align-items:center;gap:3px;padding:5px 8px}
+.rbtn.dlicon svg{width:15px;height:15px}
+.rbtn.paybtn.on{background:var(--xs-bg);color:var(--xs);border-color:var(--xs-line)}
 .subcard{background:var(--card-bg);border:1px solid var(--line);border-radius:11px;padding:14px;margin-bottom:12px;box-shadow:var(--shadow-sm)}
 .subtop{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
 .subname{font-weight:700;font-size:13.5px;color:var(--ink)}
@@ -9497,7 +9556,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <div class=cvcardhead><span id=cv-cardtitle>Per person</span><span class=cvlegend><span><i style="background:var(--cv-o)"></i>LPO Received</span><span><i style="background:var(--cv-c)"></i>Completed</span></span></div>
       <div id=cv-body><div class=muted style="padding:16px">Loading…</div></div>
     </div>
-    <div class=muted style="font-size:12px;margin-top:8px">Counts every Quotation made in the app (latest revision only), before VAT. A Quotation counts as LPO Received when it's marked Ordered in All Docs (Order ▾) or its status is Approved. It counts as Invoiced when a Tax Invoice has its number in "Order Number", and as Completed once that invoice has its signed DO attached (All Docs, Signed DO on the invoice). Completed counts the invoiced amount. Old Excel quotations aren't counted, because they don't record who made them.</div>
+    <div class=muted style="font-size:12px;margin-top:8px">Counts every Quotation made in the app (latest revision only), before VAT. A Quotation counts as LPO Received when it's marked Ordered in All Docs (Order ▾) or its status is Approved. It counts as Invoiced when a Tax Invoice has its number in "Order Number", and as Completed once that invoice has its signed DO attached (All Docs, Signed DO on the invoice). Completed counts the invoiced amount. Paid counts what the client has paid on those invoices (Payment Receipts, or the invoice's payment status in All Docs). Old Excel quotations aren't counted, because they don't record who made them.</div>
   </div>
   <div id=v-statement class=hide style="padding:20px;max-width:1100px;margin:0 auto">
     <div style="display:flex;justify-content:flex-end;margin:0 0 10px">
@@ -10284,6 +10343,21 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     </div>
     <div id=om-info class=muted style="font-size:11px;margin-bottom:8px"></div>
     <button class="btn dark" style="width:100%" onclick="saveOrderStatus()">Save</button>
+  </div>
+</div>
+<div class=clientpicker id=paymenu style="width:300px">
+  <div style="padding:2px">
+    <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px" id=pay-title>Payment</label>
+    <div class=xsopts id=pay-opts></div>
+    <div id=pay-amount-wrap class=hide>
+      <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px" id=pay-amount-label>Amount received so far</label>
+      <input id=pay-amount type=text inputmode=decimal style="width:100%;box-sizing:border-box;margin-bottom:8px">
+    </div>
+    <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px">Note (optional)</label>
+    <input id=pay-note type=text style="width:100%;box-sizing:border-box;margin-bottom:8px" placeholder="e.g. cheque no., bank transfer ref.">
+    <div id=pay-info class=muted style="font-size:11px;margin-bottom:8px"></div>
+    <button class="btn dark" style="width:100%" onclick="savePayment()">Save</button>
+    <button class=btn style="width:100%;margin-top:6px" id=pay-auto onclick="savePayment(true)">Let receipts decide (automatic)</button>
   </div>
 </div>
 <div class=clientpicker id=sdomenu style="width:300px">
@@ -11229,7 +11303,8 @@ syncThemeIcon();
 const DOC_VIEWS={QTN2:'qtn2',INV:'inv',DO:'do',PO:'po',EXP:'exp',CAT:'catbuild'};
 const DOC_VIEW_LIST=Object.values(DOC_VIEWS);
 function view(v){
-  ['sdomenu','ordermenu'].forEach(id=>{const m=document.getElementById(id);if(m)m.style.display='none'});
+  ['sdomenu','ordermenu','paymenu'].forEach(id=>{const m=document.getElementById(id);if(m)m.style.display='none'});
+  if(typeof closeCtxMenu==='function')closeCtxMenu();
   // Defense in depth for a restricted user — the corresponding nav
   // button/tile is already hidden (see applyAccessRestrictions()), this
   // just stops a direct view('settings')-style console call too. The
@@ -19343,7 +19418,7 @@ function openDlMenu(rel,ev){
   if(f.includes('docx')||f.includes('doc'))DL_FILES.push(['Word',base+'.'+(f.includes('docx')?'docx':'doc')]);
   const b=ev.currentTarget.getBoundingClientRect();
   showCtxMenu({preventDefault(){},stopPropagation(){ev.stopPropagation()},clientX:b.left,clientY:b.bottom+4},
-    DL_FILES.map((x,i)=>'<div class=cpitem style="cursor:pointer" onclick="closeCtxMenu();downloadDocFromAllDocs(DL_FILES['+i+'][1])"><span class=cpname>⬇ '+x[0]+'</span></div>').join(''))}
+    DL_FILES.map((x,i)=>'<div class=cpitem style="cursor:pointer;display:flex;align-items:center;gap:8px" onclick="closeCtxMenu();downloadDocFromAllDocs(DL_FILES['+i+'][1])"><span style="width:15px;height:15px;display:inline-flex">'+DL_ICON_SVG+'</span><span class=cpname>Download '+x[0]+'</span></div>').join(''))}
 async function downloadDocFromAllDocs(rel){
   toast('Choose where to save…');
   const r=await fetch('/api/doc-download',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -19755,7 +19830,7 @@ async function loadIndex(){
   // fgroup stay session-only).
   restoreFilter('search','');
   restoreFilter('fsort','desc');
-  const r=await loadClients();INDEX=r.records||[];
+  JOB_CACHE={};const r=await loadClients();INDEX=r.records||[];
   const cl=r.companies||[...new Set(INDEX.map(x=>x.company_label))];
   const curCo=$('fcompany').value;
   $('fcompany').innerHTML='<option value=all>All companies</option>'+cl.map(c=>'<option'+(c===curCo?' selected':'')+'>'+c+'</option>').join('');
@@ -20480,7 +20555,7 @@ async function doBuildSubmittal(){
 // Completed can't be picked by hand: it comes from a Tax Invoice with this
 // quotation's number plus its signed DO (Edy, 2026-12-17).
 const ORDER_STATES=[['quoted','Quoted','No order yet'],['ordered','Ordered','Client sent an LPO'],['lost','Lost','Client went elsewhere']];
-const ORDER_LABEL={quoted:'Quoted',ordered:'Ordered',invoiced:'Invoiced',completed:'Completed',lost:'Lost'};
+const ORDER_LABEL={quoted:'Quoted',ordered:'Ordered',invoiced:'Invoiced',completed:'Completed',paid:'Paid',lost:'Lost'};
 let ORDER_REL='',OM_PICK='';
 function renderOmOpts(){
   $('om-opts').innerHTML=ORDER_STATES.map(([k,l,d])=>'<button type=button class="xsopt os-'+k+(OM_PICK===k?' on':'')+'" onclick="pickOm(\''+k+'\')"><span class=xsdot></span>'+l+'<small>'+d+'</small></button>').join('');
@@ -20513,7 +20588,7 @@ async function saveOrderStatus(){
   if(!r.ok){toast(r.error||'Could not save.');return}
   closeOrderMenu();
   const rec=INDEX.find(x=>x.rel===ORDER_REL);if(rec)rec.order=r.order;
-  renderList();toast('Marked '+ORDER_LABEL[OM_PICK])}
+  JOB_CACHE={};loadIndex();toast('Marked '+ORDER_LABEL[OM_PICK])}
 
 // Signed DO on a Tax Invoice: attaching it makes the invoice's quotation
 // count as Completed in Sales Performance (see /api/doc-signed-do).
@@ -20539,7 +20614,7 @@ async function sdoPost(body){
     .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
   if(!r.ok){toast(r.error||'Could not save.');return null}
   const rec=INDEX.find(x=>x.rel===body.rel);if(rec){if(r.signed_do)rec.signed_do=r.signed_do;else delete rec.signed_do}
-  closeSdoMenu();renderList();return r}
+  closeSdoMenu();JOB_CACHE={};loadIndex();return r}
 function uploadSignedDo(inp){
   const f=inp.files&&inp.files[0];inp.value='';if(!f)return;
   const rd=new FileReader();
@@ -20570,7 +20645,7 @@ function cvPeriodStart(){
   if(CV.period==='year')return y+'-01-01';
   return ''}
 function cvCompanyKey(c){return String(c||'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim()}
-function cvSum(rows){return rows.reduce((s,r)=>{s.n++;s.q+=r.quoted_aed;s.o+=r.ordered_aed;s.c+=r.completed_aed;return s},{n:0,q:0,o:0,c:0})}
+function cvSum(rows){return rows.reduce((s,r)=>{s.n++;s.q+=r.quoted_aed;s.o+=r.ordered_aed;s.c+=r.completed_aed;s.p+=r.paid_aed||0;return s},{n:0,q:0,o:0,c:0,p:0})}
 function cvMoney(n){return 'AED '+Math.round(n).toLocaleString('en-US')}
 function cvPct(a,b){return b?Math.round(a/b*100)+'%':'—'}
 function cvCells(t,count){
@@ -20578,17 +20653,18 @@ function cvCells(t,count){
   return '<td>'+(count?t.n:'')+'</td><td>'+cvMoney(t.q)+'</td>'+
     '<td>'+cvMoney(t.o)+'<span class="cvpct o">'+cvPct(t.o,t.q)+'</span></td>'+
     '<td>'+cvMoney(t.c)+'<span class="cvpct c">'+cvPct(t.c,t.q)+'</span></td>'+
+    '<td>'+cvMoney(t.p||0)+'<span class="cvpct c">'+cvPct(t.p||0,t.c)+'</span></td>'+
     '<td style="width:170px"><div class=cvmini><span style="width:'+cw+'%;background:var(--cv-c)"></span><span style="width:'+(ow-cw)+'%;background:var(--cv-o)"></span></div></td>'}
 function cvGroup(rows,keyFn,labelFn){
   const m=new Map();rows.forEach(r=>{const k=keyFn(r);if(!m.has(k))m.set(k,{label:labelFn(r),rows:[]});m.get(k).rows.push(r)});
   return [...m.entries()].map(([k,g])=>({key:k,label:g.label,rows:g.rows,t:cvSum(g.rows)})).sort((a,b)=>b.t.q-a.t.q)}
 function cvQuoteRows(rows){
   return rows.slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(r=>{
-    const how=r.how==='invoice'?r.invoices.map(n=>'INV '+escHtml(n)+((r.invoices_signed||[]).includes(n)?' (signed DO)':' (waiting for signed DO)')).join(', '):r.how==='approved'?'status Approved':(r.lpo_number?'LPO '+escHtml(r.lpo_number):'');
+    const how=r.how==='invoice'?r.invoices.map(n=>'INV '+escHtml(n)+((r.invoices_signed||[]).includes(n)?((r.invoices_paid||[]).includes(n)?' (paid)':' (signed DO, payment pending)'):' (waiting for signed DO)')).join(', '):r.how==='approved'?'status Approved':(r.lpo_number?'LPO '+escHtml(r.lpo_number):'');
     const sub=[escHtml(r.date),r.project?escHtml(r.project):'',how,r.currency!=='AED'?escHtml(r.currency)+' '+Number(r.value).toLocaleString('en-US'):''].filter(Boolean).join(' · ');
     return '<tr class="cvsub cvq"><td><div class=cvqline><a href="#" class=cvqlink onclick="event.preventDefault();cvOpenQuote(\''+escHtml(r.rel)+'\')">QTN '+escHtml(r.number)+(r.rev?' R'+r.rev:'')+'</a>'+
       '<span class="cvstate os-'+r.state+'">'+ORDER_LABEL[r.state]+'</span></div><div class=cvqsub>'+sub+'</div></td>'+
-      cvCells({n:1,q:r.quoted_aed,o:r.ordered_aed,c:r.completed_aed},false)+'</tr>'}).join('')}
+      cvCells({n:1,q:r.quoted_aed,o:r.ordered_aed,c:r.completed_aed,p:r.paid_aed||0},false)+'</tr>'}).join('')}
 function cvOpenQuote(rel){view('all');setTimeout(()=>{const inp=$('search');const rec=CV_ROWS.find(x=>x.rel===rel);if(inp&&rec){inp.value=rec.number;inp.dispatchEvent(new Event('input'))}},400)}
 function renderConversion(){
   document.querySelectorAll('#cv-period button').forEach(b=>b.classList.toggle('on',b.dataset.p===CV.period));
@@ -20605,7 +20681,7 @@ function renderConversion(){
   const byPerson=CV.mode==='person';
   $('cv-cardtitle').textContent=byPerson?'Per person':'Per company';
   const outer=byPerson?cvGroup(rows,r=>(r.by||'?').toLowerCase(),r=>r.by||'Unknown'):cvGroup(rows,r=>cvCompanyKey(r.company),r=>r.company);
-  let h='<table class=cvtable><tr><th>'+(byPerson?'Person':'Company')+'</th><th>Quotations</th><th>Quoted</th><th>LPO Received</th><th>Completed</th><th></th></tr>';
+  let h='<table class=cvtable><tr><th>'+(byPerson?'Person':'Company')+'</th><th>Quotations</th><th>Quoted</th><th>LPO Received</th><th>Completed</th><th title="Paid, as a share of Completed">Paid</th><th></th></tr>';
   outer.forEach(g=>{
     const open=CV_OPEN.has(g.key);
     h+='<tr class=cvtop onclick="cvToggle(\''+escHtml(g.key).replace(/'/g,"\\'")+'\')"><td><span class=cvcaret>'+(open?'▾':'▸')+'</span>'+
@@ -21456,6 +21532,101 @@ async function pasteAllDocsHere(targetCompany){
   if(res.errors&&res.errors.length)alert('Some documents could not be moved:\n'+res.errors.map(e=>e.rel+': '+e.error).join('\n'));
   else toast(res.moved.length+' document'+(res.moved.length>1?'s':'')+' moved to '+targetCompany)}
 function allDocsRowLabel(r){return r.type==='CAT'?(r.company_label||r.project_label):(r.project_label||r.company_label)}
+// ---------------------------------------------------------------- All Docs job tracker (option C)
+// Edy, 2026-12-17. Click a row to open a panel under it: the job it belongs
+// to (Quotation → LPO Received → Invoiced → Signed DO → Paid, from
+// /api/doc-job) and the buttons that used to crowd the row.
+const DL_ICON_SVG='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1=12 y1=15 x2=12 y2=3 /></svg>';
+const JOB_CHIP={ordered:'LPO Received',invoiced:'Invoiced',completed:'Completed · payment pending',paid:'Paid',lost:'Lost',
+  awaiting_do:'Waiting for signed DO',pending:'Payment pending',partial:'Partly paid'};
+const PAY_STATES=[['pending','Payment pending','Client hasn\'t paid yet'],['partial','Partly paid','Some of it received'],['paid','Paid','Fully received']];
+const PAY_LABEL=Object.fromEntries(PAY_STATES.map(([k,l])=>[k,l]));
+let JOB_OPEN=null,JOB_CACHE={};
+function toggleRowJob(rel,ev){
+  if(ev&&ev.target.closest('button,input,a,select,label'))return;
+  const rec=INDEX.find(x=>x.rel===rel);if(!rec)return;
+  JOB_OPEN=JOB_OPEN===rec.rel?null:rec.rel;
+  hidePrev&&hidePrev();
+  renderList()}
+async function loadRowJob(rel){
+  const r=await fetch('/api/doc-job?rel='+encodeURIComponent(rel)).then(r=>r.json()).catch(()=>({steps:[]}));
+  JOB_CACHE[rel]=r;
+  const el=document.querySelector('.jobpanel[data-rel="'+CSS.escape(rel)+'"] .jobtrack');
+  if(el)el.outerHTML=jobTrackHtml(r)}
+function jobTrackHtml(j){
+  if(!j)return '<div class=jobtrack><span class=jobnote>Loading…</span></div>';
+  if(!j.steps||!j.steps.length)return '<div class=jobtrack><span class=jobnote>This document isn\'t part of a quotation → invoice job.</span></div>';
+  let h='<div class=jobtrack>';
+  j.steps.forEach((st,i)=>{
+    if(i)h+='<span class="jobline'+(st.done?' done':'')+'"></span>';
+    const cls=st.done?' done':(st.now&&!j.lost?' now':'');
+    h+='<span class="jobstep'+cls+'"><span class=jc>'+(st.done?'✓':st.now&&!j.lost?'•':'')+'</span>'+escHtml(st.label)+'<small title="'+escHtml(st.sub||'')+'">'+escHtml(st.sub||'')+'</small></span>'});
+  if(j.lost)h+='<span class="jobchip js-lost" style="margin:2px 0 0 14px">Marked Lost</span>';
+  return h+'</div>'}
+function jobPanelHtml(r,rowFull){
+  const rel=r.rel.replace(/'/g,"\\'"),t=(r.type||'').toUpperCase();
+  if(!(r.rel in JOB_CACHE)&&['QTN2','INV','DO','PI','RV','CN'].includes(t))setTimeout(()=>loadRowJob(r.rel),0);
+  const track=['QTN2','INV','DO','PI','RV','CN'].includes(t)?jobTrackHtml(JOB_CACHE[r.rel]):'<div class=jobtrack></div>';
+  let a='';
+  if(t==='INV'&&r.ext==='xlsx'&&r.parsed){
+    const sd=r.signed_do,canEdit=docAccessLevel('INV')!=='view';
+    if(sd||canEdit)a+='<button class="rbtn sdobtn'+(sd?' on':'')+'" onclick="openSdoMenu(\''+rel+'\',event)" title="The signed Delivery Order for this invoice">'+(sd?'✓ Signed DO ▾':'Attach Signed DO')+'</button>';
+    const p=r.payment;
+    if(canEdit||p)a+='<button class="rbtn paybtn on ps-'+((p&&p.status)||'pending')+'" onclick="openPayMenu(\''+rel+'\',event)" title="Has the client paid this invoice?">'+escHtml(PAY_LABEL[(p&&p.status)||'pending'])+' ▾</button>'}
+  if(t==='QTN2'&&r.ext==='pdf'&&r.parsed&&docAccessLevel('QTN2')!=='view'){
+    const os=r.order&&ORDER_LABEL[r.order.status]&&r.order.status!=='completed'?r.order:null;
+    a+='<button class="rbtn orderbtn'+(os?' on os-'+os.status:'')+'" onclick="openOrderMenu(\''+rel+'\',event)" title="Did this quotation come back as an order?">'+(os?escHtml(ORDER_LABEL[os.status])+(os.lpo_number?' · '+escHtml(os.lpo_number):'')+' ▾':'Order ▾')+'</button>'}
+  const xs=(t==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;
+  if(t==='EXP'&&rowFull)a+='<button class="rbtn xsbtn'+(xs?' on xs-'+xs.status:'')+'" onclick="openPaidMenu(\''+rel+'\',event)" title="Set the payment status">'+(xs?escHtml(xs.label)+' ▾':'Set Status ▾')+'</button>';
+  const revN=(r.revisions||[]).length;
+  a+='<button class="rbtn revbtn" onclick="openRevMenu(\''+rel+'\',event)" title="Every revision of this document">RV'+(revN>1?' <span class=revcount>'+revN+'</span>':'')+' ▾</button>';
+  if(r.family){const famN=famMembers(r).length;
+    a+='<button class="rbtn fambtn" onclick="openFamMenu(\''+rel+'\',event)" title="Every product in the '+escHtml(r.family)+' family">Family <span class=revcount>'+(famN+1)+'</span> ▾</button>'}
+  if(ROW_GEN_OPTIONS[t])a+='<button class="rbtn qtngenbtn" onclick="openRowGenMenu(\''+rel+'\',\''+t+'\',event)" title="Make the next document from this one (same client and items)">Create next ▾</button>';
+  return '<div class=jobpanel data-rel="'+escHtml(r.rel)+'">'+track+'<div class=jobacts>'+a+'</div></div>'}
+function openOpenWithMenu(rel,ev){
+  ev.stopPropagation();
+  const r=INDEX.find(x=>x.rel===rel);if(!r)return;
+  const f=r.formats||[],base=revStem(r.rel),opts=[];
+  if(f.includes('pdf'))opts.push(['PDF reader',base+'.pdf']);
+  if(f.includes('xlsx'))opts.push(['Excel',base+'.xlsx']);
+  if(f.includes('docx')||f.includes('doc'))opts.push(['Word',base+'.'+(f.includes('docx')?'docx':'doc')]);
+  OPENWITH_FILES=opts;
+  const b=ev.currentTarget.getBoundingClientRect();
+  showCtxMenu({preventDefault(){},stopPropagation(){},clientX:b.left,clientY:b.bottom+4},
+    opts.map((x,i)=>'<div class=cpitem style="cursor:pointer" onclick="closeCtxMenu();openNative(OPENWITH_FILES['+i+'][1])"><span class=cpname>Open with '+x[0]+'</span></div>').join(''))}
+let OPENWITH_FILES=[];
+// Payment status on a Tax Invoice (see /api/doc-payment-status).
+let PAY_REL='',PAY_PICK='';
+function renderPayOpts(){
+  $('pay-opts').innerHTML=PAY_STATES.map(([k,l,d])=>'<button type=button class="xsopt ps-'+k+(PAY_PICK===k?' on':'')+'" onclick="PAY_PICK=\''+k+'\';renderPayOpts()"><span class=xsdot></span>'+l+'<small>'+d+'</small></button>').join('');
+  $('pay-amount-wrap').classList.toggle('hide',PAY_PICK!=='partial')}
+function openPayMenu(rel,ev){
+  ev.stopPropagation();PAY_REL=rel;
+  const rec=INDEX.find(x=>x.rel===rel)||{},p=rec.payment||{};
+  $('pay-title').textContent='Tax Invoice '+(rec.number||'')+' · payment';
+  PAY_PICK=p.status||'pending';
+  $('pay-amount').value=p.status==='partial'&&p.amount?p.amount:'';
+  $('pay-note').value=p.note||'';
+  $('pay-info').textContent=p.how==='receipt'?'Worked out from Payment Receipts made for this invoice.':p.how==='statement'?'Ticked Paid in Statement of Account.':p.how==='marked'?('Set by '+(p.by||'?')+' on '+(p.at||'').slice(0,10)):'';
+  $('pay-auto').classList.toggle('hide',p.how!=='marked');
+  renderPayOpts();
+  const box=$('paymenu'),r=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(r.left),window.innerWidth-316))+'px';
+  box.style.top=Math.max(8,Math.min(Math.round(r.bottom)+6,window.innerHeight-380))+'px';
+  box.style.display='block'}
+function closePayMenu(){$('paymenu').style.display='none'}
+document.addEventListener('click',e=>{
+  if($('paymenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#paymenu')&&!e.target.closest('.paybtn'))closePayMenu()});
+async function savePayment(auto){
+  const body={rel:PAY_REL,status:auto?'':PAY_PICK,amount:$('pay-amount').value.trim(),note:$('pay-note').value.trim()};
+  const r=await fetch('/api/doc-payment-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not save.');return}
+  closePayMenu();
+  toast(auto?'Payment now follows the receipts.':'Marked '+PAY_LABEL[PAY_PICK]);
+  JOB_CACHE={};loadIndex()}
+
 function renderList(){
   if(ALLDOCS_TYPE==='DRAFTS')return renderDraftRows();
   const q=($('search').value||'').toLowerCase(),ft=ALLDOCS_TYPE,fc=$('fcompany').value,
@@ -21559,72 +21730,26 @@ function renderList(){
       // other non-editable type gets instead).
       isHtmlDocType=HTML_DOC_TYPES.includes((r.type||'').toUpperCase()),
       isEditableHtmlDocType=EDITABLE_HTML_DOC_TYPES.includes((r.type||'').toUpperCase());
+    // Row layout (Edy, 2026-12-17, option C): the row keeps Print, Open
+    // with ▾, the download icon and Edit (far right). Everything else
+    // (status buttons, RV, Family, Create next) lives in the job panel that
+    // opens when the row is clicked (see toggleRowJob/jobPanelHtml).
+    const rowFull=!r.access||r.access==='full';
     let actions='';
-    if(hasXlsx)actions+='<button class=rbtn onclick="event.stopPropagation();openNative(\''+xlsxRel+'\')" title="Open in Excel">Excel</button>';
-    if(hasWord)actions+='<button class=rbtn onclick="event.stopPropagation();openNative(\''+wordRel+'\')" title="Open in Word">Word</button>';
-    if(hasPdf)actions+='<button class=rbtn onclick="event.stopPropagation();openNative(\''+pdfRel+'\')" title="Open in your PDF reader">PDF</button>';
-    // Print — per explicit request, every document type here (not just
-    // Datasheets) gets one, right next to the PDF button it's gated on
-    // the same way (there's nothing to print without a real PDF). See
-    // printDocFromAllDocs()/api_print_document for the actual mechanics
-    // — Windows' own printto/print shell verbs, using the Settings >
-    // Printer &amp; Scanner default when one's been picked.
     if(hasPdf)actions+='<button class=rbtn onclick="event.stopPropagation();printDocFromAllDocs(\''+pdfRel+'\',this)" title="Print this document">🖶 Print</button>';
+    if(hasPdf||hasXlsx||hasWord)actions+='<button class=rbtn onclick="openOpenWithMenu(\''+rel+'\',event)" title="Open this file with your PDF reader, Excel or Word">Open with ▾</button>';
+    actions+='<button class="rbtn dlicon" onclick="openDlMenu(\''+rel+'\',event)" title="Download a copy to this PC" aria-label="Download">'+DL_ICON_SVG+'<span style="font-size:9px">▾</span></button>';
     // View-only / Add-new categories (per-user document access): no Edit,
     // the button previews instead. The server refuses changes either way.
-    const rowFull=!r.access||r.access==='full';
     if(!rowFull)actions+='<button class="rbtn cs" onclick="event.stopPropagation();openCS(\''+rel+'\')" title="Preview (your account can view this document type, not edit it)">View</button>';
     else actions+=(hasXlsx&&!(isEditableHtmlDocType&&hasPdf))
       ? '<button class="rbtn cs" onclick="event.stopPropagation();openDoc(\''+xlsxRel+'\')" title="Edit in Company System">Edit</button>'
       : (isDoPdf||isEditableHtmlDocType)
         ? '<button class="rbtn cs" onclick="event.stopPropagation();openDoc(\''+pdfRel+'\')" title="Edit in Company System">Edit</button>'
         : '<button class="rbtn cs" onclick="event.stopPropagation();openCS(\''+rel+'\')" title="Preview in Company System">Edit</button>';
-    // Every sales/billing document can spin off the standard next document
-    // in its own chain (Quotation/Proforma Invoice → Delivery Order + Tax
-    // Invoice; Delivery Order → Tax Invoice; Tax Invoice → Payment Receipt
-    // or Credit Note) — see ROW_GEN_OPTIONS/openRowGenMenu. Deliberately
-    // excludes Sololuce Datasheet (CAT) and Expense Report (EXP): neither
-    // is part of this sales-document chain, so they have no entry in
-    // ROW_GEN_OPTIONS and this stays empty/hidden for them.
-    // Revisions — every row (Edy, 2026-12-04): list every revision of this
-    // document and open / edit / remove one. See openRevMenu.
-    const revN=(r.revisions||[]).length;
-    actions+='<button class="rbtn revbtn" onclick="openRevMenu(\''+rel+'\',event)" title="Every revision of this document">Revisions'+(revN>1?' <span class=revcount>'+revN+'</span>':'')+' ▾</button>';
-    // Family (Edy, 2026-12-14): a datasheet in a family lists the family's
-    // other products. See openFamMenu.
-    if(r.family){
-      const famN=famMembers(r).length;
-      actions+='<button class="rbtn fambtn" onclick="openFamMenu(\''+rel+'\',event)" title="Every product in the '+escHtml(r.family)+' family">Family <span class=revcount>'+(famN+1)+'</span> ▾</button>'}
     const rowGenType=(r.type||'').toUpperCase();
-    // Expense Report: payment status / who it was paid to (see openPaidMenu).
     const xs=(r.type==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;
-    if(rowGenType==='EXP'&&rowFull)
-      actions+='<button class="rbtn xsbtn'+(xs?' on xs-'+xs.status:'')+'" onclick="openPaidMenu(\''+rel+'\',event)" title="Set the payment status">'+(xs?escHtml(xs.label)+' ▾':'Set Status ▾')+'</button>';
-    // Quotation: order status for Quote to Order (see openOrderMenu).
-    if(rowGenType==='QTN2'&&r.ext==='pdf'&&r.parsed&&docAccessLevel('QTN2')!=='view'){
-      const os=r.order&&ORDER_LABEL[r.order.status]?r.order:null;
-      actions+='<button class="rbtn orderbtn'+(os?' on os-'+os.status:'')+'" onclick="openOrderMenu(\''+rel+'\',event)" title="Did this quotation come back as an order?">'+(os?escHtml(ORDER_LABEL[os.status])+(os.lpo_number?' · '+escHtml(os.lpo_number):'')+' ▾':'Order ▾')+'</button>'}
-    // Tax Invoice: the signed DO that makes its quotation Completed (see openSdoMenu).
-    if(rowGenType==='INV'&&r.ext==='xlsx'&&r.parsed){
-      const sd=r.signed_do;
-      if(sd||docAccessLevel('INV')!=='view')
-        actions+='<button class="rbtn sdobtn'+(sd?' on':'')+'" onclick="openSdoMenu(\''+rel+'\',event)" title="The signed Delivery Order for this invoice">'+(sd?'✓ Signed DO ▾':'Attach Signed DO')+'</button>'}
-    if(ROW_GEN_OPTIONS[rowGenType])
-      actions+='<button class="rbtn qtngenbtn" onclick="openRowGenMenu(\''+rel+'\',\''+rowGenType+'\',event)" title="Generate the next document in this chain">Generate ▾</button>';
-    // Download — per explicit request: cloud is the default home for
-    // every document now (see folder_for()'s own comment in app.py), so
-    // this is the one deliberate way a copy lands somewhere visible on
-    // this PC. Records who/when (see /api/doc-download) — the small
-    // badge below surfaces that same history right in the row.
-    // A row can hold several files (e.g. a Delivery Order's Excel AND its
-    // PDF). r.rel points at only one of them (the xlsx when there is one),
-    // so the old one-click Download always saved the Excel even when the
-    // PDF was wanted (Edy, 2026-12-17). With more than one format, Download
-    // now asks which file to save; with one, it saves that file directly.
-    const dlCount=(hasPdf?1:0)+(hasXlsx?1:0)+(hasWord?1:0);
-    actions+=dlCount>1
-      ? '<button class=rbtn onclick="openDlMenu(\''+rel+'\',event)" title="Download a copy to this PC">⬇ Download ▾</button>'
-      : '<button class=rbtn onclick="event.stopPropagation();downloadDocFromAllDocs(\''+(hasPdf?pdfRel:hasXlsx?xlsxRel:hasWord?wordRel:rel)+'\')" title="Download a copy to this PC">⬇ Download</button>';
+    const jobChip=r.job&&JOB_CHIP[r.job.state]?'<span class="jobchip js-'+r.job.state+'">'+JOB_CHIP[r.job.state]+'</span>':'';
     // QTN2 shows the same short "QTN" badge as legacy QTN — they're one
     // merged "Quotation" filter now, so the badge shouldn't visibly split
     // back into two different-looking codes within it.
@@ -21645,17 +21770,21 @@ function renderList(){
       attrib='<span class=muted style="font-size:10.5px;white-space:nowrap" title="Generated by '+escHtml(r.generated_by)+(dlTitle?' — '+escHtml(dlTitle):'')+'">by '+escHtml(r.generated_by)+
         (downloads.length?' · ⬇'+downloads.length:'')+'</span>';
     }
-    html+='<div class="row'+(r.in_progress?' inprogress':'')+(xs?' expst xs-'+xs.status:'')+(ALLDOCS_SELECTED.has(rel)?' selected':'')+'" data-rel="'+rel+'" data-type="'+(r.type||'')+'" oncontextmenu="openAllDocsCtxMenu(\''+rel+'\',\''+folderCompany+'\',\''+label+'\',event)" onmouseenter="showPrev(event,\''+rel+'\','+canPreview+')" onmousemove=movePrev(event) onmouseleave=hidePrev()>'+
+    const isOpen=JOB_OPEN===r.rel;
+    html+='<div class="row'+(isOpen?' rowopen':'')+(r.in_progress?' inprogress':'')+(xs?' expst xs-'+xs.status:'')+(ALLDOCS_SELECTED.has(rel)?' selected':'')+'" data-rel="'+rel+'" data-type="'+(r.type||'')+'" onclick="toggleRowJob(\''+rel+'\',event)" oncontextmenu="openAllDocsCtxMenu(\''+rel+'\',\''+folderCompany+'\',\''+label+'\',event)" onmouseenter="showPrev(event,\''+rel+'\','+canPreview+')" onmousemove=movePrev(event) onmouseleave=hidePrev()>'+
       '<input type=checkbox class=adsel onclick="event.stopPropagation()" onchange="toggleAllDocsSelect(\''+rel+'\',this.checked)"'+(ALLDOCS_SELECTED.has(rel)?' checked':'')+'>'+
+      '<span class=rowchev aria-hidden=true>▶</span>'+
       '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(catNo).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
-      (r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
+      jobChip+
+      (!jobChip&&r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
       (r.sample?'<span class="statuspill smp '+escHtml(r.sample)+'" title="Sample DO — see Samples">Sample · '+escHtml(SMP_STATUS_LABEL[r.sample]||r.sample)+'</span>':'')+
       (r.in_progress?'<span class="pill inprogresspill">In Progress</span>':'')+
       attrib+
       '<span class=muted style=width:100px>'+r.date+'</span>'+
-      '<span class=rowactions>'+actions+'</span></div>'
+      '<span class=rowactions>'+actions+'</span></div>'+
+      (isOpen?jobPanelHtml(r,rowFull):'')
   });
   if(groupOpen)html+='</div>';
   $('listbox').innerHTML=html}
@@ -23426,7 +23555,8 @@ def _net_value(items, discount):
     return round(t["total"], 2)
 
 def _inv_link(path):
-    """Order Number + net value of one app-made Tax Invoice xlsx (cached by mtime)."""
+    """Order Number, net (before VAT) and gross value of one app-made Tax
+    Invoice xlsx (cached by mtime)."""
     try:
         mt = os.path.getmtime(path)
     except OSError:
@@ -23448,15 +23578,70 @@ def _inv_link(path):
                 break
             items.append({"qty": row[cols["qty"] - 1], "price": row[cols["price"] - 1]})
         summ = engine.read_summary_block(path, "INV") or {}
+        try:
+            gross = round(html_engine.compute_totals(items, summ.get("discount"), summ.get("vat") or {"enabled": False})["total"], 2)
+        except Exception:
+            gross = None
         out = {"qtn": _num_key(qtn), "value": _net_value(items, summ.get("discount")),
-               "currency": (summ.get("currency") or "AED").upper()}
+               "gross": gross, "currency": (summ.get("currency") or "AED").upper()}
     except Exception:
         out = None
     _INV_LINK_CACHE[path] = (mt, out)
     return out
 
-def _conversion_rows(brand):
-    """One row per Quotation (latest revision), with its order state."""
+# ---- Invoice payment (Edy, 2026-12-17): a signed DO means delivered, not
+# paid. Each Tax Invoice has a payment state: Pending / Partly paid / Paid.
+# A status set by hand (meta "payment") wins; otherwise Payment Receipts made
+# for the invoice (RV sidecar "invoice_number") decide it; otherwise the
+# Statement of Account "Paid" tick.
+PAYMENT_STATES = {"pending": "Payment pending", "partial": "Partly paid", "paid": "Paid"}
+
+def _rv_paid_by_invoice(brand):
+    """{invoice number key: total received in Payment Receipts}."""
+    out = {}
+    folder = folder_for("RV", brand=brand)
+    if not folder or not os.path.isdir(folder):
+        return out
+    groups = {}
+    for r in engine.scan_all(folder):
+        if (r.get("type") or "").upper() != "RV" or r.get("ext") != "pdf" or not r.get("parsed"):
+            continue
+        if r.get("brand") and r["brand"] != brand:
+            continue
+        k = _rev_group_key(r)
+        if k not in groups or int(r.get("rev") or 0) > int(groups[k].get("rev") or 0):
+            groups[k] = r
+    for r in groups.values():
+        sc = engine.read_sidecar(r["path"]) or {}
+        inv = _num_key(sc.get("invoice_number"))
+        if not inv:
+            continue
+        try:
+            total = html_engine.compute_totals(sc.get("items") or [], None, sc.get("vat") or {"enabled": False})["total"]
+        except Exception:
+            continue
+        out[inv] = out.get(inv, 0) + total
+    return out
+
+def _inv_payment(meta, gross, received, ledger_paid):
+    """-> {status, how, amount} for one invoice."""
+    man = meta.get("payment") if isinstance(meta.get("payment"), dict) else None
+    if man and man.get("status") in PAYMENT_STATES:
+        amt = man.get("amount")
+        if man["status"] == "paid":
+            amt = gross
+        return {"status": man["status"], "how": "marked", "amount": amt, "by": man.get("by"), "at": man.get("at"),
+                "note": man.get("note", "")}
+    if received:
+        st = "paid" if gross is None or received >= gross - 0.5 else "partial"
+        return {"status": st, "how": "receipt", "amount": round(received, 2)}
+    if ledger_paid:
+        return {"status": "paid", "how": "statement", "amount": gross}
+    return {"status": "pending", "how": "", "amount": 0}
+
+def _job_index(brand):
+    """Quotation rows for Sales Performance plus every app-made Tax Invoice
+    with its quotation link, signed DO and payment state."""
     qfolder = folder_for("QTN2", brand=brand)
     groups = {}
     if qfolder and os.path.isdir(qfolder):
@@ -23466,35 +23651,48 @@ def _conversion_rows(brand):
             if r.get("brand") and r["brand"] != brand:
                 continue
             groups.setdefault(_rev_group_key(r), []).append(r)
-    # Tax Invoices that name a quotation in "Order Number". An invoice only
-    # counts as Completed once its signed DO is attached (Edy, 2026-12-17):
-    # on the invoice itself (meta "signed_do") or via Submissions' scanned DO.
+    # Tax Invoices. An invoice counts as Completed once its signed DO is
+    # attached (on the invoice: meta "signed_do", or a Submissions scanned DO).
     sub_signed = {_num_key(s.get("inv_number")) for s in load_submissions(brand)
                   if s.get("scanned_do_rel") and s.get("inv_number")}
-    inv_by_qtn = {}
+    rv_paid = _rv_paid_by_invoice(brand)
     ifolder = folder_for("INV", brand=brand)
+    ledger_paid = set()
+    for e in load_ledger(brand):
+        if e.get("paid"):
+            ledger_paid.add(os.path.normpath(os.path.join(ifolder or "", e.get("rel") or "")).lower())
+    invs = {}   # (number key, company) -> newest revision's info
     if ifolder and os.path.isdir(ifolder):
         for r in engine.scan_all(ifolder):
             if (r.get("type") or "").upper() != "INV" or r.get("ext") != "xlsx" or not r.get("parsed"):
                 continue
             if r.get("brand") and r["brand"] != brand:
                 continue
-            link = _inv_link(r["path"])
-            if link and link["qtn"]:
-                key = (_num_key(r.get("number")), r.get("company_label", ""))
-                inv_by_qtn.setdefault(link["qtn"], {})
-                # one entry per invoice (its newest revision wins)
-                prev = inv_by_qtn[link["qtn"]].get(key)
-                signed = isinstance(_read_doc_meta(r["path"]).get("signed_do"), dict) or \
-                    _num_key(r.get("number")) in sub_signed
-                if prev:
-                    signed = signed or prev["signed"]
-                if not prev or int(r.get("rev") or 0) >= prev["rev"]:
-                    inv_by_qtn[link["qtn"]][key] = {"rev": int(r.get("rev") or 0), "number": r.get("number"),
-                                                    "value_aed": link["value"] * _fx_to_aed(link["currency"]),
-                                                    "signed": signed}
-                else:
-                    prev["signed"] = signed
+            link = _inv_link(r["path"]) or {}
+            meta = _read_doc_meta(r["path"])
+            key = (_num_key(r.get("number")), r.get("company_label", ""))
+            signed = isinstance(meta.get("signed_do"), dict) or key[0] in sub_signed
+            prev = invs.get(key)
+            if prev:
+                signed = signed or prev["signed"]
+            if prev and int(r.get("rev") or 0) < prev["rev"]:
+                prev["signed"] = signed
+                continue
+            rate = _fx_to_aed(link.get("currency") or "AED")
+            pay = _inv_payment(meta, link.get("gross"), rv_paid.get(key[0], 0),
+                               os.path.normpath(r["path"]).lower() in ledger_paid)
+            share = 1.0 if pay["status"] == "paid" else (
+                min(1.0, (pay.get("amount") or 0) / link["gross"]) if pay["status"] == "partial" and link.get("gross") else 0.0)
+            invs[key] = {"rev": int(r.get("rev") or 0), "number": r.get("number"), "path": r["path"],
+                         "rel": os.path.relpath(r["path"], ifolder).replace(os.sep, "/"),
+                         "qtn": link.get("qtn") or "", "value_aed": (link.get("value") or 0) * rate,
+                         "gross": link.get("gross"), "currency": link.get("currency") or "AED",
+                         "signed": signed, "signed_do": meta.get("signed_do"), "payment": pay,
+                         "paid_aed": (link.get("value") or 0) * rate * share}
+    inv_by_qtn = {}
+    for i in invs.values():
+        if i["qtn"]:
+            inv_by_qtn.setdefault(i["qtn"], []).append(i)
     rows = []
     for g in groups.values():
         g.sort(key=lambda r: int(r.get("rev") or 0), reverse=True)
@@ -23511,9 +23709,9 @@ def _conversion_rows(brand):
         order = max(orders, key=lambda o: o.get("at") or "") if orders else None
         company = re.sub(r"<[^>]*>", " ", sc.get("company") or "")
         company = re.sub(r"\s+", " ", company).strip() or top.get("company_label") or ""
-        invs = list((inv_by_qtn.get(_num_key(top.get("number"))) or {}).values())
+        qinvs = inv_by_qtn.get(_num_key(top.get("number"))) or []
         state, how = "quoted", ""
-        ordered = completed = 0.0
+        ordered = completed = paid = 0.0
         if order and order.get("status") in ORDER_STATES:
             state, how = order["status"], "marked"
             if state == "completed":  # old manual mark: no longer proof of completion
@@ -23529,10 +23727,14 @@ def _conversion_rows(brand):
             except (TypeError, ValueError):
                 pass
         had_order = state == "ordered"
-        if invs and state != "lost":
-            invoiced = sum(i["value_aed"] for i in invs)
-            completed = sum(i["value_aed"] for i in invs if i["signed"])
-            state = "completed" if all(i["signed"] for i in invs) else "invoiced"
+        if qinvs and state != "lost":
+            invoiced = sum(i["value_aed"] for i in qinvs)
+            completed = sum(i["value_aed"] for i in qinvs if i["signed"])
+            paid = sum(i["paid_aed"] for i in qinvs)
+            if all(i["signed"] for i in qinvs):
+                state = "paid" if all(i["payment"]["status"] == "paid" for i in qinvs) else "completed"
+            else:
+                state = "invoiced"
             how = "invoice"
             ordered = max(order_val * rate if had_order else 0, invoiced)
         elif state == "ordered":
@@ -23542,13 +23744,17 @@ def _conversion_rows(brand):
             "number": top.get("number"), "rev": int(top.get("rev") or 0), "date": top.get("date") or "",
             "company": company, "project": top.get("project_label") or "", "by": by,
             "currency": cur, "value": value, "quoted_aed": round(value * rate, 2),
-            "ordered_aed": round(ordered, 2), "completed_aed": round(completed, 2),
+            "ordered_aed": round(ordered, 2), "completed_aed": round(completed, 2), "paid_aed": round(paid, 2),
             "state": state, "how": how, "status": sc.get("status") or "",
             "lpo_number": (order or {}).get("lpo_number", ""),
-            "invoices": [i["number"] for i in invs],
-            "invoices_signed": [i["number"] for i in invs if i["signed"]],
+            "invoices": [i["number"] for i in qinvs],
+            "invoices_signed": [i["number"] for i in qinvs if i["signed"]],
+            "invoices_paid": [i["number"] for i in qinvs if i["payment"]["status"] == "paid"],
         })
-    return rows
+    return rows, invs
+
+def _conversion_rows(brand):
+    return _job_index(brand)[0]
 
 @app.get("/api/conversion")
 def api_conversion():
@@ -23613,6 +23819,128 @@ def api_doc_order_status():
     if len(parts) >= 2:
         uploaded = _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
     return jsonify({"ok": True, "order": entry, "uploaded": bool(uploaded)})
+
+@app.post("/api/doc-payment-status")
+def api_doc_payment_status():
+    """{rel, status: pending|partial|paid|'' (automatic), amount, note} on a
+    Tax Invoice. Stored in its .meta.json (synced via R2) and mirrored into
+    this PC's Statement of Account ledger."""
+    data = request.json or {}
+    rel = data.get("rel", "")
+    folder, path, err = _inv_meta_target(rel, "create")
+    if err:
+        return err
+    status = (data.get("status") or "").strip().lower()
+    meta = _read_doc_meta(path)
+    now = datetime.datetime.now().isoformat()
+    if status:
+        if status not in PAYMENT_STATES:
+            return jsonify({"ok": False, "error": "Unknown payment status."}), 400
+        entry = {"status": status, "by": session.get("user", ""), "at": now}
+        if status == "partial":
+            try:
+                entry["amount"] = round(float(str(data.get("amount") or "").replace(",", "")), 2)
+            except ValueError:
+                return jsonify({"ok": False, "error": "Enter the amount received so far."}), 400
+        note = (data.get("note") or "").strip()
+        if note:
+            entry["note"] = note[:300]
+        meta["payment"] = entry
+    else:
+        entry = {"status": "", "by": session.get("user", ""), "at": now}
+        meta.pop("payment", None)
+    meta.setdefault("payment_history", []).append(entry)
+    meta["payment_history"] = meta["payment_history"][-30:]
+    _write_doc_meta(path, meta)
+    parts = os.path.normpath(folder).split(os.sep)
+    if len(parts) >= 2:
+        _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
+    # keep this PC's Statement of Account in step
+    try:
+        brand = current_brand()
+        ifolder = folder_for("INV", brand=brand)
+        lrel = os.path.relpath(path, ifolder).replace(os.sep, "/")
+        entries = load_ledger(brand)
+        e = next((x for x in entries if x.get("rel") == lrel), None)
+        if e is not None and status:
+            e["paid"] = status == "paid"
+            e["paid_date"] = datetime.date.today().isoformat() if e["paid"] else None
+            save_ledger(brand, entries)
+    except Exception:
+        pass
+    return jsonify({"ok": True, "payment": meta.get("payment")})
+
+def _job_steps(q, invs):
+    """Tracker steps for one job: Quotation, LPO Received, Invoiced,
+    Signed DO, Paid."""
+    steps = []
+    lost = bool(q and q["state"] == "lost")
+    steps.append({"key": "qtn", "label": "Quotation", "done": bool(q),
+                  "sub": ("QTN " + str(q["number"]) + (" R" + str(q["rev"]) if q["rev"] else "")) if q else "not linked"})
+    has_lpo = bool(invs) or bool(q and q["state"] in ("ordered", "invoiced", "completed", "paid"))
+    lpo_sub = (q or {}).get("lpo_number") or ("status Approved" if q and q.get("how") == "approved" else "")
+    steps.append({"key": "lpo", "label": "LPO Received", "done": has_lpo, "sub": lpo_sub or ("" if has_lpo else "waiting")})
+    steps.append({"key": "inv", "label": "Invoiced", "done": bool(invs),
+                  "sub": ", ".join("INV " + str(i["number"]) for i in invs) if invs else "not yet"})
+    nsig = sum(1 for i in invs if i["signed"])
+    sd = next((i.get("signed_do") for i in invs if isinstance(i.get("signed_do"), dict)), None)
+    steps.append({"key": "sdo", "label": "Signed DO", "done": bool(invs) and nsig == len(invs),
+                  "sub": (f"{nsig} of {len(invs)} signed" if len(invs) > 1 else
+                          ((sd.get("at") or "")[:10] + (" · " + sd["by"] if sd.get("by") else "") if sd else
+                           ("attached" if nsig else "waiting for signature"))) if invs else ""})
+    npaid = sum(1 for i in invs if i["payment"]["status"] == "paid")
+    part = any(i["payment"]["status"] == "partial" for i in invs)
+    steps.append({"key": "paid", "label": "Paid", "done": bool(invs) and npaid == len(invs),
+                  "sub": ("paid" if invs and npaid == len(invs) else "partly paid" if part or npaid else
+                          "waiting for client" if invs else "")})
+    for st in steps:
+        if not st["done"]:
+            st["now"] = True
+            break
+    return {"steps": steps, "lost": lost}
+
+@app.get("/api/doc-job")
+def api_doc_job():
+    """The job a document belongs to (quotation → invoice → signed DO →
+    payment), for the All Docs row tracker."""
+    rel = request.args.get("rel", "")
+    folder, path = resolve_rel(rel, need="view")
+    if not path:
+        return jsonify({"error": _missing_msg(rel)}), 404
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    t = (rec.get("type") or "").upper()
+    brand = (rec.get("brand") or current_brand()).upper()
+    if t not in ("QTN2", "INV", "DO", "PI", "RV", "CN"):
+        return jsonify({"steps": []})
+    rows, invs = _job_index(brand)
+    num = _num_key(rec.get("number"))
+    qkey, inv = "", None
+    if t == "QTN2":
+        qkey = num
+    elif t == "INV":
+        inv = next((i for i in invs.values() if os.path.normpath(i["path"]) == os.path.normpath(path)), None) or \
+            next((i for i in invs.values() if _num_key(i["number"]) == num), None)
+    elif t in ("RV", "CN"):
+        sc = engine.read_sidecar(path) or {}
+        n = _num_key(sc.get("invoice_number") or sc.get("against_invoice"))
+        inv = next((i for i in invs.values() if _num_key(i["number"]) == n), None) if n else None
+    elif t == "PI":
+        qkey = _num_key((engine.read_sidecar(path) or {}).get("qtn_number"))
+    elif t == "DO":
+        sub = next((x for x in load_submissions(brand) if _num_key(x.get("do_number")) == num), None)
+        if sub:
+            qkey = _num_key(sub.get("qtn_number"))
+            n = _num_key(sub.get("inv_number"))
+            inv = next((i for i in invs.values() if _num_key(i["number"]) == n), None) if n else None
+    if inv and not qkey:
+        qkey = inv["qtn"]
+    q = next((x for x in rows if _num_key(x["number"]) == qkey), None) if qkey else None
+    job_invs = [i for i in invs.values() if qkey and i["qtn"] == qkey] or ([inv] if inv else [])
+    if not q and not job_invs:
+        return jsonify({"steps": []})
+    out = _job_steps(q, job_invs)
+    out["payment"] = inv["payment"] if inv else None
+    return jsonify(out)
 
 # ---- Signed DO on a Tax Invoice (Edy, 2026-12-17): attaching the signed
 # Delivery Order is what makes the invoice's quotation count as Completed in
