@@ -95,7 +95,7 @@ COMPANY_INFO = {
 # colours from `theme` (rule = line under the header, accent = short bar
 # under the title, pill = status badge, thead = table header, total = total
 # bar, edge = left bar on Notes/Terms, primary = any other coloured text).
-# Artemis keeps its original navy/amber look. ADS is charcoal with the logo's
+# Artemis keeps its original navy/amber look. ADS uses black text, a dark
 # grey with the logo red on lines only; ADS_SHADE (1-5) picks the grey.
 _ARTEMIS_THEME = {
     "primary": "#33526e", "rule": "#33526e", "accent": "#f5a623", "pill": "#33526e",
