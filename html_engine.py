@@ -96,7 +96,7 @@ COMPANY_INFO = {
 # under the title, pill = status badge, thead = table header, total = total
 # bar, edge = left bar on Notes/Terms, primary = any other coloured text).
 # Artemis keeps its original navy/amber look. ADS is charcoal with the logo's
-# red used only as a hint; ADS_RED_LEVEL (1-5) sets how many parts are red.
+# grey with the logo red on lines only; ADS_SHADE (1-5) picks the grey.
 _ARTEMIS_THEME = {
     "primary": "#33526e", "rule": "#33526e", "accent": "#f5a623", "pill": "#33526e",
     "thead": "#33526e", "thead_line": "#4a6680", "total": "#33526e",
@@ -104,39 +104,39 @@ _ARTEMIS_THEME = {
     "row_tint": "#f8fafb", "total_amount": "#ffffff",
 }
 ADS_RED = "#e5484d"     # the logo's red (#ed1c24), a touch softer
-ADS_SLATE = "#5f6873"   # soft slate for table header / total bar
-ADS_LINE = "#a9afb7"    # light slate for thin lines, pill, side bars
-ADS_RED_LEVEL = 3
-# Parts that turn red at each level (each level adds to the one before).
-ADS_RED_PARTS = {
-    1: ("accent",),
-    2: ("accent", "pill", "edge"),
-    3: ("accent", "pill", "edge", "rule"),
-    4: ("accent", "pill", "edge", "rule", "total"),
-    5: ("accent", "pill", "edge", "rule", "total", "thead"),
+# Edy (2026-12-17): text black with soft grey labels, symbols and blocks
+# (table header, total bar, status badge) in a dark grey, every separator
+# and line (header rule, bar under the title, side bars) in red.
+ADS_SHADES = {
+    1: "#3d3f43",   # graphite
+    2: "#4a5361",   # slate
+    3: "#5b6470",   # steel
+    4: "#5c5650",   # warm grey
+    5: "#475558",   # gunmetal
 }
+ADS_SHADE = 2
 
-def ads_theme(level=None):
-    level = ADS_RED_LEVEL if level is None else max(1, min(5, int(level)))
-    t = {
-        "primary": ADS_SLATE, "rule": ADS_LINE, "accent": ADS_LINE, "pill": ADS_SLATE,
-        "thead": ADS_SLATE, "thead_line": "#7a828c", "total": ADS_SLATE,
-        "total_label": "#dfe3e7", "total_sub": "#eef0f2", "edge": ADS_LINE,
+def _mix_white(hex_color, amount):
+    h = hex_color.lstrip("#")
+    rgb = [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+    return "#" + "".join(f"{round(c + (255 - c) * amount):02x}" for c in rgb)
+
+def ads_theme(shade=None):
+    shade = ADS_SHADE if shade is None else max(1, min(5, int(shade)))
+    g = ADS_SHADES[shade]
+    return {
+        "primary": g, "pill": g, "thead": g, "total": g,
+        "thead_line": _mix_white(g, 0.25),
+        "total_label": _mix_white(g, 0.75), "total_sub": _mix_white(g, 0.85),
+        "rule": ADS_RED, "accent": ADS_RED, "edge": ADS_RED,
         "row_tint": "#f7f8f9", "total_amount": "#ffffff",
     }
-    for part in ADS_RED_PARTS[level]:
-        t[part] = ADS_RED
-    if "thead" in ADS_RED_PARTS[level]:
-        t["thead_line"] = "#ec7a7e"
-    if "total" in ADS_RED_PARTS[level]:
-        t["total_label"], t["total_sub"] = "#ffe1e2", "#fff0f0"
-    return t
 
-def brand_doc_style(brand, red_level=None):
+def brand_doc_style(brand, shade=None):
     """Theme + logo for a brand's HTML documents (merged into each context)."""
     brand = (brand or "ARTEMIS").upper()
     if brand == "ADS":
-        return {"theme": ads_theme(red_level), "logo_src": _brand_logo_data_uri("ADS")}
+        return {"theme": ads_theme(shade), "logo_src": _brand_logo_data_uri("ADS")}
     return {"theme": dict(_ARTEMIS_THEME)}
 
 def company_info(brand):
@@ -898,7 +898,7 @@ def render_quotation_pdf(data, out_path, brand=None):
 
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "customer": {
             "name": data.get("company", ""),
             "attn": data.get("customer_attn", ""),
@@ -966,7 +966,7 @@ def render_invoice_pdf(data, out_path, brand=None):
 
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "bank": bank_info(brand),
         "customer_name": data.get("company", ""),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
@@ -1036,7 +1036,7 @@ def render_delivery_order_pdf(data, out_path, brand=None):
         sample = {"return_by": ""}
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "customer_name": data.get("company", ""),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "do_number": data.get("number", ""),
@@ -1099,7 +1099,7 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
     status = (data.get("status") or "Sent").strip()
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "bank": bank_info(brand),
         "customer_name": data.get("company", ""),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
@@ -1152,7 +1152,7 @@ def render_payment_receipt_pdf(data, out_path, brand=None):
     status = (data.get("status") or "Received").strip()
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "customer_name": data.get("company", ""),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "project": data.get("project", ""),
@@ -1211,7 +1211,7 @@ def render_credit_note_pdf(data, out_path, brand=None):
     status = (data.get("status") or "Issued").strip()
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "customer_name": data.get("company", ""),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "project": data.get("project", ""),
@@ -2231,7 +2231,7 @@ def render_expense_pdf(data, out_path, brand=None):
         "amount_words": number_to_words(total, currency=currency),
     }
     if brand == "ADS":
-        context["theme"] = ads_theme(data.get("_ads_red_level"))
+        context["theme"] = ads_theme(data.get("_ads_shade"))
     context.setdefault("logo_src", _brand_logo_data_uri(brand))
     template_name = EXPENSE_TEMPLATES.get(brand, EXPENSE_TEMPLATES["ARTEMIS"])
     return render_pdf(template_name, context, out_path)
@@ -2296,7 +2296,7 @@ def render_item_list_pdf(data, out_path, brand=None):
         sololuce_src = "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "number": esc(data.get("number", "")),
         "rev": esc(data.get("rev", "")),
         "meta": [(esc(k), esc(v)) for k, v in item_list_meta(data)],
@@ -2352,7 +2352,7 @@ def _render_purchase_order_pdf(data, out_path, brand=None):
     terms = data.get("po_terms") or {}
     context = {
         "company": company_info(brand),
-        **brand_doc_style(brand, data.get("_ads_red_level")),
+        **brand_doc_style(brand, data.get("_ads_shade")),
         "supplier": {
             "name": data.get("company", ""),
             "attn": data.get("customer_attn", ""),
