@@ -2811,3 +2811,23 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   (photos, documents, backups, drafts, settings, logs, Recycle Bin).
 - R2 free tier (checked 2026-12-17): 10 GB-month storage, 1M Class A
   (PUT/LIST/COPY), 10M Class B (GET/HEAD) per month, deletes and egress free.
+
+## "Generated" state on the Build preview (2026-12-17)
+
+- Edy picked design A (mockups in project files `generated-state/`): after
+  any successful `generate()` (every Build type: Quotation, Tax/Proforma
+  Invoice, DO, PO, Datasheet, Expense, ...), `showGenDone()` shows
+  `#gendone` over the preview: frosted dim + blur, green check in a green
+  ring, "<Type> generated", number · company · saved as, and two buttons.
+- **Continue on this file** just hides it (`EDITING` stays, so the next
+  Generate updates the same file as before). **+ New file** runs
+  `startNewDocument()`; in the full-window editor it closes the editor and
+  lands on Build with a blank document of the same type.
+- It lives in `.pvstage` (a wrapper around `#previewbox`) so it stays put
+  while pages scroll. `hideGenDone()` runs on any input in the form,
+  `schedulePreview()`, `setType()`, `restoreActiveTabIntoForm()` (tab
+  switch) and `enterDocEditMode()`.
+- Drafts need nothing extra: `generate()` already deletes the draft and
+  sets `CLEAN_SIG`, and New file clears `EDITING`/`EDITING_DRAFT`.
+- The Sample DO tool is not covered: after generating it already switches
+  to the tracker list, so there is no preview left to mark.

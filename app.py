@@ -7886,6 +7886,30 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .pbtn:disabled{opacity:.4;cursor:default;pointer-events:none}
 .zoomlabel{font-size:11.5px;color:var(--muted);min-width:36px;text-align:center;font-variant-numeric:tabular-nums;display:inline-block}
 .previewpane{width:100%;flex:1;min-height:0;border:1px solid var(--line);border-radius:8px;background:var(--canvas);overflow:auto;padding:16px;box-sizing:border-box;position:relative}
+/* "Generated" state over the Build preview (Edy, 2026-12-17, design A):
+   after Generate the preview dims and blurs, with a green check in a green
+   ring and two choices below it. Sits over #previewbox (not inside it) so it
+   stays put while the pages scroll. */
+.pvstage{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.gendone{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:20px;
+  border-radius:8px;background:rgba(245,244,240,.72);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+  opacity:0;transition:opacity .22s cubic-bezier(.23,1,.32,1)}
+.gendone.show{opacity:1}
+:root[data-theme="dark"] .gendone{background:rgba(20,21,25,.72)}
+.gendone .gdin{display:flex;flex-direction:column;align-items:center;text-align:center;max-width:420px;
+  transform:scale(.96);transition:transform .22s cubic-bezier(.23,1,.32,1)}
+.gendone.show .gdin{transform:none}
+.gendone .gdring{width:92px;height:92px;border-radius:50%;border:3px solid var(--success);color:var(--success);
+  display:flex;align-items:center;justify-content:center;flex:none}
+.gendone .gdring svg{width:46px;height:46px}
+.gendone .gdring polyline{stroke-dasharray:24;stroke-dashoffset:24}
+.gendone.show .gdring polyline{animation:gdcheck .32s .12s cubic-bezier(.23,1,.32,1) forwards}
+@keyframes gdcheck{to{stroke-dashoffset:0}}
+.gendone h3{margin:16px 0 4px;font-size:20px;color:var(--ink)}
+.gendone p{margin:0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.gendone .gdbtns{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:20px}
+.gendone .gdbtns .btn{padding:10px 18px;font-size:13.5px}
+@media (prefers-reduced-motion:reduce){.gendone,.gendone .gdin{transition:none}.gendone .gdring polyline{animation:none;stroke-dashoffset:0}}
 .pvpages{display:flex;flex-direction:column;gap:14px;align-items:center;transition:opacity .15s ease}
 .pvpages.hide{display:none}
 .pvpages.pv-loading{opacity:.45}
@@ -9138,11 +9162,24 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
           <button class=pbtn onclick="zoomPreview(10)" title="Zoom in">+</button>
         </div>
       </div>
+      <div class=pvstage>
+      <div id=gendone class="gendone hide" role=status aria-live=polite>
+        <div class=gdin>
+          <div class=gdring><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><polyline points="20 6 9 17 4 12" /></svg></div>
+          <h3 id=gendonetitle>Generated</h3>
+          <p id=gendonesub></p>
+          <div class=gdbtns>
+            <button class=btn onclick=genDoneContinue()>Continue on this file</button>
+            <button class="btn dark" onclick=genDoneNew()>+ New file</button>
+          </div>
+        </div>
+      </div>
       <div id=previewbox class=previewpane>
         <!-- One preview panel per tool (Quotation, Invoice, DO, PO, Datasheet,
              Expense...), created on first use by pvPanel(). Each keeps its own
              pages, zoom, scroll and last render, so switching tools shows that
              tool's own preview straight away instead of the previous tool's. -->
+      </div>
       </div>
     </div>
    </div>
@@ -12503,7 +12540,7 @@ function startNewDocument(){setType(VISIBLE_TYPES.includes(TYPE)?TYPE:'QTN2')}
 // Which document type the form is currently showing. Each type is its own
 // sidebar entry (see DOC_VIEWS/openDocType) — the rail highlight is handled
 // by view(), so this is purely about swapping the form's own cards.
-function setType(t,silent){TYPE=t;pvActivate(t);
+function setType(t,silent){hideGenDone();TYPE=t;pvActivate(t);
   renderHead();
   const isCat=t==='CAT', isExp=t==='EXP';
   $('headcard').classList.toggle('hide',isCat);
@@ -18158,7 +18195,7 @@ function showPreviewPages(n,draftId,fileRel){
 // matches the latest bump is ever allowed to touch the screen — any older
 // one is silently dropped, whatever order the responses actually arrive in.
 let previewTimer=null, previewSeq=0, previewInFlight=false, previewPending=false;
-function schedulePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(runPreview,450)}
+function schedulePreview(){hideGenDone();clearTimeout(previewTimer);previewTimer=setTimeout(runPreview,450)}
 function fieldVal(el){return el.classList.contains('richbox')?richText(el):el.value}
 function setFieldVal(el,v){if(el.classList.contains('richbox'))el.innerHTML=v??'';else el.value=v??el.value}
 // Real bug, found live while verifying multi-document tabs: opening
@@ -18420,6 +18457,29 @@ function collectDocData(){
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   if(TYPE==='INV')data.inv_kind=INV_KIND;
   return data}
+// ---------------------------------------------------------------- "Generated" state on the preview (Edy, 2026-12-17)
+// After any document is generated, the preview dims with a green check and
+// offers: keep working on this file (next Generate updates the same file, as
+// before) or start a new one. Any edit, tab or tool switch dismisses it.
+// Drafts need nothing extra: generate() has already deleted the draft and set
+// CLEAN_SIG, and "+ New file" clears EDITING/EDITING_DRAFT like "+ New".
+function showGenDone(data){
+  const t=(TYPE==='INV'&&typeof INV_KIND!=='undefined'&&LABEL[INV_KIND])?INV_KIND:TYPE;
+  $('gendonetitle').textContent=(LABEL[t]||'Document')+' generated';
+  const plain=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
+  $('gendonesub').textContent=[data&&data.number?(TYPE==='CAT'?'Sheet ':'No. ')+plain(data.number):'',plain(data&&data.company),
+    HTML_DOC_TYPES.includes(TYPE)?'saved as PDF':'saved as Excel + PDF'].filter(Boolean).join(' · ');
+  const el=$('gendone');el.classList.remove('hide');
+  requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('show')))}
+function hideGenDone(){const el=$('gendone');if(!el||el.classList.contains('hide'))return;el.classList.remove('show');el.classList.add('hide')}
+function genDoneContinue(){hideGenDone()}
+function genDoneNew(){
+  hideGenDone();
+  // In the full-window editor: close it and land on Build with a blank
+  // document of the same type (exitEditMode already blanks the Quotation form).
+  if(EDIT_MODE){const t=TYPE;exitEditMode();openDocType(t);if(t!=='QTN2')openNewDocTab();return}
+  startNewDocument()}
+document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('#buildwrap .left'))hideGenDone()},true);
 async function generate(){
   const data=invKindForSend(collectDocData());data.replace=EDITING||'';
   if(!data.company){alert(TYPE==='CAT'?'Enter the product name.':TYPE==='EXP'?'Enter the employee name.':'Enter the company name.');return null}
@@ -18470,6 +18530,7 @@ async function generate(){
   const pc=await fetch('/api/doc-page-count?f='+encodeURIComponent(genRel)).then(r=>r.json()).catch(()=>({pages:1}));
   showPreviewPages(pc.pages||1,null,genRel);
   toast('Saved '+(r.xlsx?r.xlsx+' + PDF':r.pdf));
+  showGenDone(data);
   loadClients();
   return {...r,data}}
 
@@ -18820,6 +18881,7 @@ function snapshotActiveTab(){
 // to blank instead of populating from nothing, same as a brand-new
 // document today.
 function restoreActiveTabIntoForm(){
+  hideGenDone();
   const tabs=DOC_TABS[TYPE];const tab=tabs&&tabs[ACTIVE_TAB[TYPE]];if(!tab)return;
   EDITING=tab.editing||null;EDITING_DRAFT=tab.editingDraft||null;CLEAN_SIG=tab.cleanSig||null;
   if(tab.data){
@@ -18967,6 +19029,7 @@ function loadDraft(id){
 let EDIT_MODE=false;
 let EDIT_SNAPSHOT=null;
 function enterDocEditMode(label){
+  hideGenDone();
   EDIT_MODE=true;
   $('editmodaltitle').textContent=label;
   $('editwarnbanner').textContent=EDIT_BANNER_DEFAULT;
