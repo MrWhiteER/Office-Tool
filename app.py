@@ -4621,6 +4621,32 @@ def _apply_revision_rule(data, dtype, replace, folder, brand):
         return "", True
     return replace, False
 
+def _rev_label_taken(data, dtype, replace, folder, brand):
+    """Two files must never share one revision label (Edy, 2026-12-17: QTN
+    30763 listed R0, R0, R1, R1, R2, R2, R3, R4). Saving the same number +
+    Rev under a different file name (another date, project...) while that
+    Rev already exists as another file used to add a second "R2". When that
+    happens, the save becomes a new revision after the newest one and the
+    existing files are kept. Saving onto the very same file name (same day
+    re-Generate) is still an overwrite. Returns True if Rev was bumped."""
+    if not data.get("number"):
+        return False
+    company = re.sub(r"<[^>]*>", "", str(data.get("company") or ""))
+    revs = _doc_revisions(folder, dtype, data.get("number"), brand, company)
+    if not revs:
+        return False
+    cur = int(re.sub(r"[^0-9]", "", str(data.get("rev", 0))) or 0)
+    new_stem = engine.build_filename(dtype, data.get("number"), cur, data.get("company"),
+                                     data.get("project", ""), data.get("date"), brand=brand, ext="")[:-1]
+    _rf, rep_path = resolve_rel(replace) if replace else (None, None)
+    rep_stem = os.path.splitext(os.path.basename(rep_path))[0] if rep_path else None
+    for rv, path in revs:
+        stem = os.path.splitext(os.path.basename(path))[0]
+        if rv == cur and stem != new_stem and stem != rep_stem:
+            data["rev"] = max(r for r, _p in revs) + 1
+            return True
+    return False
+
 @app.get("/api/index")
 def api_index():
     """Every file actually found across the QTN/INV/DO folders (recursive),
@@ -5405,6 +5431,8 @@ def api_generate():
                     _it["unit"] = _old_items[_i].get("unit") or "PCS"
     try:
         replace, new_revision = _apply_revision_rule(data, dtype, replace, folder, gen_brand)
+        if _rev_label_taken(data, dtype, replace, folder, gen_brand):
+            replace, new_revision = "", True
         if dtype in engine.HTML_DOC_TYPES:
             stem = engine.build_filename(dtype, data.get("number"), data.get("rev", 0),
                                           data.get("company"), data.get("project", ""),
@@ -18716,11 +18744,17 @@ async function generate(){
   // A Proforma is PDF-only (no xlsx): keep its PDF as the open file, so
   // "Continue on this file" updates it instead of making a second PI with
   // the same number.
-  EDITING=r.xlsx||(data.doc_type==='PI'?r.rel:null)||null;
+  // PDF-only types (Quotation, PO, Proforma...) have no xlsx: keep their PDF
+  // as the open file, so "Continue on this file" updates it instead of
+  // saving a second file with the same number and Rev.
+  EDITING=r.xlsx||r.rel||null;
   INV_SWITCH_BACK=null;
+  // the server moved this save to a new Rev (that Rev already existed as
+  // another file): show it, so the next save continues from there
+  if(r.new_revision&&$('h-rev'))setFieldVal($('h-rev'),String(r.rev));
   // The form now matches a real saved document, so autosave stays quiet
   // until something is actually changed (see autosaveDraft).
-  GEN_SEQ++;CLEAN_SIG=docSig(formData);
+  GEN_SEQ++;CLEAN_SIG=docSig(r.new_revision?collectDocData():formData);
   // a draft's job is done once it becomes a real generated document — skip
   // the Recycle Bin here, see deleteDraft's own comment
   if(EDITING_DRAFT){deleteDraft(EDITING_DRAFT,true);EDITING_DRAFT=null}

@@ -2916,3 +2916,15 @@ Edy picked option C (mockups in project files `alldocs-rows/`).
   signed, payment, AED values). Quotation state `paid` = every linked
   invoice signed and paid. Sales Performance has a **Paid** column
   (`paid_aed`, partial payments count pro rata, % of Completed).
+
+## Revision labels never repeat (2026-12-17)
+
+- Edy saw QTN 30763 list R0, R0, R1, R1, R2, R2, R3, R4. Saving the same
+  number + Rev under another file name (other date/project) with no
+  `replace` (Build form after Generate: `EDITING` stayed null for PDF-only
+  types since `r.xlsx` is empty; resumed drafts) left two files with one Rev.
+- `_rev_label_taken()` in `/api/generate`: if that Rev already exists as a
+  different file (not the one being replaced, not the same file name), the
+  save becomes latest+1 (`new_revision`), old files kept. `generate()` keeps
+  `EDITING=r.xlsx||r.rel` and shows the bumped Rev in `#h-rev`.
+
