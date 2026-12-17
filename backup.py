@@ -11,9 +11,12 @@ What a backup holds (one zip):
 - documents_manifest.json   every document in R2 (key, size, date), so a
               lost file can at least be identified.
 
-Where: "system/backups/<YYYY-MM-DD>/<pc>.zip" in R2 (KEEP_DAYS kept) and
+Where: "system/backups/<YYYY-MM-DD>/<pc>.zip" in R2 and
 DATA_BASE/_backups/<day>.zip on the PC (LOCAL_KEEP kept), so a backup exists
-even offline. Each PC backs itself up once a day (its ledger/submissions
+even offline. To keep Cloudflare light (Edy, 2026-12-17: "it should backup
+and delete the previous back up"), R2 holds only the LATEST backup of each
+PC: once a new one has uploaded, that PC's older cloud backups are deleted.
+The older ones stay on the PC itself (LOCAL_KEEP), costing no cloud space. Each PC backs itself up once a day (its ledger/submissions
 are its own); the cloud part is the same on every PC.
 
 Restore: pick a backup and which parts. A fresh "before-restore" backup is
@@ -23,6 +26,7 @@ import datetime
 import io
 import json
 import os
+import re
 import threading
 import time
 import zipfile
@@ -32,7 +36,6 @@ import photo_store
 from activity import pc_name
 
 PREFIX = "system/backups/"
-KEEP_DAYS = 30
 LOCAL_DIR = os.path.join(engine.DATA_BASE, "_backups")
 LOCAL_KEEP = 14
 CLOUD_SKIP = ("system/activity/", "system/audit/", "system/backups/", "system/profile_pictures/",
@@ -134,7 +137,7 @@ def make_backup(reason="daily"):
                 key = PREFIX + day + "/" + _safe_pc() + ("" if reason == "daily" else f"_{stamp}_{reason}") + ".zip"
                 photo_store.put_bytes(key, data, "application/zip", allow_bundled_write=True)
                 summary["key"] = key
-                _prune()
+                _drop_older_cloud_backups(key)
             STATUS["last_backup"] = summary
             STATUS["last_error"] = None
             return summary
@@ -145,12 +148,24 @@ def make_backup(reason="daily"):
             STATUS["running"] = False
 
 
-def _prune():
-    cutoff = (_now() - datetime.timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
+def _is_mine(key, me):
+    # "<pc>.zip" (daily) or "<pc>_<HHMMSS>_<reason>.zip"; the strict suffix
+    # keeps a PC named e.g. "OFFICE_2" from matching "OFFICE".
+    name = key[len(PREFIX) + 11:].rsplit(".", 1)[0]
+    return name == me or re.fullmatch(re.escape(me) + r"_\d{6}_[a-z-]+", name) is not None
+
+
+def _drop_older_cloud_backups(keep_key):
+    """Deletes this PC's cloud backups other than keep_key. Runs only after
+    keep_key uploaded, so the cloud always holds one good backup per PC.
+    Other PCs' backups are left alone: each holds that PC's own ledger and
+    submissions, which no other backup has."""
+    me = _safe_pc()
     for o in _list(PREFIX):
-        if o["Key"][len(PREFIX):len(PREFIX) + 10] < cutoff:
+        k = o["Key"]
+        if k != keep_key and _is_mine(k, me):
             try:
-                photo_store.delete_key(o["Key"], allow_bundled_write=True)
+                photo_store.delete_key(k, allow_bundled_write=True)
             except Exception:
                 pass
 

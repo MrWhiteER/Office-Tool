@@ -235,30 +235,56 @@ def _bucket(require_write=False, allow_bundled_write=False):
     return _cfg_block(require_write=require_write, allow_bundled_write=allow_bundled_write)["bucket"]
 
 
-def get_usage():
-    """Returns {bytes_used, count, limit_bytes} by listing every object —
-    R2/S3 has no cheap single "bucket size" call, so this pages through the
-    listing. Fine at photo-library scale (thousands of objects, not
-    millions); each page is 1000 objects."""
+def _area_of(key):
+    """Which part of the bucket a key belongs to, for the storage report."""
+    if key.startswith(SYSTEM_PREFIX + "backups/"):
+        return "backups"
+    if key.startswith(SYSTEM_PREFIX + "drafts_backup/"):
+        return "drafts"
+    if key.startswith((SYSTEM_PREFIX + "activity/", SYSTEM_PREFIX + "audit/", SYSTEM_PREFIX + "pcs/")):
+        return "logs"
+    if key.startswith(SYSTEM_PREFIX):
+        return "settings"
+    if key.startswith(DOCUMENTS_PREFIX):
+        return "documents"
+    if key.startswith(TRASH_PREFIX):
+        return "trash"
+    return "photos"
+
+
+def get_bucket_breakdown():
+    """One pass over the whole bucket: {total_bytes, total_count,
+    limit_bytes, areas: {area: {bytes, count}}}. Cloudflare's free 10 GB
+    counts EVERYTHING in the bucket, not just photos (Edy, 2026-12-17)."""
     client = _client()
     bucket = _bucket()
-    total = 0
-    count = 0
-    token = None
+    areas, total, count, token = {}, 0, 0, None
     while True:
         kwargs = {"Bucket": bucket}
         if token:
             kwargs["ContinuationToken"] = token
         resp = client.list_objects_v2(**kwargs)
         for obj in resp.get("Contents", []):
-            if obj["Key"].startswith(SYSTEM_PREFIX) or obj["Key"].startswith(DOCUMENTS_PREFIX) or obj["Key"].startswith(TRASH_PREFIX):
-                continue
+            a = areas.setdefault(_area_of(obj["Key"]), {"bytes": 0, "count": 0})
+            a["bytes"] += obj["Size"]
+            a["count"] += 1
             total += obj["Size"]
             count += 1
         if not resp.get("IsTruncated"):
             break
         token = resp.get("NextContinuationToken")
-    return {"bytes_used": total, "count": count, "limit_bytes": HARD_LIMIT_BYTES}
+    return {"total_bytes": total, "total_count": count, "limit_bytes": HARD_LIMIT_BYTES, "areas": areas}
+
+
+def get_usage():
+    """{bytes_used, count, photo_bytes, limit_bytes}. bytes_used is the WHOLE
+    bucket (documents, backups, settings, trash and photos), since that is
+    what the free 10 GB counts and what the upload guard must check; count
+    and photo_bytes are the photo library alone."""
+    b = get_bucket_breakdown()
+    photos = b["areas"].get("photos", {"bytes": 0, "count": 0})
+    return {"bytes_used": b["total_bytes"], "count": photos["count"], "photo_bytes": photos["bytes"],
+            "limit_bytes": HARD_LIMIT_BYTES}
 
 
 def get_photo_bytes(key):

@@ -2797,3 +2797,17 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
 - `doc_access_level(dtype, brand=None)` checks the grid for the brand this
   PC is on (`current_brand()`); the frontend's `docAccessLevel()` does the
   same with `BRAND`, and re-applies on brand switch.
+
+## Keep Cloudflare R2 light (2026-12-17)
+- Backups: R2 keeps only the LATEST backup of each PC. After a new backup
+  uploads, `backup._drop_older_cloud_backups()` deletes that PC's older ones
+  (other PCs' backups are untouched; each holds its own ledger). Older
+  backups stay on the PC in `_backups/` (LOCAL_KEEP = 14). KEEP_DAYS is gone.
+- `photo_store.get_usage()["bytes_used"]` is now the WHOLE bucket (the free
+  10 GB counts everything), so the photo-upload guard checks the real total;
+  `count`/`photo_bytes` are the photo library alone.
+- Admin Tools > Safety > Cloud Storage (`/api/admin/storage`,
+  `photo_store.get_bucket_breakdown()`): total vs 10 GB and a per-area table
+  (photos, documents, backups, drafts, settings, logs, Recycle Bin).
+- R2 free tier (checked 2026-12-17): 10 GB-month storage, 1M Class A
+  (PUT/LIST/COPY), 10M Class B (GET/HEAD) per month, deletes and egress free.

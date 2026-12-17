@@ -9735,9 +9735,14 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <div id=aud-list class=admscroll></div>
     </div></div>
     <div class="card hide" data-admtab=safety><div class=ch>Backups</div><div class=cb>
-      <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC makes one backup a day by itself: user accounts, clients, settings, the Recycle Bin and a list of every document, plus this PC's ledger, submissions and drafts. Kept for 30 days in the cloud. Restoring makes a fresh backup first, so it can be undone.</p>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC makes one backup a day by itself: user accounts, clients, settings, the Recycle Bin and a list of every document, plus this PC's ledger, submissions and drafts. Only the latest backup of each PC is kept in the cloud (older ones stay on that PC). Restoring makes a fresh backup first, so it can be undone.</p>
       <div class=admbar><span id=bk-status class=muted style="font-size:11.5px"></span><button type=button class="btn dark" style="margin-left:auto;padding:5px 10px;font-size:11px" onclick="backupNow(this)">Back Up Now</button></div>
       <div id=bk-list class=admscroll></div>
+    </div></div>
+    <div class="card hide" data-admtab=safety><div class=ch>Cloud Storage</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">Everything in Cloudflare counts toward the free 10 GB, not only photos. Free each month: 10 GB stored, 1 million uploads and listings, 10 million downloads.</p>
+      <div class=admbar><span id=st-summary class=muted style="font-size:11.5px"></span><button type=button class=btn style="margin-left:auto;padding:4px 10px;font-size:11px" onclick="loadCloudStorage(this)">Check</button></div>
+      <div id=st-list></div>
     </div></div>
     <div class="card hide" data-admtab=safety><div class=ch>PC Health</div><div class=cb>
       <p class=muted style="font-size:11.5px;margin:0 0 8px">Every PC running the app reports its version, cloud connection, uploads waiting, disk space and who's logged in, every 5 minutes.</p>
@@ -11393,7 +11398,7 @@ async function refreshPhotoStoreStatus(){
   if(!r.configured){el.textContent=CURRENT_ROLE==='admin'?'Not set up yet — see Admin Tools.':'Not set up yet — ask your admin.';return}
   if(r.error){el.textContent='Could not connect: '+r.error;return}
   const pct=Math.min(100,Math.round(r.bytes_used/r.limit_bytes*100));
-  el.innerHTML=r.count+' photo'+(r.count!==1?'s':'')+' in the shared library — '+fmtBytes(r.bytes_used)+' / 10 GB used'+
+  el.innerHTML=r.count+' photo'+(r.count!==1?'s':'')+' in the shared library ('+fmtBytes(r.photo_bytes||0)+'). Cloud total, all files: '+fmtBytes(r.bytes_used)+' / 10 GB free'+
     '<div style="height:6px;border-radius:4px;background:var(--tint);margin-top:5px;overflow:hidden">'+
     '<div style="height:100%;width:'+pct+'%;background:'+(pct>90?'var(--danger)':'var(--brand-dark)')+'"></div></div>'}
 async function syncPhotoStore(btn){
@@ -22124,7 +22129,7 @@ function watchMyApproval(id){
 // ---- Admin Tools cards
 function admFmtDate(iso){return iso?actFmt(iso.endsWith('Z')||iso.includes('+')?iso:iso):''}
 function admMoney(v){return Number(v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}
-function loadAdminCards(){loadAdminInbox();loadAdminDashboard();loadAuditLog();loadBackups();loadPcHealth();loadNumbering();loadApprovalRules()}
+function loadAdminCards(){loadAdminInbox();loadAdminDashboard();loadAuditLog();loadBackups();loadCloudStorage();loadPcHealth();loadNumbering();loadApprovalRules()}
 async function loadAdminInbox(){
   const [p,a]=await Promise.all([fetch('/api/admin/password-resets').then(r=>r.json()).catch(()=>({resets:[]})),
     fetch('/api/admin/approvals').then(r=>r.json()).catch(()=>({approvals:[]}))]);
@@ -22227,6 +22232,18 @@ async function loadBackups(){
       '<td style="white-space:nowrap;text-align:right"><button type=button class=btn style="padding:3px 8px;font-size:10.5px" onclick="window.location.href=\'/api/admin/backup-download?id='+encodeURIComponent(b.id)+'\'">Download</button> '+
       '<button type=button class=btn style="padding:3px 8px;font-size:10.5px" onclick="restoreBackupAsk(\''+escHtml(b.id).replace(/'/g,"\\'")+'\',this)">Restore…</button></td></tr>').join('')+'</table>'
     :'<p class=muted style="font-size:12px">No backups yet. The first one is made a couple of minutes after the app starts.</p>'}
+async function loadCloudStorage(btn){
+  const restore=btn?startBtnLoading(btn,'Checking…'):null;
+  const d=await fetch('/api/admin/storage').then(r=>r.json()).catch(e=>({error:e.message}));
+  if(restore)restore();
+  if(d.error){$('st-summary').textContent=d.error;$('st-list').innerHTML='';return}
+  const pct=d.total_bytes/d.limit_bytes*100;
+  $('st-summary').textContent=fmtBytes(d.total_bytes)+' of 10 GB used ('+(pct<1?pct.toFixed(2):Math.round(pct))+'%), '+d.total_count+' files';
+  const lab={photos:'Product photos',documents:'Documents',backups:'Backups',drafts:'Draft copies',settings:'Accounts and settings',logs:'Activity and audit logs',trash:'Recycle Bin'};
+  const rows=Object.entries(d.areas||{}).sort((a,b)=>b[1].bytes-a[1].bytes);
+  $('st-list').innerHTML='<div style="height:6px;border-radius:4px;background:var(--tint);margin:2px 0 8px;overflow:hidden"><div style="height:100%;width:'+Math.min(100,pct)+'%;background:'+(pct>80?'var(--danger)':'var(--brand-dark)')+'"></div></div>'+
+    '<table class=admtable><tr><th>What</th><th class=num>Files</th><th class=num>Size</th></tr>'+
+    rows.map(([k,v])=>'<tr><td>'+escHtml(lab[k]||k)+'</td><td class=num>'+v.count+'</td><td class=num>'+fmtBytes(v.bytes)+'</td></tr>').join('')+'</table>'}
 async function backupNow(btn){
   const restore=startBtnLoading(btn,'Backing up…');
   const r=await fetch('/api/admin/backup-now',{method:'POST'}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
@@ -22985,7 +23002,16 @@ def api_admin_backups():
         items = backup.list_backups()
     except Exception as e:
         return jsonify({"error": f"Couldn't list backups: {e}", "status": backup.STATUS}), 502
-    return jsonify({"backups": items, "status": backup.STATUS, "keep_days": backup.KEEP_DAYS})
+    return jsonify({"backups": items, "status": backup.STATUS})
+
+@app.get("/api/admin/storage")
+def api_admin_storage():
+    if not photo_store.is_configured():
+        return jsonify({"error": "Cloud storage isn't set up on this PC."}), 400
+    try:
+        return jsonify(photo_store.get_bucket_breakdown())
+    except Exception as e:
+        return jsonify({"error": f"Couldn't read cloud storage: {e}"}), 502
 
 @app.post("/api/admin/backup-now")
 def api_admin_backup_now():
