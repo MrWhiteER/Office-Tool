@@ -1086,7 +1086,7 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
     cur = doc_currency(data)
     items_in = data.get("items", []) or []
     vat_cfg = data.get("vat") or {"enabled": True, "mode": "percent", "value": 5}
-    totals = compute_totals(items_in, None, vat_cfg)
+    totals = compute_totals(items_in, data.get("discount"), vat_cfg)
     vat_pct = totals["vat_pct"] if totals["vat_pct"] is not None else 5
 
     rows = []
@@ -1122,6 +1122,9 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
         "items": rows,
         "subtotal": money(totals["subtotal"]),
         "vat_total": money(totals["vat_amount"]),
+        "discount_visible": totals["discount_enabled"],
+        "discount_amount": money(totals["discount_amount"]),
+        "price_after_discount": money(totals["price_after_discount"]),
         "total": f"{cur} {money(totals['total'])}",
         "amount_words": number_to_words(totals["total"], currency=cur),
         "currency": cur,

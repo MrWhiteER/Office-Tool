@@ -2751,3 +2751,28 @@ Notes history: on Generate, each note line goes to `doc_note_history`
 (newest first, max 40, no repeats, saved phrases skipped) and shows under
 "Recently used" on the Notes card (8 shown, "Show all"). Each entry has a
 two-click ×, plus "Clear all"; also in Settings > Manage Lists.
+
+## ADS documents: own look, website and bank (2026-12-17)
+
+- Every HTML doc template reads its accent colours from `theme`
+  (`html_engine.brand_doc_style`: rule, accent, pill, thead, total, edge,
+  primary...). Artemis keeps navy/amber (pixel-identical). ADS
+  (`ads_theme`): black text with soft grey labels, dark grey blocks
+  (table header, total bar, status badge; `ADS_SHADE` 1 = graphite
+  #3d3f43, Edy's pick) and every line/separator in the logo red
+  (#e5484d). ADS docs print the ADS logo, "ADS Lighting L.L.C",
+  adslightings.com and the ADS bank (Al Maryah Community Bank; also in
+  templates/ADS/INV.xlsx). ADS P.O. Box/phone/TRN are still unknown, so
+  those header lines are hidden (`{% if company.poBox %}` etc.).
+- Tax Invoice prints "Order Number" for the `qtn_number` field (PDF,
+  INV.xlsx I5, form label); reading old invoices accepts both labels.
+
+## Tax Invoice form: Proforma switch (2026-12-17)
+
+- `#inv-kind-card` (Tax Invoice / Proforma Invoice) on the INV form sets
+  `INV_KIND`. The form stays INV; `invKindForSend()` turns the payload into
+  `doc_type:'PI'` (valid_until = date + 14 days, company line dropped from
+  the customer block) for Generate and the preview. Number uses PI
+  numbering; drafts/tabs keep `doc_type:'INV'` + `inv_kind`. PI PDFs now
+  show a Discount row when discount is on. PI files are still not editable
+  from All Docs (not in `EDITABLE_HTML_DOC_TYPES`).

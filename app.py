@@ -8638,6 +8638,14 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
         <p class=muted id=po-mode-note style="font-size:11.5px;margin:8px 0 0">Item List: the list we send a supplier to prepare an order or check availability. No prices, one Sololuce box label per item.</p>
       </div></div>
 
+      <div class="card hide" id=inv-kind-card><div class=cb>
+        <div class=seg id=inv-kind-seg>
+          <button type=button class=on data-k=INV onclick="setInvKind('INV')">Tax Invoice</button>
+          <button type=button data-k=PI onclick="setInvKind('PI')">Proforma Invoice</button>
+        </div>
+        <p class=muted id=inv-kind-note style="font-size:11.5px;margin:8px 0 0">Proforma: saved as a Proforma Invoice (PI numbering, valid 14 days), not a Tax Invoice.</p>
+      </div></div>
+
       <div class=card id=headcard><div class=ch>Header</div><div class=cb id=headfields></div></div>
 
       <div class="card exp-only" id=exp-sec-details>
@@ -12311,6 +12319,32 @@ async function removeNotePhrase(i,btn){
 // as columns and on the Sololuce box label). They're filled from the item
 // description (the Product Builder's standard format), and a field the user
 // changed by hand is never overwritten — see ilAutofill.
+// Tax Invoice form can also make a Proforma Invoice (Edy, 2026-12-17). The
+// form stays INV; only the doc type sent to /api/generate and the preview
+// becomes PI (invKindForSend). Drafts/tabs keep doc_type INV + inv_kind.
+let INV_KIND='INV';
+function isProforma(){return TYPE==='INV'&&INV_KIND==='PI'}
+function applyInvKindUI(){
+  $('inv-kind-card').classList.toggle('hide',TYPE!=='INV');
+  document.querySelectorAll('#inv-kind-seg button').forEach(b=>b.classList.toggle('on',b.dataset.k===INV_KIND));
+  const n=$('h-number');
+  if(TYPE==='INV'&&n&&n.previousElementSibling)n.previousElementSibling.textContent=INV_KIND==='PI'?'PI Number':'INV Number';
+  const g=$('genbtn');
+  if(TYPE==='INV'&&g)g.textContent=INV_KIND==='PI'?'Generate PDF':'Generate Excel + PDF'}
+function setInvKind(k,silent){
+  INV_KIND=k==='PI'?'PI':'INV';
+  applyInvKindUI();
+  if(silent)return;
+  if(!EDITING)$('title').textContent=INV_KIND==='PI'?'New Proforma Invoice':'New Tax Invoice';
+  nextNumber(true);runPreview()}
+function invKindForSend(data){
+  if(!isProforma())return data;
+  data.doc_type='PI';
+  // The PI prints the company name itself, so drop it from the block's first line.
+  const cb=String(data.customer_block||'').split('\n');
+  if(cb.length&&cb[0].trim().toLowerCase()===String(data.company||'').trim().toLowerCase())data.customer_block=cb.slice(1).join('\n');
+  if(!data.valid_until&&data.date){const d=new Date(data.date);if(!isNaN(d)){d.setDate(d.getDate()+14);data.valid_until=d.toISOString().slice(0,10)}}
+  return data}
 let PO_MODE='po';
 const PO_COLS_ORDER=COLS.PO;
 function poListMode(){return TYPE==='PO'&&PO_MODE==='list'}
@@ -12387,6 +12421,7 @@ function setType(t,silent){TYPE=t;pvActivate(t);
   $('po-terms-card').classList.toggle('hide',t!=='PO');
   $('notes-card').classList.toggle('hide',!hasDocNotes(t));
   applyPoModeUI();
+  if(t!=='INV')INV_KIND='INV';
   $('company').classList.toggle('hide',isQtnLike(t));
   $('company-rich').classList.toggle('hide',!isQtnLike(t));
   $('clientcardtitle').textContent=t==='PO'?'Supplier':'Client / Company';
@@ -12396,6 +12431,7 @@ function setType(t,silent){TYPE=t;pvActivate(t);
   $('gencaption').textContent=htmlOnly
     ?'Saves a PDF into your folder, named by the company convention. Preview on the right is the same PDF.'
     :'Saves both files into your folder, named by the company convention. Preview on the right is the PDF.';
+  applyInvKindUI();
   if(!silent){EDITING=null;EDITING_DRAFT=null;CLEAN_SIG=null;resetGenericDocForm(t);
     // Switching tools is a discrete, deliberate action, not a keystroke —
     // skip the normal 700ms typing-debounce and render right away, so the
@@ -12413,6 +12449,7 @@ function setType(t,silent){TYPE=t;pvActivate(t);
 // tab's own saved state never calls this at all.
 function resetGenericDocForm(t){
   if(t==='PO')setPoMode('po',true);
+  if(t==='INV')setInvKind('INV',true);
   $('title').textContent='New '+LABEL[t];
   items=[{}];SELECTED_ITEMS.clear();renderItems();onCompany();nextNumber(true);resetDiscVat();
   setCompanyVal('');$('customer_attn').innerHTML='';$('customer_address').innerHTML='';
@@ -17656,7 +17693,7 @@ async function loadCfg(){await fetch('/api/config').then(r=>r.json());
   // folder, see folder_for()'s own comment, so there's no more "not set
   // up yet" state to check for here at all.
   nextNumber();onCompany()}
-async function nextNumber(force){const r=await fetch('/api/next-number?type='+TYPE).then(r=>r.json());const el=$('h-number');if(el&&(force||!el.value))el.value=String(r.next).padStart(4,'0')}
+async function nextNumber(force){const r=await fetch('/api/next-number?type='+(isProforma()?'PI':TYPE)).then(r=>r.json());const el=$('h-number');if(el&&(force||!el.value))el.value=String(r.next).padStart(4,'0')}
 
 function companyVal(){return isQtnLike()?richText($('company-rich')):$('company').value.trim()}
 function setCompanyVal(v){$('company').value=v;$('company-rich').textContent=v}
@@ -18071,6 +18108,8 @@ async function runPreviewNow(){
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
+  if(TYPE==='INV')data.inv_kind=INV_KIND;
+  invKindForSend(data);
   data.brand=BRAND;  // render in the profile this window shows, not whatever config.json says right now
   const photoIds=new Set();
   const body=JSON.stringify(pvRefPhotos(data,photoIds));
@@ -18281,9 +18320,10 @@ function collectDocData(){
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
+  if(TYPE==='INV')data.inv_kind=INV_KIND;
   return data}
 async function generate(){
-  const data=collectDocData();data.replace=EDITING||'';
+  const data=invKindForSend(collectDocData());data.replace=EDITING||'';
   if(!data.company){alert(TYPE==='CAT'?'Enter the product name.':TYPE==='EXP'?'Enter the employee name.':'Enter the company name.');return null}
   if(!data.number){alert('Enter a document number.');return null}
   if(TYPE==='CAT'&&!EDITING){
@@ -18622,6 +18662,7 @@ function populateExpForm(data){
   recomputeExpPeriod()}
 function populateGenericDocForm(doc_type,data){
   if(doc_type==='PO')setPoMode(data.po_mode||'po',true);
+  if(doc_type==='INV')setInvKind(data.inv_kind==='PI'?'PI':'INV',true);
   HEAD[doc_type].forEach(f=>{const el=$('h-'+f[0]);if(el)setFieldVal(el,data[f[0]]||'')});
   setCompanyVal(data.company||'');
   items=(data.items&&data.items.length)?data.items:[{}];

@@ -123,6 +123,14 @@
       <div style="display:flex;justify-content:space-between;padding:6px 12px;font-size:10.5px;color:#6b7280;">
         <span>Subtotal</span><span class="num" style="color:#1f2328;font-weight:500;">{{ subtotal }}</span>
       </div>
+      {% if discount_visible %}
+      <div style="display:flex;justify-content:space-between;padding:6px 12px;font-size:10.5px;color:#6b7280;">
+        <span>Discount</span><span class="num" style="color:#1f2328;font-weight:500;">-{{ discount_amount }}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;padding:6px 12px;font-size:10.5px;color:#6b7280;">
+        <span>Price After Discount</span><span class="num" style="color:#1f2328;font-weight:500;">{{ price_after_discount }}</span>
+      </div>
+      {% endif %}
       <div style="display:flex;justify-content:space-between;padding:6px 12px;font-size:10.5px;color:#6b7280;border-bottom:1px solid #d6dbe1;">
         <span>VAT 5%</span><span class="num" style="color:#1f2328;font-weight:500;">{{ vat_total }}</span>
       </div>
