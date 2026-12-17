@@ -1087,6 +1087,7 @@ _XLSX_HEADER_LABELS = {
     "INV": {"date": "date", "inv no": "number", "inv number": "number",
             "invoice no": "number", "invoice number": "number",
             "qtn no": "qtn_number", "qtn number": "qtn_number", "quotation no": "qtn_number",
+            "order no": "qtn_number", "order number": "qtn_number",
             "lpo no": "lpo_number", "lpo number": "lpo_number",
             "project": "project", "type": "type"},
     "DO": {"date": "date", "do no": "number", "delivery order no": "number",

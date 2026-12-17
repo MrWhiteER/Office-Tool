@@ -12205,7 +12205,7 @@ async function renderAuditLog(){
   }).join('')}
 
 const HEAD={
- INV:[['number','INV Number'],['date','Date','date'],['qtn_number','QTN Number'],['lpo_number','LPO Number'],['project','Project'],['type','Type']],
+ INV:[['number','INV Number'],['date','Date','date'],['qtn_number','Order Number'],['lpo_number','LPO Number'],['project','Project'],['type','Type']],
  DO:[['number','DO No'],['date','Date','date'],['project','Project'],['lpo_number','LPO no']],
  QTN2:[['number','QTN Number'],['rev','Rev','0'],['date','Date','date'],['project','Project'],['area','Area']],
  PO:[['number','PO Number'],['rev','Rev','0'],['date','Date','date'],['required_by','Required By','date'],['project','Project']],
