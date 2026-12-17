@@ -4815,6 +4815,10 @@ def _api_doc_from_pdf(rel, path, meta):
         sidecar = dict(sidecar)
         sidecar["original"] = rel
         sidecar["doc_type"] = doc_type
+        if doc_type == "QTN2":
+            _om = _read_doc_meta(path).get("order")
+            if isinstance(_om, dict) and _om.get("lpo_number"):
+                sidecar["order_lpo"] = _om["lpo_number"]
         sidecar["imported"] = False
         return jsonify(sidecar)
     if doc_type != "DO":
@@ -5548,6 +5552,15 @@ def api_generate():
         if sample_carry:
             _carry_sample_meta(res.get("pdf") or res.get("xlsx"), sample_carry, data)
         rel = os.path.relpath(res.get("pdf", res.get("xlsx")), folder)
+
+        fq = data.get("from_qtn") if isinstance(data.get("from_qtn"), dict) else None
+        if fq and fq.get("rel") and dtype in JOB_LINK_TYPES:
+            try:
+                _qf, _qp = resolve_rel(fq["rel"], need="view")
+                if _qp:
+                    _link_doc_to_qtn(_qf, _qp, folder, res.get("pdf") or res.get("xlsx"), how="created")
+            except Exception:
+                traceback.print_exc()
 
         _backup_doc_to_cloud_async(res.get("pdf"), res.get("xlsx") or extra_xlsx, gen_brand, dtype, session.get("user", ""))
 
@@ -8124,6 +8137,22 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .list .row .rowchev{width:12px;color:var(--muted);font-size:10px;flex-shrink:0;transition:transform .18s cubic-bezier(.23,1,.32,1)}
 .list .row.rowopen{background:var(--tint)}
 .list .row.rowopen .rowchev{transform:rotate(90deg)}
+.jobfiles{flex-basis:100%;border-top:1px dashed var(--line);padding-top:10px;margin-top:-6px}
+.jobfiles:empty{display:none}
+.jobfileshd{display:flex;align-items:center;gap:10px;font-size:10.5px;font-weight:700;letter-spacing:.06em;color:var(--muted);margin-bottom:4px}
+.jobfile{display:flex;align-items:center;gap:10px;padding:4px 6px;border-radius:8px;font-size:12.5px}
+.jobfile:hover{background:var(--tint)}
+.jobfile .jfnum{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
+.jobfile .jfinfo{flex:1;min-width:0;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jobfile .jfhow{font-size:10.5px;color:var(--muted);border:1px solid var(--line);border-radius:10px;padding:1px 7px;white-space:nowrap}
+.jftype{font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;background:var(--tint);color:var(--amber2)}
+.jftype.t-DO{background:#e3edfb;color:#1a4d8f}.jftype.t-INV{background:#e3f4e8;color:#1c7a3a}.jftype.t-PI{background:#efe6fa;color:#6a3fb0}
+.jfx{border:none;background:transparent;color:var(--muted);cursor:pointer;font-size:13px;padding:2px 6px;border-radius:6px}
+.jfx:hover{background:rgba(0,0,0,.07)}.jfx.armed{color:#b01e2a;font-weight:700;font-size:11.5px}
+.qlocked{background:var(--surface-2,#f4f3ef)!important;color:var(--muted)!important;cursor:not-allowed}
+.fromqtnbanner .btn{padding:3px 9px;font-size:11.5px;margin-left:6px}
+.fromqtnbanner{background:var(--tint);border:1px solid var(--amber,#e7a531);border-radius:10px;padding:9px 12px;font-size:12.5px;line-height:1.45;margin-bottom:10px}
+.jobpanel{flex-wrap:wrap}
 .jobpanel{display:flex;gap:22px;align-items:flex-start;padding:14px 18px 14px 46px;border-bottom:1px solid var(--line);background:var(--surface-2,#faf9f6);cursor:default}
 .rowgroup .jobpanel:last-child{border-bottom:none}
 .jobtrack{display:flex;align-items:flex-start;flex:1;min-width:0}
@@ -8840,6 +8869,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
    <div class=doctabstrip id=doctabstrip></div>
    <div class=wrap id=buildwrap>
     <div class=left>
+      <div class="fromqtnbanner hide" id=fromqtnbanner></div>
       <div class=card id=modebar><div class=cb style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <button class="btn hide" id=impbtn style="padding:6px 11px;font-size:12px" onclick="pickCatImportFile()" title="Read a manufacturer's own datasheet PDF and pre-fill this form from it">📄 Import from PDF</button>
         <input type=file id=catimportfile accept=".pdf" style="display:none" onchange="onCatImportFile(this)">
@@ -10420,6 +10450,11 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
 <div class=clientpicker id=qtngenmenu style="width:250px">
   <div class=cplist id=qtngen-list></div>
 </div>
+<div class=clientpicker id=linkpicker style="width:360px">
+  <div style="padding:10px 12px 6px;font-size:12px;font-weight:700" id=linkpicker-title>Attach a file to this quotation</div>
+  <div style="padding:0 12px 8px"><input id=linkpicker-q placeholder="Search number or company" oninput="renderLinkPicker()" style="width:100%;box-sizing:border-box"></div>
+  <div class=cplist id=linkpicker-list style="max-height:320px;overflow:auto"></div>
+</div>
 <div class=clientpicker id=ctxmenu style="width:190px">
   <div class=cplist id=ctxmenu-list></div>
 </div>
@@ -10686,6 +10721,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
   </div>
 </div>
 <script>
+let FROM_QTN=null;
 let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, CLEAN_SIG=null, GENERATING=false, GEN_SEQ=0, hoverTimer=null, hoverToken=0, BRAND='ARTEMIS', BRAND_LIST=[], brandMenuOpen=false, CLIPBOARD=null, CTXROW=null, UNITS=['PCS','MTR','PAIRS','ROLLS'];
 // Multi-document Build tabs — per explicit request ("multiple tabs so the
 // user can work on multiple documents at once... like in windows...by the
@@ -12803,6 +12839,7 @@ function setType(t,silent){hideGenDone();TYPE=t;pvActivate(t);
 // own call, openNewDocTab()) clear those themselves; a caller restoring a
 // tab's own saved state never calls this at all.
 function resetGenericDocForm(t){
+  setFromQtn(null);
   if(t==='PO')setPoMode('po',true);
   if(t==='INV')setInvKind('INV',true);
   $('title').textContent='New '+LABEL[t];
@@ -12853,6 +12890,7 @@ function resetCatForm(){
   CAT_IMG={main:catImgDefaultForSlot('main'),lifestyle:catImgDefaultForSlot('lifestyle'),diagram:catImgDefaultForSlot('diagram'),extra1:catImgDefaultForSlot('extra1'),extra2:catImgDefaultForSlot('extra2'),extra3:catImgDefaultForSlot('extra3')};
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatOrdTable();renderCatImages()}
 function renderHead(){
+  setTimeout(()=>{if(typeof applyFromQtnLock==='function')applyFromQtnLock()},0);
   const isQtn2=isQtnLike();
   $('headfields').innerHTML='<div class=g2>'+HEAD[TYPE].map(f=>{
     if(isQtn2&&(f[0]==='project'||f[0]==='area')){
@@ -18679,6 +18717,7 @@ function collectDocData(){
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
   if(TYPE==='INV')data.inv_kind=INV_KIND;
+  if(FROM_QTN&&['DO','INV'].includes(TYPE))data.from_qtn=FROM_QTN;
   return data}
 // ---------------------------------------------------------------- "Generated" state on the preview (Edy, 2026-12-17)
 // After any document is generated, the preview dims with a green check and
@@ -19121,10 +19160,12 @@ function restoreActiveTabIntoForm(){
   hideGenDone();
   const tabs=DOC_TABS[TYPE];const tab=tabs&&tabs[ACTIVE_TAB[TYPE]];if(!tab)return;
   EDITING=tab.editing||null;EDITING_DRAFT=tab.editingDraft||null;CLEAN_SIG=tab.cleanSig||null;
+  FROM_QTN=null;
   if(tab.data){
     restoreDocData(TYPE,tab.data);
     $('title').textContent=(tab.editingDraft?'Draft: ':'')+LABEL[TYPE]+(tab.data.company?' — '+tab.data.company:'');
   }else resetGenericDocForm(TYPE);
+  setFromQtn((tab.data&&tab.data.from_qtn)||null);
   renderDocTabs();
   runPreview();  // a tab switch is a discrete action, not a keystroke — see setType's own runPreview() comment for why this skips the debounce
 }
@@ -19266,7 +19307,7 @@ function loadDraft(id){
 let EDIT_MODE=false;
 let EDIT_SNAPSHOT=null;
 function enterDocEditMode(label){
-  hideGenDone();
+  hideGenDone();setFromQtn(null);
   EDIT_MODE=true;
   $('editmodaltitle').textContent=label;
   $('editwarnbanner').textContent=EDIT_BANNER_DEFAULT;
@@ -20985,11 +21026,14 @@ async function createSubmission(){
 // Order → Tax Invoice (catch-up, in case one was never paired); Tax
 // Invoice → Payment Receipt or Credit Note. Sololuce Datasheet (CAT) and
 // Expense Report (EXP) have no entry — neither is part of this chain.
+// Edy (2026-12-17, option A): DO / Tax Invoice / Proforma open the normal
+// form filled in from the source document, so anything can be changed
+// before Generate; the result is attached to the quotation (from_qtn).
 const ROW_GEN_OPTIONS={
-  QTN:[['DO_INV','Delivery Order + Tax Invoice'],['PI','Proforma Invoice']],
-  QTN2:[['DO_INV','Delivery Order + Tax Invoice'],['PI','Proforma Invoice']],
-  PI:[['DO_INV','Delivery Order + Tax Invoice']],
-  DO:[['INV_ONLY','Tax Invoice']],
+  QTN:[['FORM_DO','Delivery Order'],['FORM_INV','Tax Invoice'],['FORM_PI','Proforma Invoice']],
+  QTN2:[['FORM_DO','Delivery Order'],['FORM_INV','Tax Invoice'],['FORM_PI','Proforma Invoice']],
+  PI:[['FORM_DO','Delivery Order'],['FORM_INV','Tax Invoice']],
+  DO:[['FORM_INV','Tax Invoice']],
   INV:[['RV','Payment Receipt'],['CN','Credit Note']],
 };
 let ROWGEN_REL='',ROWGEN_TYPE='';
@@ -21114,9 +21158,182 @@ function openRowGenMenu(rel,docType,ev){
   const left=Math.min(Math.round(r.left),window.innerWidth-266);
   box.style.left=Math.max(8,left)+'px';box.style.top=(Math.round(r.bottom)+6)+'px';
   box.style.display='block';
-  $('qtngen-list').innerHTML=(ROW_GEN_OPTIONS[docType]||[]).map(([kind,label])=>
+  const opts=ROW_GEN_OPTIONS[docType]||[],form=opts.some(o=>o[0].startsWith('FORM_'));
+  $('qtngen-list').innerHTML=(form?'<div class=muted style="font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:8px 12px 2px">OPENS FILLED IN · EDIT, THEN GENERATE</div>':'')+
+    opts.map(([kind,label])=>
     '<div class=cpitem style="cursor:pointer" onclick="selectRowGenKind(\''+kind+'\')"><span class=cpname>'+label+'</span></div>').join('')}
 function closeQtnGenMenu(){$('qtngenmenu').style.display='none'}
+// ---------------------------------------------------------------- Create next → filled-in form (Edy, 2026-12-17)
+function htmlToPlain(h){
+  if(!h)return '';
+  const d=document.createElement('div');
+  d.innerHTML=String(h).replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p|li)>/gi,'\n');
+  return (d.textContent||'').replace(/\u00a0/g,' ').replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim()}
+function setFromQtn(fq){
+  FROM_QTN=fq&&fq.rel?fq:null;
+  const b=$('fromqtnbanner');if(!b)return;
+  if(!FROM_QTN||!['DO','INV'].includes(TYPE)){b.classList.add('hide');applyFromQtnLock();return}
+  const what=TYPE==='INV'&&INV_KIND==='PI'?'Proforma Invoice':LABEL[TYPE];
+  b.innerHTML='📄 <b>New '+escHtml(what)+' from QTN '+escHtml(FROM_QTN.number||'')+'</b>'+(FROM_QTN.company?' · '+escHtml(FROM_QTN.company):'')+
+    '. Everything is copied from the '+(FROM_QTN.src==='PI'?'Proforma':FROM_QTN.src==='DO'?'Delivery Order':'quotation')+
+    (FROM_QTN.unlocked?'. All details can be changed.':'. You can change the items, quantities and descriptions. Client and quotation details are locked.')+
+    ' Generate attaches it to the quotation.'+
+    (FROM_QTN.unlocked?'':'<button type=button class=btn onclick="unlockFromQtn()" title="For when the quotation itself had a mistake">Unlock details</button>');
+  b.classList.remove('hide');
+  applyFromQtnLock()}
+// Edy (2026-12-17): a document made from a quotation keeps the quotation's
+// client and reference details; only the items can be changed.
+const FROMQTN_LOCK_IDS=['company','company-rich','customer_attn','customer_address','customer_pobox','customer_city','customer-countrybtn','clientpickerbtn','h-project','h-qtn_number','h-lpo_number'];
+function applyFromQtnLock(){
+  const lock=!!(FROM_QTN&&!FROM_QTN.unlocked&&['DO','INV'].includes(TYPE));
+  FROMQTN_LOCK_IDS.forEach(id=>{
+    const el=$(id);if(!el)return;
+    el.classList.toggle('qlocked',lock);
+    if(el.tagName==='INPUT'||el.tagName==='TEXTAREA')el.readOnly=lock;
+    else if(el.tagName==='BUTTON')el.disabled=lock;
+    else el.setAttribute('contenteditable',lock?'false':'true');
+    el.title=lock?'Copied from the quotation (locked)':''})}
+function unlockFromQtn(){if(!FROM_QTN)return;FROM_QTN.unlocked=true;setFromQtn(FROM_QTN)}
+async function openNextFromDoc(target,rel,srcType){
+  closeQtnGenMenu();
+  const want=target==='PI'?'INV':target;
+  if(!canMakeDoc(want)){toast("Your account can't make new "+(LABEL[target]||target));return}
+  const r=await fetch('/api/doc?rel='+encodeURIComponent(rel)).then(r=>r.json()).catch(e=>({error:e.message}));
+  if(r.error){toast(r.error);return}
+  const job=JOB_CACHE[rel]||{};
+  const src=(srcType||'').toUpperCase();
+  const company=htmlToPlain(r.company||'');
+  let fq=null;
+  if(src==='QTN2')fq={rel:r.original||rel,number:r.number||'',company};
+  else if(job.qtn)fq={rel:job.qtn.rel,number:job.qtn.number,company:htmlToPlain(job.qtn.company||'')||company};
+  if(fq)fq.src=src==='QTN2'?'QTN':src;
+  const qtnNumber=src==='QTN2'||src==='QTN'?(r.number||''):(r.qtn_number||(fq&&fq.number)||'');
+  const nx=await fetch('/api/next-number?type='+target).then(r=>r.json()).catch(()=>({}));
+  const number=nx.next?String(nx.next).padStart(4,'0'):'';
+  const today=new Date().toISOString().slice(0,10);
+  const its=(r.items||[]).filter(it=>it.description).map(it=>{
+    const desc=/<[a-z][\s\S]*>/i.test(it.description)?htmlToPlain(it.description):it.description;
+    const q=it.delivered||it.lpo_qty||it.qty||'';
+    const o={description:desc,unit:it.unit||'PCS',photo:it.photo||''};
+    if(it.datasheets)o.datasheets=it.datasheets;
+    if(target==='DO'){o.lpo_qty=it.lpo_qty||it.qty||q;o.prev_delivery='';o.delivered=q}
+    else{o.qty=q;o.price=it.price||''}
+    return o});
+  const lpo=r.order_lpo||r.lpo_number||'';
+  const data={doc_type:want,number,date:today,project:htmlToPlain(r.project||''),company,items:its,from_qtn:fq};
+  if(target==='DO')data.lpo_number=lpo;
+  else{
+    data.qtn_number=qtnNumber;data.lpo_number=lpo;
+    data.discount=r.discount||{};data.vat=r.vat||{enabled:true,mode:'percent',value:5};data.currency=r.currency||'AED';
+    data.inv_kind=target==='PI'?'PI':'INV'}
+  // customer details: the quotation keeps them in separate fields
+  const extra={attn:htmlToPlain(r.customer_attn||''),address:r.customer_address_raw!=null?htmlToPlain(r.customer_address_raw):'',
+    pobox:r.customer_po_box||'',city:r.customer_city||'',country:r.customer_country||''};
+  if(!extra.attn&&!extra.address&&r.customer_block)data.customer_block=r.customer_block;
+  view(DOC_VIEWS[want]);
+  const tabs=DOC_TABS[want];
+  if(TYPE===want)snapshotActiveTab();
+  if(TYPE!==want){snapshotActiveTab();setType(want,true)}
+  ensureDocTabsInit();
+  // reuse a blank tab, otherwise open a new one
+  const blank=tabs.findIndex(tb=>!tb.data||!(tb.data.company||'').trim());
+  let i=blank;
+  if(i<0){
+    if(tabs.length>=MAX_DOC_TABS){toast(MAX_DOC_TABS+' tabs open for '+LABEL[want]+' — close one first');return}
+    tabs.push({});i=tabs.length-1;JUST_OPENED_TAB_I=i}
+  tabs[i]={data,editing:null,editingDraft:null};
+  ACTIVE_TAB[want]=i;
+  restoreActiveTabIntoForm();
+  if(extra.attn||extra.address||extra.pobox||extra.city||extra.country){
+    $('customer_attn').innerHTML=escHtml(extra.attn);
+    $('customer_address').innerHTML=escHtml(extra.address).replace(/\n/g,'<br>');
+    $('customer_pobox').value=extra.pobox;$('customer_city').value=extra.city;setCountryValue('customer',extra.country);
+    schedulePreview()}
+  setFromQtn(fq);
+  $('title').textContent='New '+(target==='PI'?'Proforma Invoice':LABEL[want])+(company?' — '+company:'');
+  toast('Filled in from '+(src==='QTN2'||src==='QTN'?'QTN':src)+' '+(r.number||'')+'. Check it, then Generate.')}
+// ---------------------------------------------------------------- Files in a job (attach DO / Invoice / Proforma to a quotation)
+let LINK_QTN='',LINK_ARM='',LINK_ARM_T=null,LINK_MOVE=null;
+function jobFilesHtml(j,r){
+  const t=(r.type||'').toUpperCase(),isQ=t==='QTN2'&&r.parsed;
+  const docs=(j&&j.docs)||[];
+  if(!isQ&&!docs.length)return '<div class=jobfiles></div>';
+  const canLink=isQ&&docAccessLevel('QTN2')!=='view';
+  const HOW={created:'made from this',manual:'attached',number:'by Order Number',submission:'from Submissions'};
+  const rel=r.rel.replace(/'/g,"\\'");
+  let h='<div class=jobfiles><div class=jobfileshd>FILES IN THIS JOB'+(isQ?'':(j.qtn?' · QTN '+escHtml(j.qtn.number):''))+'<span style="flex:1"></span>'+
+    (canLink?'<button class=rbtn style="font-size:11.5px" onclick="openLinkPicker(\''+rel+'\',event)">+ Attach existing DO / Invoice</button>':'')+'</div>';
+  if(!docs.length)h+='<div class=muted style="font-size:12px;padding:2px 6px">Nothing yet. Use Create next, or attach a file that already exists.</div>';
+  docs.forEach(d=>{
+    const key=d.type+':'+d.rel,armed=LINK_ARM===key;
+    h+='<div class=jobfile><span class="jftype t-'+d.type+'">'+d.type+'</span><span class=jfnum>'+escHtml(String(d.number||''))+'</span>'+
+      '<span class=jfinfo>'+escHtml([d.date,d.info].filter(Boolean).join(' · '))+'</span>'+
+      '<span class=jfhow>'+escHtml((HOW[d.how]||'linked')+(d.by&&d.how!=='number'?' · '+d.by:''))+'</span>'+
+      '<button class=rbtn onclick="openNative(\''+(revStem(d.rel)+'.pdf').replace(/'/g,"\\'")+'\')">Open</button>'+
+      (canLink&&d.removable?'<button class="jfx'+(armed?' armed':'')+'" title="Detach from this quotation" onclick="unlinkJobFile(\''+rel+'\',\''+d.type+'\',\''+d.rel.replace(/'/g,"\\'")+'\')">'+(armed?'Detach?':'✕')+'</button>':'')+
+      '</div>'});
+  return h+'</div>'}
+function refreshJobFiles(rel){
+  const r=INDEX.find(x=>x.rel===rel),el=document.querySelector('.jobpanel[data-rel="'+CSS.escape(rel)+'"] .jobfiles');
+  if(r&&el)el.outerHTML=jobFilesHtml(JOB_CACHE[rel],r)}
+async function unlinkJobFile(qrel,type,rel){
+  const key=type+':'+rel;clearTimeout(LINK_ARM_T);
+  if(LINK_ARM!==key){LINK_ARM=key;refreshJobFiles(qrel);LINK_ARM_T=setTimeout(()=>{LINK_ARM='';refreshJobFiles(qrel)},3500);return}
+  LINK_ARM='';
+  const res=await fetch('/api/doc-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({qtn_rel:qrel,rel:docRelFor(type,rel),remove:true})}).then(r=>r.json()).catch(e=>({error:e.message}));
+  if(!res.ok){toast(res.error||'Could not detach.');return}
+  toast(type+' detached');afterLinkChange(qrel)}
+function docRelFor(type,rel){
+  // the job list gives paths inside the type's folder; All Docs rows carry the same
+  const hit=INDEX.find(x=>(x.type||'').toUpperCase()===type&&revStem(x.rel)===revStem(rel));
+  return hit?hit.rel:rel}
+async function afterLinkChange(qrel){
+  delete JOB_CACHE[qrel];
+  Object.keys(JOB_CACHE).forEach(k=>{if(k!==qrel)delete JOB_CACHE[k]});
+  await loadRowJob(qrel);
+  loadIndex()}
+function openLinkPicker(qrel,ev){
+  ev.stopPropagation();
+  LINK_QTN=qrel;LINK_MOVE=null;
+  const rec=INDEX.find(x=>x.rel===qrel)||{};
+  $('linkpicker-title').textContent='Attach a file to QTN '+(rec.number||'');
+  $('linkpicker-q').value='';
+  const box=$('linkpicker'),b=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(b.right)-360,window.innerWidth-368))+'px';
+  box.style.top='0px';box.style.display='block';
+  renderLinkPicker();
+  const h=box.offsetHeight;
+  box.style.top=Math.round(b.bottom+6+h>window.innerHeight-8?Math.max(8,b.top-6-h):b.bottom+6)+'px';
+  $('linkpicker-q').focus()}
+function closeLinkPicker(){$('linkpicker').style.display='none';LINK_MOVE=null}
+document.addEventListener('click',e=>{
+  const m=$('linkpicker');
+  if(m&&m.style.display==='block'&&e.target.isConnected&&!e.target.closest('#linkpicker'))closeLinkPicker()});
+function renderLinkPicker(){
+  const q=($('linkpicker-q').value||'').toLowerCase().trim(),rec=INDEX.find(x=>x.rel===LINK_QTN)||{};
+  const j=JOB_CACHE[LINK_QTN]||{},have=new Set(((j.docs)||[]).map(d=>d.type+':'+revStem(d.rel)));
+  const comp=String(rec.company_label||'').toLowerCase();
+  if(LINK_MOVE){
+    $('linkpicker-list').innerHTML='<div style="padding:8px 12px 12px;font-size:12.5px">'+escHtml(LINK_MOVE.type+' '+LINK_MOVE.number)+' is already attached to <b>QTN '+escHtml(String(LINK_MOVE.already))+'</b>.'+
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class=btn style="flex:1" onclick="LINK_MOVE=null;renderLinkPicker()">Cancel</button>'+
+      '<button class="btn dark" style="flex:1" onclick="linkJobFile(LINK_MOVE.rel,true)">Move it here</button></div></div>';return}
+  let list=INDEX.filter(x=>['DO','INV','PI'].includes((x.type||'').toUpperCase())&&x.parsed&&!have.has((x.type||'').toUpperCase()+':'+revStem(x.rel)));
+  if(q)list=list.filter(x=>[x.type,x.number,x.company_label,x.project_label].join(' ').toLowerCase().includes(q));
+  list.sort((a,b)=>((String(b.company_label||'').toLowerCase()===comp)-(String(a.company_label||'').toLowerCase()===comp))||String(b.date_iso||b.date||'').localeCompare(String(a.date_iso||a.date||'')));
+  list=list.slice(0,60);
+  $('linkpicker-list').innerHTML=list.length?list.map((x,i)=>{
+    const t=(x.type||'').toUpperCase();
+    return '<div class=cpitem style="cursor:pointer;display:flex;gap:8px;align-items:center" onclick="linkJobFile(\''+x.rel.replace(/'/g,"\\'")+'\')">'+
+      '<span class="jftype t-'+t+'">'+t+'</span><span class=jfnum style="font-family:ui-monospace,Consolas,monospace">'+escHtml(String(x.number||''))+'</span>'+
+      '<span class=cpname style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(x.company_label||'')+(x.project_label?' · '+escHtml(x.project_label):'')+'</span>'+
+      '<span class=muted style="font-size:11px">'+escHtml(x.date||'')+'</span></div>'}).join('')
+    :'<div class=muted style="padding:8px 12px 12px;font-size:12px">No Delivery Orders, Tax Invoices or Proformas found'+(q?' for “'+escHtml(q)+'”':'')+'.</div>'}
+async function linkJobFile(rel,move){
+  const res=await fetch('/api/doc-link',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({qtn_rel:LINK_QTN,rel,move:!!move})}).then(r=>r.json()).catch(e=>({error:e.message}));
+  if(res.already&&!move){const x=INDEX.find(v=>v.rel===rel)||{};LINK_MOVE={rel,already:res.already,type:(x.type||'').toUpperCase(),number:x.number||''};renderLinkPicker();return}
+  if(!res.ok){toast(res.error||'Could not attach.');return}
+  const qrel=LINK_QTN;closeLinkPicker();
+  toast('Attached to the quotation');afterLinkChange(qrel)}
 // ---------------------------------------------------------------- Expense Report payment status
 // Mirrors EXP_STATUSES in Python (same keys, same order).
 const EXP_STATUSES=[['pending','Pending Approval','waiting for approval'],['approved','Approved','approved, not paid yet'],
@@ -21183,6 +21400,7 @@ function selectRowGenKind(kind){
   closeQtnGenMenu();runRowGenerate(kind)}
 async function runRowGenerate(kind){
   const rel=ROWGEN_REL,docType=ROWGEN_TYPE;
+  if(kind.startsWith('FORM_'))return openNextFromDoc(kind.slice(5),rel,docType);
   const cnReasonEl=$('cn-reason'),cnReason=cnReasonEl?cnReasonEl.value.trim():'';
   if(kind==='CN'){
     if(!cnReason){alert('Enter a reason for the credit.');return}
@@ -21621,7 +21839,8 @@ async function loadRowJob(rel){
   const r=await fetch('/api/doc-job?rel='+encodeURIComponent(rel)).then(r=>r.json()).catch(()=>({steps:[]}));
   JOB_CACHE[rel]=r;
   const el=document.querySelector('.jobpanel[data-rel="'+CSS.escape(rel)+'"] .jobtrack');
-  if(el)el.outerHTML=jobTrackHtml(r)}
+  if(el)el.outerHTML=jobTrackHtml(r);
+  refreshJobFiles(rel)}
 function jobTrackHtml(j){
   if(!j)return '<div class=jobtrack><span class=jobnote>Loading…</span></div>';
   if(!j.steps||!j.steps.length)return '<div class=jobtrack><span class=jobnote>This document isn\'t part of a quotation → invoice job.</span></div>';
@@ -21652,7 +21871,7 @@ function jobPanelHtml(r,rowFull){
   if(r.family){const famN=famMembers(r).length;
     a+='<button class="rbtn fambtn" onclick="openFamMenu(\''+rel+'\',event)" title="Every product in the '+escHtml(r.family)+' family">Family <span class=revcount>'+(famN+1)+'</span> ▾</button>'}
   if(ROW_GEN_OPTIONS[t])a+='<button class="rbtn qtngenbtn" onclick="openRowGenMenu(\''+rel+'\',\''+t+'\',event)" title="Make the next document from this one (same client and items)">Create next ▾</button>';
-  return '<div class=jobpanel data-rel="'+escHtml(r.rel)+'">'+track+'<div class=jobacts>'+a+'</div></div>'}
+  return '<div class=jobpanel data-rel="'+escHtml(r.rel)+'">'+track+'<div class=jobacts>'+a+'</div>'+jobFilesHtml(JOB_CACHE[r.rel],r)+'</div>'}
 function openOpenWithMenu(rel,ev){
   ev.stopPropagation();
   const r=INDEX.find(x=>x.rel===rel);if(!r)return;
@@ -23752,9 +23971,11 @@ def _job_index(brand):
                                os.path.normpath(r["path"]).lower() in ledger_paid)
             share = 1.0 if pay["status"] == "paid" else (
                 min(1.0, (pay.get("amount") or 0) / link["gross"]) if pay["status"] == "partial" and link.get("gross") else 0.0)
+            lq = meta.get("linked_qtn") if isinstance(meta.get("linked_qtn"), dict) else None
             invs[key] = {"rev": int(r.get("rev") or 0), "number": r.get("number"), "path": r["path"],
                          "rel": os.path.relpath(r["path"], ifolder).replace(os.sep, "/"),
-                         "qtn": link.get("qtn") or "", "value_aed": (link.get("value") or 0) * rate,
+                         "date": r.get("date") or "",
+                         "qtn": (_num_key(lq.get("number")) if lq else "") or link.get("qtn") or "", "value_aed": (link.get("value") or 0) * rate,
                          "gross": link.get("gross"), "currency": link.get("currency") or "AED",
                          "signed": signed, "signed_do": meta.get("signed_do"), "payment": pay,
                          "paid_aed": (link.get("value") or 0) * rate * share}
@@ -23939,6 +24160,136 @@ def api_doc_payment_status():
         pass
     return jsonify({"ok": True, "payment": meta.get("payment")})
 
+# ---- Files in a job (Edy, 2026-12-17): a Delivery Order, Tax Invoice or
+# Proforma can be linked to a Quotation, either because it was made from it
+# (Create next) or attached by hand. The link lives on both sides: the
+# document's .meta.json gets "linked_qtn", the quotation's gets "links".
+# A linked Tax Invoice counts for that quotation in Sales Performance.
+JOB_LINK_TYPES = ("DO", "INV", "PI")
+
+def _meta_upload(folder, path):
+    parts = os.path.normpath(folder).split(os.sep)
+    if len(parts) >= 2:
+        return _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
+    return False
+
+def _link_doc_to_qtn(qfolder, qpath, tfolder, tpath, how="manual", remove=False):
+    qrec = engine.parse_filename(os.path.basename(qpath)) or {}
+    trec = engine.parse_filename(os.path.basename(tpath)) or {}
+    ttype = (trec.get("type") or "").upper()
+    now = datetime.datetime.now().isoformat()
+    user = session.get("user", "")
+    qrel = os.path.relpath(qpath, qfolder).replace(os.sep, "/")
+    trel = os.path.relpath(tpath, tfolder).replace(os.sep, "/")
+    tmeta = _read_doc_meta(tpath)
+    if remove:
+        tmeta.pop("linked_qtn", None)
+    else:
+        tmeta["linked_qtn"] = {"number": qrec.get("number"), "rel": qrel, "how": how, "by": user, "at": now}
+    tmeta.setdefault("linked_qtn_history", []).append(
+        {"number": qrec.get("number"), "removed": bool(remove), "by": user, "at": now})
+    tmeta["linked_qtn_history"] = tmeta["linked_qtn_history"][-30:]
+    _write_doc_meta(tpath, tmeta)
+    _meta_upload(tfolder, tpath)
+    qmeta = _read_doc_meta(qpath)
+    tstem = os.path.splitext(trel)[0]
+    links = [l for l in (qmeta.get("links") or []) if os.path.splitext(l.get("rel") or "")[0] != tstem]
+    if not remove:
+        links.append({"type": ttype, "number": trec.get("number"), "rel": trel, "how": how, "by": user, "at": now})
+    qmeta["links"] = links
+    qmeta.setdefault("links_history", []).append(
+        {"type": ttype, "number": trec.get("number"), "removed": bool(remove), "by": user, "at": now})
+    qmeta["links_history"] = qmeta["links_history"][-60:]
+    _write_doc_meta(qpath, qmeta)
+    _meta_upload(qfolder, qpath)
+
+@app.post("/api/doc-link")
+def api_doc_link():
+    """{qtn_rel, rel, remove?}: link (or unlink) a DO / Tax Invoice /
+    Proforma to a Quotation."""
+    data = request.json or {}
+    qf, qp = resolve_rel(data.get("qtn_rel", ""), need="create")
+    if not qp:
+        return jsonify({"ok": False, "error": _missing_msg(data.get("qtn_rel", ""))}), 404
+    qrec = engine.parse_filename(os.path.basename(qp)) or {}
+    if (qrec.get("type") or "").upper() != "QTN2":
+        return jsonify({"ok": False, "error": "Files can only be attached to a Quotation."}), 400
+    tf, tp = resolve_rel(data.get("rel", ""), need="create")
+    if not tp:
+        return jsonify({"ok": False, "error": _missing_msg(data.get("rel", ""))}), 404
+    trec = engine.parse_filename(os.path.basename(tp)) or {}
+    if (trec.get("type") or "").upper() not in JOB_LINK_TYPES:
+        return jsonify({"ok": False, "error": "Only a Delivery Order, Tax Invoice or Proforma Invoice can be attached."}), 400
+    remove = bool(data.get("remove"))
+    if not remove:
+        cur = _read_doc_meta(tp).get("linked_qtn")
+        if isinstance(cur, dict) and _num_key(cur.get("number")) != _num_key(qrec.get("number")) \
+                and not data.get("move"):
+            return jsonify({"ok": False, "already": cur.get("number"),
+                            "error": f"This file is already attached to QTN {cur.get('number')}."}), 409
+        if isinstance(cur, dict) and cur.get("rel") and _num_key(cur.get("number")) != _num_key(qrec.get("number")):
+            of, op = resolve_rel(cur["rel"], need="view")
+            if op:  # moving it: drop it from the old quotation's list
+                om = _read_doc_meta(op)
+                stem = os.path.splitext(os.path.relpath(tp, tf).replace(os.sep, "/"))[0]
+                om["links"] = [l for l in (om.get("links") or []) if os.path.splitext(l.get("rel") or "")[0] != stem]
+                _write_doc_meta(op, om)
+                _meta_upload(of, op)
+    _link_doc_to_qtn(qf, qp, tf, tp, how="manual", remove=remove)
+    return jsonify({"ok": True})
+
+def _job_docs(brand, qkey, qnum, invs):
+    """Every DO / Tax Invoice / Proforma that belongs to one quotation."""
+    out, seen = [], set()
+    def add(t, r, path, folder, how, info=""):
+        stem = os.path.normpath(os.path.splitext(path)[0]).lower()
+        if stem in seen:
+            return
+        seen.add(stem)
+        meta = _read_doc_meta(path)
+        lq = meta.get("linked_qtn") if isinstance(meta.get("linked_qtn"), dict) else None
+        out.append({"type": t, "number": r.get("number"), "date": r.get("date") or "",
+                    "rel": os.path.relpath(path, folder).replace(os.sep, "/"), "info": info,
+                    "how": (lq or {}).get("how") or how, "by": (lq or {}).get("by") or "",
+                    "removable": bool(lq)})
+    subs = [x for x in load_submissions(brand) if _num_key(x.get("qtn_number")) == qkey]
+    sub_do = {_num_key(x.get("do_number")) for x in subs if x.get("do_number")}
+    for t in ("PI", "DO"):
+        folder = folder_for(t, brand=brand)
+        if not folder or not os.path.isdir(folder):
+            continue
+        best = {}
+        for r in engine.scan_all(folder):
+            if (r.get("type") or "").upper() != t or not r.get("parsed"):
+                continue
+            if r.get("brand") and r["brand"] != brand:
+                continue
+            k = _rev_group_key(r)
+            if k not in best or int(r.get("rev") or 0) > int(best[k].get("rev") or 0) or \
+                    (int(r.get("rev") or 0) == int(best[k].get("rev") or 0) and r.get("ext") == "xlsx"):
+                best[k] = r
+        for r in best.values():
+            meta = _read_doc_meta(r["path"])
+            lq = meta.get("linked_qtn") if isinstance(meta.get("linked_qtn"), dict) else None
+            if lq:
+                if _num_key(lq.get("number")) == qkey:
+                    add(t, r, r["path"], folder, "manual")
+                continue
+            if t == "PI" and _num_key((engine.read_sidecar(r["path"]) or {}).get("qtn_number")) == qkey:
+                add(t, r, r["path"], folder, "number")
+            elif t == "DO" and _num_key(r.get("number")) in sub_do:
+                add(t, r, r["path"], folder, "submission")
+    ifolder = folder_for("INV", brand=brand)
+    for i in invs.values():
+        if i["qtn"] == qkey:
+            p = i["payment"]["status"]
+            info = PAYMENT_STATES.get(p, "") if i["signed"] else "waiting for signed DO"
+            add("INV", {"number": i["number"], "date": i.get("date", "")}, i["path"], ifolder,
+                "number", info)
+    order = {"PI": 0, "DO": 1, "INV": 2}
+    out.sort(key=lambda d: (order.get(d["type"], 9), d.get("date") or "", str(d.get("number"))))
+    return out
+
 def _job_steps(q, invs):
     """Tracker steps for one job: Quotation, LPO Received, Invoiced,
     Signed DO, Paid."""
@@ -23994,7 +24345,11 @@ def api_doc_job():
         n = _num_key(sc.get("invoice_number") or sc.get("against_invoice"))
         inv = next((i for i in invs.values() if _num_key(i["number"]) == n), None) if n else None
     elif t == "PI":
-        qkey = _num_key((engine.read_sidecar(path) or {}).get("qtn_number"))
+        lq = _read_doc_meta(path).get("linked_qtn")
+        qkey = _num_key(lq.get("number")) if isinstance(lq, dict) else \
+            _num_key((engine.read_sidecar(path) or {}).get("qtn_number"))
+    elif t == "DO" and isinstance(_read_doc_meta(path).get("linked_qtn"), dict):
+        qkey = _num_key(_read_doc_meta(path)["linked_qtn"].get("number"))
     elif t == "DO":
         sub = next((x for x in load_submissions(brand) if _num_key(x.get("do_number")) == num), None)
         if sub:
@@ -24005,10 +24360,16 @@ def api_doc_job():
         qkey = inv["qtn"]
     q = next((x for x in rows if _num_key(x["number"]) == qkey), None) if qkey else None
     job_invs = [i for i in invs.values() if qkey and i["qtn"] == qkey] or ([inv] if inv else [])
-    if not q and not job_invs:
+    if t == "QTN2" and not q:
+        q = None
+    if not q and not job_invs and t != "QTN2":
         return jsonify({"steps": []})
-    out = _job_steps(q, job_invs)
+    out = _job_steps(q, job_invs) if (q or job_invs) else {"steps": []}
     out["payment"] = inv["payment"] if inv else None
+    if qkey:
+        out["docs"] = _job_docs(brand, qkey, (q or {}).get("number"), invs)
+        if q:
+            out["qtn"] = {"number": q["number"], "rel": q["rel"], "company": q["company"]}
     return jsonify(out)
 
 # ---- Signed DO on a Tax Invoice (Edy, 2026-12-17): attaching the signed

@@ -2928,3 +2928,34 @@ Edy picked option C (mockups in project files `alldocs-rows/`).
   save becomes latest+1 (`new_revision`), old files kept. `generate()` keeps
   `EDITING=r.xlsx||r.rel` and shows the bumped Rev in `#h-rev`.
 
+
+## Create next opens a filled form; files attached to a quotation (2026-12-17)
+
+Edy picked option A (mockups in project files `create-next/`).
+- **Create next ▾** on a Quotation (QTN2/legacy QTN) offers Delivery Order /
+  Tax Invoice / Proforma Invoice; on a PI: DO / Tax Invoice; on a DO: Tax
+  Invoice. Each opens the normal Build form (`openNextFromDoc`) in a new
+  tab, filled from the source: items (HTML descriptions turned to plain
+  text, DO gets LPO Qty = Delivered = quoted qty), client, attn/address/
+  PO Box/City/Country, project, LPO (from the quotation's Order mark),
+  Order Number, discount/VAT/currency. Nothing is generated until Generate.
+  RV/CN on invoice rows still generate straight away as before.
+- `FROM_QTN` ({rel, number, company, src}) rides in the tab data and is sent
+  as `data.from_qtn`. The banner `#fromqtnbanner` says where it came from;
+  client/company, Attn, Address, PO Box, City, Country, Client picker,
+  Project, Order Number and LPO are locked (`applyFromQtnLock`,
+  `FROMQTN_LOCK_IDS`); items, quantities and descriptions stay editable.
+  "Unlock details" lifts the lock for that document.
+- `/api/generate` with `from_qtn` (DO/INV/PI) links the saved file to the
+  quotation via `_link_doc_to_qtn`: the document's `.meta.json` gets
+  `linked_qtn`, the quotation's gets `links` (+ histories, both uploaded).
+- **Files in this job**: the quotation's row panel lists every DO / Tax
+  Invoice / Proforma that belongs to it (`_job_docs`, returned as `docs` by
+  `/api/doc-job`): linked ones, PIs with its `qtn_number`, DOs from
+  Submissions, and invoices whose Order Number is the quotation's.
+  "+ Attach existing DO / Invoice" (`#linkpicker`) links any existing file
+  (`POST /api/doc-link {qtn_rel, rel, remove?, move?}`; a file already on
+  another quotation asks to move it). Linked files have a two-click ✕.
+- A linked invoice counts for that quotation in `_job_index` (its
+  `linked_qtn` beats the Order Number), so Sales Performance and the job
+  tracker follow manual attachments too.
