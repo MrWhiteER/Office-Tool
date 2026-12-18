@@ -19062,9 +19062,30 @@ function genDoneContinue(){hideGenDone()}
 function genDoneNew(){
   hideGenDone();
   // In the full-window editor: close it and land on Build with a blank
-  // document of the same type (exitEditMode already blanks the Quotation form).
-  if(EDIT_MODE){const t=TYPE;exitEditMode();openDocType(t);if(t!=='QTN2')openNewDocTab();return}
-  startNewDocument()}
+  // document of the same type, reusing a blank tab if one is already open
+  // instead of piling up another.
+  if(EDIT_MODE){const t=TYPE;exitEditMode();openDocType(t);
+    if(t==='QTN2')restoreActiveTabIntoForm();  // exitEditMode blanked the live form, put the open tab back first
+    goToBlankDocTab(false);return}
+  // On Build: the generated document is finished and saved, so its tab
+  // closes and a blank one takes its place (Edy, 2026-12-18: it used to
+  // stay open, still named after the old client).
+  goToBlankDocTab(true)}
+function docTabIsBlank(tab){
+  return !!tab&&!tab.editing&&!tab.editingDraft&&!(tab.data&&(tab.data.company||tab.data.product_name))}
+// closeActive: drop the active tab (the just-generated document) as well.
+function goToBlankDocTab(closeActive){
+  ensureDocTabsInit();
+  const tabs=DOC_TABS[TYPE],cur=ACTIVE_TAB[TYPE];
+  const blank=tabs.findIndex((x,j)=>j!==cur&&docTabIsBlank(x));
+  if(!closeActive){
+    if(docTabIsBlank(tabs[cur])&&!EDITING&&!EDITING_DRAFT)return;
+    if(blank>=0){switchDocTab(TYPE,blank);return}
+    openNewDocTab();return}
+  if(blank>=0){tabs.splice(cur,1);ACTIVE_TAB[TYPE]=blank>cur?blank-1:blank}
+  else{tabs[cur]={data:null,editing:null,editingDraft:null};JUST_OPENED_TAB_I=cur}
+  EDITING=null;EDITING_DRAFT=null;CLEAN_SIG=null;
+  restoreActiveTabIntoForm()}
 document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('#buildwrap .left'))hideGenDone()},true);
 async function generate(){
   // invKindForSend changes a Proforma's copy (doc_type PI, valid_until...),
@@ -19257,6 +19278,9 @@ async function autosaveDraft(){
   // first real draft id from the save above doesn't have to wait for a
   // later tab-switch to pick it up — closeDocTab needs the current id
   // immediately if the tab gets closed before the next switch.
+  // Not while the full-window editor is open: the document there is not
+  // a Build tab, and writing it into one left that tab named after it.
+  if(EDIT_MODE)return;
   const tabs=DOC_TABS[TYPE];if(tabs&&tabs[ACTIVE_TAB[TYPE]]){tabs[ACTIVE_TAB[TYPE]].data=data;tabs[ACTIVE_TAB[TYPE]].editingDraft=EDITING_DRAFT}
   renderDocTabs()}
 function autosaveDraftBeacon(){

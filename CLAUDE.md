@@ -2841,6 +2841,14 @@ two-click ×, plus "Clear all"; also in Settings > Manage Lists.
   sets `CLEAN_SIG`, and New file clears `EDITING`/`EDITING_DRAFT`.
 - The Sample DO tool is not covered: after generating it already switches
   to the tracker list, so there is no preview left to mark.
+- **+ New file closes the generated document's tab** (Edy, 2026-12-18):
+  it used to blank the form but leave the tab named after the old client.
+  `genDoneNew()` → `goToBlankDocTab(true)`: the active tab is dropped and
+  an already-open blank tab is reused, or it is replaced in place by a
+  blank one. From the full-window editor it reuses a blank tab instead of
+  adding another. `autosaveDraft` no longer writes into a Build tab while
+  `EDIT_MODE` is on (that is how the edited document's name ended up on a
+  Build tab).
 
 ## Sales Performance (was "Quote to Order"): conversion per person and company (2026-12-17)
 
