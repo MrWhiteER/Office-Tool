@@ -1157,6 +1157,8 @@ def read_full_record(path, doc_type):
                   if customer_cell and ws[customer_cell].value else "")
     out["customer_block"] = read_xlsx_customer_shape(path) or cell_block
     cols = ITEM_COLS.get(doc_type, [])
+    if doc_type == "DO" and str(ws.cell(DO_HEAD_ROW, 6).value or "").strip().lower() == "unit":
+        cols = DO_ITEM_COLS_UNIT
     desc_idx = next((c for k, c in cols if k == "description"), None)
     photo_col = PHOTO_COL.get(doc_type)
     images_by_row = {}
@@ -1928,6 +1930,7 @@ def fill_delivery_order(data, out_path, brand=None):
     ws["I5"] = data.get("project", "")
     ws["I6"] = str(data.get("lpo_number", ""))
     _write_customer_block(ws, "DO", data.get("customer_block", ""))
+    _add_do_unit_column(ws)
 
     items = data.get("items", []) or []
     first, n_template = 16, 1
@@ -1940,14 +1943,15 @@ def fill_delivery_order(data, out_path, brand=None):
         desc_cell = ws.cell(r, 5, it.get("description", ""))            # E Item Description
         desc_cell.alignment = Alignment(vertical="center", wrap_text=True)
         _bold_desc_lines(desc_cell)
-        ws.cell(r, 6, f" {it.get('unit','PCS')}" if it.get('qty') in (None,'') else f"{_num(it.get('qty'))} {it.get('unit','PCS')}")
-        ws.cell(r, 7, _num(it.get("lpo_qty")))                          # F? actually F=LPO Quantity (col 6) -> fix below
-    # NOTE: DO columns: C SN, D Photo, E Desc, F LPO Quantity, G Previous Delivery, H Delivered
-    for i, it in enumerate(items):
-        r = first + i
-        ws.cell(r, 6, _num(it.get("lpo_qty")))        # F LPO Quantity
-        ws.cell(r, 7, _num(it.get("prev_delivery")))  # G Previous Delivery
-        ws.cell(r, 8, _num(it.get("delivered")))      # H Delivered
+        # Columns (Edy, 2026-12-18, Unit column): C SN, D Photo, E Desc,
+        # F Unit, G LPO Quantity, H Previous Delivery, I Delivered
+        ws.cell(r, 6, it.get("unit") or "PCS")
+        ws.cell(r, 7, _num(it.get("lpo_qty")))
+        ws.cell(r, 8, _num(it.get("prev_delivery")))
+        ws.cell(r, 9, _num(it.get("delivered")))
+        for qc in (7, 8, 9):
+            # The template's "#,##0" showed 7.5 MTR as 8
+            ws.cell(r, qc).number_format = "General"
         if it.get("photo"):
             _insert_photo(ws, it["photo"], r, PHOTO_COL["DO"])
     # Notes box: the template's empty merged block right under the items
@@ -1963,6 +1967,31 @@ def fill_delivery_order(data, out_path, brand=None):
                 ws.row_dimensions[rr].height = (ws.row_dimensions[rr].height or 15) + extra * 15 / 3
     wb.save(out_path)
     return out_path
+
+# Edy, 2026-12-18: "we need to see clearly that there is a unit" (pieces,
+# meters, rolls). The DO template had LPO Quantity / Previous Delivery /
+# Delivered in F / G / H:I and no unit anywhere, so 7.5 MTR printed as 7.5.
+# The bundled templates (one per brand) are reshaped at fill time instead of
+# edited by hand: H:I is unmerged and the columns become F Unit,
+# G LPO Quantity, H Previous Delivery, I Delivered. read_full_record spots
+# this layout by the "Unit" header in F15 (older files keep the old one).
+DO_HEAD_ROW = 15
+DO_ITEM_COLS_UNIT = [("description", 5), ("unit", 6), ("lpo_qty", 7), ("prev_delivery", 8), ("delivered", 9)]
+
+def _add_do_unit_column(ws):
+    if str(ws.cell(DO_HEAD_ROW, 6).value or "").strip().lower() == "unit":
+        return
+    for rng in [str(m) for m in ws.merged_cells.ranges if m.min_row in (DO_HEAD_ROW, DO_HEAD_ROW + 1)
+                and m.min_col == 8 and m.max_col == 9]:
+        ws.unmerge_cells(rng)
+    for r in (DO_HEAD_ROW, DO_HEAD_ROW + 1):
+        _clone_style(ws.cell(r, 8), ws.cell(r, 9))
+    for col, label in ((6, "Unit"), (7, "LPO Quantity"), (8, "Previous Delivery"), (9, "Delivered")):
+        ws.cell(DO_HEAD_ROW, col, label)
+    ws.cell(DO_HEAD_ROW + 1, 6).value = None
+    widths = {"E": 44.0, "F": 9.5, "G": 13.0, "H": 14.5, "I": 15.125}   # same total width as before
+    for k, v in widths.items():
+        ws.column_dimensions[k].width = v
 
 def _num(v):
     if v in (None, ""):

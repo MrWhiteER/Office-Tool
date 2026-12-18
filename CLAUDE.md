@@ -3133,3 +3133,22 @@ Datasheet. What was lost, and the fixes:
 - Not changed: the Delivery Order PDF has no Unit column (it never had;
   the unit is kept in the data now). Proforma / Payment Receipt / Credit
   Note have no Edit form, so All Docs only previews them.
+
+## Delivery Order: Unit column (2026-12-18, option A)
+
+- Edy picked option A (mockups in project files `do-unit/`): the DO PDF
+  and Excel copy show a **Unit** column (PCS / MTR / ROLLS...) between Item
+  Description and LPO Qty. The PDF footer "Quantities in PCS unless
+  otherwise stated." is gone.
+- Excel: `engine._add_do_unit_column` turns the template's merged H:I
+  Delivered header into F Unit / G LPO Quantity / H Previous Delivery /
+  I Delivered (same total width). Qty cells use "General" so 7.5 MTR no
+  longer shows as 8. `read_full_record` reads `DO_ITEM_COLS_UNIT` when F15
+  says "Unit", the old layout otherwise.
+- Existing DOs: `rerender_all_delivery_orders` rebuilds only DOs whose
+  sidecar `_xlsx_sha1` still matches the xlsx (their unit is known),
+  backing the originals up in `DATA_BASE/_do_backups/<time>/`. It runs once
+  per release bump of `DO_LAYOUT_VERSION` (R2 marker
+  `system/do_layout_version.json`, same claim pattern as datasheets).
+  Older DOs never stored a unit, so they keep their old look instead of a
+  guessed PCS. Sample DOs keep their sample layout.

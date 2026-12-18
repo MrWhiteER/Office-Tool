@@ -1011,13 +1011,9 @@ def render_delivery_order_pdf(data, out_path, brand=None):
     name), customer_block(plain text), items[{description,unit,lpo_qty,
     prev_delivery,delivered,photo}], optional status (Draft/Delivered/
     Partial/None — matches the "Company Templates Rebuild" design
-    handoff's own enum, see delivery_order.html). No Unit column: the old
-    xlsx filler wrote a unit-annotated quantity into the LPO Quantity
-    cell and then immediately overwrote that same cell with the bare
-    number right after (engine.fill_delivery_order's two back-to-back
-    loops both target column F) — Unit never actually reached the real
-    output, so this keeps matching what the document has actually always
-    shown. Status defaults to hidden: the app has no DO status concept
+    handoff's own enum, see delivery_order.html). Unit has its own column
+    before LPO Qty (Edy, 2026-12-18: "we need to see clearly that there is
+    a unit"); it used to be dropped, so 7.5 MTR printed as 7.5. Status defaults to hidden: the app has no DO status concept
     yet, so an absent `status` key changes nothing about what today's
     callers produce — this only activates once/if a caller starts
     passing one."""

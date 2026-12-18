@@ -90,6 +90,7 @@
         <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:58px;">Unit</th>
         <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:66px;">Qty</th>
         {% else %}
+        <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:50px;">Unit</th>
         <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:66px;">LPO Qty</th>
         <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:78px;">Previous Delivery</th>
         <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:66px;">Delivered</th>
@@ -112,6 +113,7 @@
         <td style="padding:7px 6px;text-align:center;color:#6b7280;border-bottom:1px solid #e5e9ee;">{{ row.unit }}</td>
         <td style="padding:7px 6px;text-align:center;font-weight:700;color:{{ theme.primary }};border-bottom:1px solid #e5e9ee;" class="num">{{ row.qty }}</td>
         {% else %}
+        <td style="padding:7px 6px;text-align:center;color:#6b7280;border-bottom:1px solid #e5e9ee;">{{ row.unit }}</td>
         <td style="padding:7px 6px;text-align:center;border-bottom:1px solid #e5e9ee;" class="num">{{ row.lpo_qty }}</td>
         <td style="padding:7px 6px;text-align:center;color:#6b7280;border-bottom:1px solid #e5e9ee;" class="num">{{ row.prev_delivery }}</td>
         <td style="padding:7px 6px;text-align:center;font-weight:700;color:{{ theme.primary }};border-bottom:1px solid #e5e9ee;" class="num">{{ row.delivered }}</td>
@@ -131,7 +133,7 @@
     {% if sample_given_by %}<div style="margin-top:3px;"><b style="color:#1f2328;">Our contact:</b> {{ sample_given_by }}</div>{% endif %}
   </div>
   {% else %}
-  <div style="font-size:9px;color:#8a919b;margin-top:8px;line-height:1.5;">Quantities in PCS unless otherwise stated. Please verify goods on receipt.</div>
+  <div style="font-size:9px;color:#8a919b;margin-top:8px;line-height:1.5;">Please verify goods on receipt.</div>
   {% endif %}
 
   {% if notes %}

@@ -26486,6 +26486,85 @@ def maybe_migrate_datasheet_layout():
     print(f"[datasheets] re-rendered {len(res['done'])} datasheet(s) to layout v{CAT_LAYOUT_VERSION}; "
           f"{len(res['failed'])} failed; originals in {res['backup_dir']}")
 
+# Delivery Orders got a Unit column (Edy, 2026-12-18). Existing DOs are
+# rebuilt once, like the datasheets above: the first PC on the new version
+# claims system/do_layout_version.json after its first document sync and
+# redoes each DO's xlsx + PDF in place, then uploads them. Only DOs whose
+# exact form data is saved (the xlsx sidecar, made from 2026-12-18 on, still
+# matching its xlsx) are rebuilt: older DOs never stored their units, and
+# printing a guessed "PCS" for an item that was meters would be wrong.
+DO_LAYOUT_VERSION = 2   # 2: Unit column on the PDF and the Excel copy
+DO_LAYOUT_MARKER_KEY = "system/do_layout_version.json"
+
+def rerender_all_delivery_orders(backup=True):
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup_dir = os.path.join(engine.DATA_BASE, "_do_backups", stamp)
+    done, failed = [], []
+    for brand in engine.BRANDS:
+        folder = folder_for("DO", brand=brand)
+        if not folder or not os.path.isdir(folder):
+            continue
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if not d.startswith("_")]
+            for name in sorted(files):
+                if not name.lower().endswith(".xlsx"):
+                    continue
+                xlsx_path = os.path.join(root, name)
+                meta = engine.parse_filename(name)
+                side = engine.read_sidecar(xlsx_path)
+                if (not meta or meta["type"].upper() != "DO" or not side.get("_xlsx_sha1")
+                        or side["_xlsx_sha1"] != engine.file_sha1(xlsx_path)):
+                    continue
+                pdf_path = os.path.splitext(xlsx_path)[0] + ".pdf"
+                data = {k: v for k, v in side.items() if k not in ("_xlsx_sha1", "replace")}
+                doc_brand = meta.get("brand") or brand
+                try:
+                    if backup:
+                        os.makedirs(backup_dir, exist_ok=True)
+                        for f in (xlsx_path, pdf_path):
+                            if os.path.exists(f):
+                                shutil.copy2(f, os.path.join(backup_dir, os.path.basename(f)))
+                    engine.FILLERS["DO"](data, xlsx_path, brand=doc_brand)
+                    html_engine.RENDERERS["DO"](data, pdf_path, brand=doc_brand)
+                    engine.save_sidecar(xlsx_path, dict(data, _xlsx_sha1=engine.file_sha1(xlsx_path)))
+                    if not _backup_doc_to_cloud(pdf_path, xlsx_path, doc_brand, "DO", ""):
+                        _queue_pending_cloud_upload(pdf_path, xlsx_path, doc_brand, "DO", "")
+                    done.append(name)
+                except Exception as e:
+                    traceback.print_exc()
+                    failed.append({"file": name, "error": str(e)})
+    return {"done": done, "failed": failed, "backup_dir": backup_dir if (backup and done) else ""}
+
+def maybe_migrate_do_layout():
+    if not photo_store.is_configured():
+        return
+    try:
+        raw, _ct = photo_store.get_bytes(DO_LAYOUT_MARKER_KEY)
+        marker = json.loads(raw.decode("utf-8"))
+    except Exception:
+        marker = {}
+    if int(marker.get("version") or 1) >= DO_LAYOUT_VERSION:
+        return
+    claim = marker.get("claim") or {}
+    if (claim.get("target") == DO_LAYOUT_VERSION
+            and time.time() - float(claim.get("at") or 0) < CAT_LAYOUT_CLAIM_SECS):
+        return
+    me = os.environ.get("COMPUTERNAME", "") or "unknown"
+    put = lambda obj: photo_store.put_bytes(DO_LAYOUT_MARKER_KEY, json.dumps(obj).encode("utf-8"),
+                                            content_type="application/json", allow_bundled_write=True)
+    try:
+        put(dict(marker, claim={"target": DO_LAYOUT_VERSION, "pc": me, "at": time.time()}))
+    except Exception:
+        return
+    res = rerender_all_delivery_orders()
+    try:
+        put({"version": DO_LAYOUT_VERSION, "pc": me, "done_at": time.time(),
+             "count": len(res["done"]), "failed": res["failed"][:50]})
+    except Exception:
+        pass
+    print(f"[delivery orders] rebuilt {len(res['done'])} DO(s) with the Unit column; "
+          f"{len(res['failed'])} failed; originals in {res['backup_dir']}")
+
 @app.post("/api/cat-rerender-all")
 def api_cat_rerender_all():
     """Admin Tools button: re-render every saved datasheet with the current
@@ -26530,6 +26609,7 @@ def _documents_sync_loop():
             if not migrated and r.get("ok"):
                 migrated = True
                 maybe_migrate_datasheet_layout()
+                maybe_migrate_do_layout()
         except Exception:
             traceback.print_exc()
         time.sleep(30)
