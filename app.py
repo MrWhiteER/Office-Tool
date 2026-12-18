@@ -4172,6 +4172,9 @@ def api_save_client():
     # imports) leave out credit_days: keep what the record already had.
     if existing and "credit_days" not in data:
         record["credit_days"] = existing.get("credit_days", "")
+    # extra contacts saved from All Docs' Send menu (not on the Clients form)
+    if existing and existing.get("send_contacts"):
+        record["send_contacts"] = existing["send_contacts"]
     if existing:
         clients[clients.index(existing)] = record
     else:
@@ -4735,6 +4738,12 @@ def api_index():
                 r["generated_at"] = meta.get("generated_at")
             if meta.get("downloads"):
                 r["downloads"] = meta["downloads"]
+            # Send to client (see /api/send-doc): newest send, count, follow-up.
+            if meta.get("sends"):
+                r["last_sent"] = meta["sends"][-1]
+                r["sent_count"] = len(meta["sends"])
+            if isinstance(meta.get("follow_up"), dict) and meta["follow_up"].get("date"):
+                r["follow_up"] = meta["follow_up"]["date"]
             # Expense Report status (see /api/doc-exp-status).
             if meta.get("exp_status"):
                 r["exp_status"] = meta["exp_status"]
@@ -8216,6 +8225,61 @@ table.soatbl .r,table.soatbl th.r{text-align:right;font-variant-numeric:tabular-
 .js-invoiced,.js-awaiting_do{--xs:var(--info);--xs-bg:var(--info-bg);--xs-line:var(--info)}
 .js-paid{--xs:var(--success);--xs-bg:var(--success-bg);--xs-line:var(--success-line)}
 .js-lost{--xs:var(--danger);--xs-bg:var(--danger-bg);--xs-line:var(--danger-line)}
+/* Send to client (2026-12-18, designs A + C) */
+.rbtn.sendbtn{display:inline-flex;align-items:center;gap:4px}
+.rbtn.sendbtn svg{width:13px;height:13px}
+.sentchip{white-space:nowrap;font-size:10.5px;font-weight:700;border-radius:20px;padding:3px 9px;cursor:pointer;background:var(--success-bg);color:var(--success);box-shadow:0 0 0 1px var(--success-line)}
+.sentchip.fu{background:var(--tint);color:var(--amber2);box-shadow:0 0 0 1px var(--amber)}
+.sentchip.no{background:transparent;color:var(--muted);box-shadow:0 0 0 1px var(--line);font-weight:600}
+#sendmenu{width:370px;padding:12px;max-height:calc(100vh - 16px);overflow:auto}
+.sm-form label{text-transform:none;letter-spacing:0;font-weight:500;color:var(--ink)}
+.sm-cap{font-size:10.5px;font-weight:700;letter-spacing:.06em;color:var(--muted);text-transform:uppercase;margin:0 0 8px}
+.sm-opt{display:flex;align-items:center;gap:11px;width:100%;text-align:left;border:1px solid var(--line);background:transparent;border-radius:10px;padding:9px 11px;margin-bottom:7px;cursor:pointer;color:var(--ink);font:inherit}
+.sm-opt:hover{background:var(--tint)}
+.sm-opt.wa:hover{border-color:#25d366;background:rgba(37,211,102,.08)}
+.sm-opt.ol:hover{border-color:#0f6cbd;background:rgba(15,108,189,.07)}
+.sm-opt b{display:block;font-size:13px}
+.sm-opt small{display:block;color:var(--muted);font-size:11.5px;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-opt>span:nth-child(2){flex:1;min-width:0}
+.sm-ic{width:32px;height:32px;flex-shrink:0;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff}
+.sm-ic svg{width:18px;height:18px}
+.sm-ic.wa{background:#25d366}.sm-ic.ol{background:#0f6cbd;border-radius:8px}.sm-ic.wc{background:#07c160;border-radius:8px}
+.sm-opt.wc:hover{border-color:#07c160;background:rgba(7,193,96,.08)}
+.sm-other{border-style:dashed}
+.sm-row{display:flex;gap:6px;align-items:center;font-size:12px;padding:5px 2px;border-top:1px solid var(--line)}
+.sm-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sm-mini{border:1px solid var(--line);background:transparent;border-radius:7px;padding:3px 8px;font:inherit;font-size:11px;font-weight:600;cursor:pointer;color:var(--ink)}
+.sm-mini:hover{background:var(--tint)}
+.sm-form input,.sm-form textarea{width:100%;box-sizing:border-box;margin-bottom:6px}
+.sm-form textarea{min-height:92px;resize:vertical;font:inherit;font-size:12px}
+.sm-foot{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px;font-size:11.5px;color:var(--muted)}
+.sm-link{background:none;border:0;padding:0;font:inherit;font-size:11.5px;font-weight:600;color:var(--amber2);cursor:pointer}
+.sm-file{font-size:12px;margin:2px 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sendpanel{position:fixed;top:0;right:0;bottom:0;width:440px;max-width:92vw;background:var(--canvas);border-left:1px solid var(--line);box-shadow:-12px 0 40px rgba(0,0,0,.14);z-index:235;padding:22px;overflow:auto;transform:translateX(105%);transition:transform .22s cubic-bezier(.23,1,.32,1)}
+#sendpanel.open{transform:none}
+#sendpanel h3{margin:0;font-size:17px}
+.sp-two{display:flex;gap:8px}.sp-two .sm-opt{margin:0;flex:1;min-width:0}
+.sp-tl{border-left:2px solid var(--line);margin:4px 0 0 6px;padding-left:16px}
+.sp-ti{position:relative;margin-bottom:13px;font-size:12.5px}
+.sp-ti:before{content:'';position:absolute;left:-23px;top:3px;width:10px;height:10px;border-radius:50%;background:#25d366;border:2px solid var(--canvas)}
+.sp-ti.email:before{background:#0f6cbd}
+.sp-ti.wechat:before{background:#07c160}
+.sp-ti small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+.sp-fu{background:var(--tint);border:1px solid var(--amber);border-radius:9px;padding:9px 11px;font-size:12px}
+.sp-chips{display:flex;flex-wrap:wrap;gap:6px}
+#sendfilters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-2px 0 10px}
+#sendfilters .lbl{font-size:11px;color:var(--muted);font-weight:600;margin-right:2px}
+.sfchip{border:1px solid var(--line);background:transparent;border-radius:16px;padding:4px 11px;font:inherit;font-size:11.5px;font-weight:600;color:var(--ink);cursor:pointer}
+.sfchip:hover{background:var(--tint)}
+.sfchip.on{background:var(--ink);color:var(--canvas);border-color:var(--ink)}
+#sendnote{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--canvas);border-radius:12px;padding:11px 14px;font-size:12.5px;z-index:300;display:none;align-items:center;gap:12px;max-width:640px;box-shadow:var(--shadow-xl)}
+#sendnote.show{display:flex}
+#sendnote button{background:transparent;border:1px solid rgba(255,255,255,.35);color:inherit;border-radius:7px;padding:4px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}
+#home-followups{margin-bottom:18px}
+#home-followups .fuh{font-size:12px;font-weight:700;color:var(--amber2);margin-bottom:6px}
+.furow{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px;font-size:12.5px;cursor:pointer;background:var(--card,transparent)}
+.furow:hover{background:var(--tint)}
+.furow span{flex:1}
 .rbtn.dlicon{display:inline-flex;align-items:center;gap:3px;padding:5px 8px}
 .rbtn.dlicon svg{width:15px;height:15px}
 .rbtn.paybtn.on{background:var(--xs-bg);color:var(--xs);border-color:var(--xs-line)}
@@ -8841,6 +8905,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
 
   <!-- MENU (home/landing view — first thing shown on launch) -->
   <div id=v-menu style="padding:24px;max-width:820px;margin:0 auto">
+    <div id=home-followups class=hide></div>
     <div class=fmtitle>Documents</div>
     <div class=launchergrid>
       <button class=launchertile onclick="launcherGoDoc('QTN2')"><span class=launchertileicon><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12.5 2H4a2 2 0 0 0-2 2v8.5a2 2 0 0 0 .59 1.41l9.5 9.5a2 2 0 0 0 2.82 0l7.5-7.5a2 2 0 0 0 0-2.82l-9.5-9.5A2 2 0 0 0 12.5 2Z"/><circle cx=7.5 cy=7.5 r=1.5 /></svg></span><span>Quotation</span></button>
@@ -9493,6 +9558,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <span class=muted style="font-size:11.5px">Click "Paste here" on a company group below to move — or</span>
       <button type=button class=btn onclick=clearAllDocsCut()>Cancel Cut</button>
     </div>
+    <div id=sendfilters></div>
     <div id=listbox class=list></div>
   </div>
 
@@ -9839,6 +9905,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <button type=button data-tab=lists onclick="showSettingsTab('lists')">Lists</button>
       <button type=button data-tab=appearance onclick="showSettingsTab('appearance')">Appearance</button>
       <button type=button data-tab=printer onclick="showSettingsTab('printer')">Printer &amp; Scanner</button>
+      <button type=button data-tab=sending onclick="showSettingsTab('sending');loadSendSettings()">Sending</button>
     </div>
     <div class=settings-tab-panel id=settings-tab-folders>
     <!-- The 8 separate local-folder fields this card used to have (one
@@ -10003,6 +10070,29 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
            their separate scan/WIA driver, so Windows genuinely has no
            scanner device to enumerate until that's installed too. -->
       <p id=set-scanner-status class=muted style="font-size:11.5px;margin:8px 0 0"></p>
+    </div></div>
+    </div>
+    <!-- Sending (2026-12-18): how All Docs' Send menu opens email, the
+         follow-up reminder and the ready messages. Admin saves; shared via
+         the app config like the other settings. -->
+    <div class="settings-tab-panel hide" id=settings-tab-sending>
+    <div class=card><div class=ch>Email app</div><div class=cb>
+      <div class=f><label>Open emails in</label><select id=snd-email-app>
+        <option value=auto>Automatic: Classic Outlook if it's there, otherwise an email file</option>
+        <option value=outlook>Classic Outlook only</option>
+        <option value=eml>Email file (New Outlook, Windows Mail or any mail app)</option></select></div>
+      <p class=muted style="font-size:11.5px;margin:0">Classic Outlook gets a ready draft with the PDF attached and your signature. The New Outlook can't be controlled by other apps, so it gets a ready email file instead. Nothing is sent until you press Send.</p>
+    </div></div>
+    <div class=card><div class=ch>Follow-up on quotations</div><div class=cb>
+      <div class=f><label>Remind me after (days)</label><input id=snd-follow type=number min=1 max=60 style="width:90px"></div>
+      <p class=muted style="font-size:11.5px;margin:0">After a quotation is sent, it shows under Follow-ups due on Home after this many days if no LPO is marked.</p>
+    </div></div>
+    <div class=card><div class=ch>Ready messages</div><div class=cb>
+      <p class=muted style="font-size:11.5px;margin:0 0 8px">You can use {attn}, {doc}, {number}, {project}, {for_project}, {dash_project}, {company} and {me}. Outlook adds your own signature under the email message.</p>
+      <div class=f><label>WhatsApp message</label><textarea id=snd-tpl-whatsapp rows=6 style="width:100%;box-sizing:border-box;font:inherit;font-size:12.5px"></textarea></div>
+      <div class=f><label>Email subject</label><input id=snd-tpl-subject></div>
+      <div class=f><label>Email message</label><textarea id=snd-tpl-email rows=6 style="width:100%;box-sizing:border-box;font:inherit;font-size:12.5px"></textarea></div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn dark" onclick="saveSendSettings()">Save sending settings</button><button class=btn onclick="resetSendTemplates()">Reset messages</button><span id=snd-note class=muted style="font-size:11.5px"></span></div>
     </div></div>
     </div>
    </div>
@@ -10513,6 +10603,10 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <button class=btn style="width:100%;margin-top:6px" id=pay-auto onclick="savePayment(true)">Let receipts decide (automatic)</button>
   </div>
 </div>
+<!-- Send to client (2026-12-18): row "Send ▾" menu, history panel, note bar -->
+<div class=clientpicker id=sendmenu></div>
+<div id=sendpanel></div>
+<div id=sendnote><span id=sendnote-text></span><button id=sendnote-undo onclick="undoLastSend()">Undo</button><button onclick="hideSendNote()">OK</button></div>
 <div class=clientpicker id=termsmenu style="width:330px">
   <div style="padding:2px">
     <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:8px" id=terms-title>Payment terms</label>
@@ -11474,7 +11568,9 @@ syncThemeIcon();
 const DOC_VIEWS={QTN2:'qtn2',INV:'inv',DO:'do',PO:'po',EXP:'exp',CAT:'catbuild'};
 const DOC_VIEW_LIST=Object.values(DOC_VIEWS);
 function view(v){
-  ['sdomenu','ordermenu','paymenu'].forEach(id=>{const m=document.getElementById(id);if(m)m.style.display='none'});
+  ['sdomenu','ordermenu','paymenu','sendmenu'].forEach(id=>{const m=document.getElementById(id);if(m)m.style.display='none'});
+  if(typeof closeSendPanel==='function')closeSendPanel();
+  if(v=='menu'&&typeof loadHomeFollowups==='function')loadHomeFollowups();
   if(typeof closeCtxMenu==='function')closeCtxMenu();
   // Defense in depth for a restricted user — the corresponding nav
   // button/tile is already hidden (see applyAccessRestrictions()), this
@@ -11668,7 +11764,23 @@ function showSettingsMainPanel(){
   $('settings-admin-panel').classList.add('hide');
   $('v-settings').style.maxWidth='640px';
   $('settings-main-panel').classList.remove('hide')}
-const SETTINGS_TABS=['folders','clients','lists','appearance','printer'];
+const SETTINGS_TABS=['folders','clients','lists','appearance','printer','sending'];
+
+let SEND_SETTINGS=null;
+async function loadSendSettings(){
+  const r=await fetch('/api/send-settings').then(r=>r.json()).catch(()=>null);if(!r)return;
+  SEND_SETTINGS=r;
+  $('snd-email-app').value=r.email_app;$('snd-follow').value=r.follow_days;
+  ['whatsapp','subject','email'].forEach(k=>$('snd-tpl-'+k).value=r.templates[k]||'');
+  const admin=CURRENT_ROLE==='admin';
+  document.querySelectorAll('#settings-tab-sending select,#settings-tab-sending input,#settings-tab-sending textarea,#settings-tab-sending button').forEach(el=>el.disabled=!admin);
+  $('snd-note').textContent=admin?'':'Only an admin can change these.'}
+function resetSendTemplates(){if(!SEND_SETTINGS)return;['whatsapp','subject','email'].forEach(k=>$('snd-tpl-'+k).value=SEND_SETTINGS.defaults[k])}
+async function saveSendSettings(){
+  const body={email_app:$('snd-email-app').value,follow_days:$('snd-follow').value,
+    templates:{whatsapp:$('snd-tpl-whatsapp').value,subject:$('snd-tpl-subject').value,email:$('snd-tpl-email').value}};
+  const r=await fetch('/api/send-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  toast(r.ok?'Sending settings saved':(r.error||'Could not save.'))}
 function showSettingsTab(name){
   document.querySelectorAll('#settings-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));
   SETTINGS_TABS.forEach(t=>$('settings-tab-'+t).classList.toggle('hide',t!==name));
@@ -22200,7 +22312,233 @@ async function savePayment(auto){
   toast(auto?'Payment now follows the receipts.':'Marked '+PAY_LABEL[PAY_PICK]);
   JOB_CACHE={};loadIndex()}
 
+// ---- Send to client (Edy, 2026-12-18, designs A + C). "Send ▾" on a row
+// opens #sendmenu: one click for WhatsApp (chat opens, PDF is on the
+// clipboard, Ctrl+V) or Outlook (draft with the PDF attached). Every send
+// is logged on the document (/api/send-doc), which drives the Sent chip,
+// the tracker's "Sent to client" step, #sendpanel (history + follow-up)
+// and the All Docs quick filters. Backend comment: see SEND_DOC_NAMES.
+const WA_SVG='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 21l2-5.4A8.4 8.4 0 1 1 21 11.5Z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.6-2-1-1 .8c-.9-.4-1.6-1.1-2-2l.8-1-1-2Z" fill=currentColor stroke=none /></svg>';
+const MAIL_SVG='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><rect x=3 y=5 width=18 height=14 rx=2 /><path d="m3 7 9 6 9-6"/></svg>';
+const SEND_SVG='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg>';
+const SEND_VIA={whatsapp:'WhatsApp',email:'Email',wechat:'WeChat'};
+const WC_SVG='<svg viewBox="0 0 24 24" fill=currentColor><path d="M9.2 4C5.2 4 2 6.7 2 10c0 1.9 1 3.5 2.6 4.6L4 16.8l2.6-1.3c.8.2 1.7.4 2.6.4h.5a5.6 5.6 0 0 1-.2-1.5c0-3.4 3.2-6 7.1-6h.4C16.3 5.8 13.1 4 9.2 4Zm-2.4 3.2a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8Zm4.8 0a.9.9 0 1 1 0 1.8.9.9 0 0 1 0-1.8ZM16.6 9.4c-3.3 0-5.9 2.2-5.9 4.9s2.6 4.9 5.9 4.9c.7 0 1.3-.1 2-.3l2 1.1-.5-1.8c1.4-.9 2.4-2.3 2.4-3.9 0-2.7-2.6-4.9-5.9-4.9Zm-2 2.6a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Zm4 0a.75.75 0 1 1 0 1.5.75.75 0 0 1 0-1.5Z"/></svg>';
+let SEND_REL=null,SEND_INFO=null,SEND_FORM=false,SEND_EDIT=false,SEND_LAST=null,SEND_FILTER='',SEND_NOTE_T=null;
+function sendAgo(iso){
+  if(!iso)return '';
+  const d=Math.floor((Date.now()-new Date(iso).getTime())/86400000);
+  return d<=0?'today':d===1?'yesterday':d+'d ago'}
+function sendWhen(iso){
+  if(!iso)return '';const d=new Date(iso);
+  return d.toLocaleDateString(undefined,{day:'numeric',month:'short'})+', '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}
+function todayIso(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+// Quotation still waiting for the client (no LPO / invoice / lost yet).
+function sendWaiting(r){return r.type==='QTN2'&&!r.job}
+function sendFollowDue(r){return sendWaiting(r)&&r.follow_up&&r.follow_up<=todayIso()}
+const SEND_TRACK_TYPES=['QTN2','INV','PI'];
+function sendUnsent(r){
+  if(!SEND_TRACK_TYPES.includes(r.type)||r.last_sent||!(r.formats||[]).includes('pdf'))return false;
+  if(r.type==='QTN2'&&r.job)return false;
+  const d=new Date();d.setDate(d.getDate()-60);
+  return (r.date||'')>=d.toISOString().slice(0,10)}
+// The chip on the row: Sent / Follow up / Not sent (new docs only).
+function sentChipHtml(r){
+  const rel=r.rel.replace(/'/g,"\\'"),ls=r.last_sent;
+  if(ls){
+    const due=sendFollowDue(r);
+    const tip='Sent by '+(SEND_VIA[ls.via]||ls.via)+' to '+(ls.to_name?ls.to_name+' ':'')+(ls.to||'')+' · '+sendWhen(ls.at)+' by '+(ls.by||'?')+((r.sent_count||1)>1?' · sent '+r.sent_count+' times':'')+(due?' · follow-up due':'');
+    return '<span class="sentchip'+(due?' fu':'')+'" onclick="event.stopPropagation();openSendPanel(\''+rel+'\')" title="'+escHtml(tip)+'">'+(due?'Follow up':'✓ Sent '+sendAgo(ls.at))+'</span>'}
+  if(sendUnsent(r)&&(r.generated_at||'')>='2026-12-18')
+    return '<span class="sentchip no" onclick="event.stopPropagation();openSendMenu(\''+rel+'\',event)" title="Not sent to the client yet. Click to send.">Not sent</span>';
+  return ''}
+function sendBtnHtml(r){
+  if(!(r.formats||[]).includes('pdf'))return '';
+  return '<button class="rbtn sendbtn" onclick="openSendMenu(\''+r.rel.replace(/'/g,"\\'")+'\',event)" title="Send this PDF to the client by WhatsApp or Outlook">'+SEND_SVG+'Send ▾</button>'}
+async function loadSendInfo(rel){
+  const r=await fetch('/api/send-info?rel='+encodeURIComponent(rel)).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not load the send details.');return null}
+  return r}
+async function openSendMenu(rel,ev){
+  ev.stopPropagation();
+  const anchor=(ev.currentTarget&&ev.currentTarget.getBoundingClientRect)?ev.currentTarget.getBoundingClientRect():{left:ev.clientX,right:ev.clientX,bottom:ev.clientY};
+  closeSendPanel();if(typeof hidePrev==='function')hidePrev();
+  SEND_REL=rel;SEND_FORM=false;SEND_EDIT=false;
+  const box=$('sendmenu');
+  box.innerHTML='<div class=muted style="font-size:12px;padding:6px">Loading…</div>';
+  box.style.display='block';
+  placeSendMenu(anchor);
+  const info=await loadSendInfo(rel);
+  if(!info||SEND_REL!==rel){box.style.display='none';return}
+  SEND_INFO=info;SEND_FORM=!info.contacts.length;
+  renderSendMenu();placeSendMenu(anchor)}
+function placeSendMenu(a){
+  const box=$('sendmenu'),w=box.offsetWidth||370,h=box.offsetHeight||300;
+  box.style.left=Math.max(8,Math.min(Math.round(a.right-w),window.innerWidth-w-8))+'px';
+  box.style.top=Math.max(8,Math.min(Math.round(a.bottom)+6,window.innerHeight-h-8))+'px'}
+function closeSendMenu(){$('sendmenu').style.display='none'}
+document.addEventListener('click',e=>{
+  if($('sendmenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#sendmenu')&&!e.target.closest('.sendbtn,.sentchip'))closeSendMenu();
+  if($('sendpanel').classList.contains('open')&&e.target.isConnected&&!e.target.closest('#sendpanel')&&!e.target.closest('.sentchip,#sendmenu,#sendnote,.sendbtn'))closeSendPanel()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSendMenu();closeSendPanel()}});
+function sendOptHtml(via,c,i){
+  if(via==='wechat'){
+    const sub=c&&c.wechat?(c.name&&c.name!==c.wechat?c.name+' · ':'')+c.wechat:'Opens WeChat with the PDF ready to paste';
+    return '<button class="sm-opt wc" onclick="sendTo(\'wechat\','+i+')"><span class="sm-ic wc">'+WC_SVG+'</span><span><b>WeChat</b><small>'+escHtml(sub)+'</small></span></button>'}
+  const wa=via==='whatsapp',who=c.name||(wa?'Client':'');
+  const sub=wa?(who?who+' · ':'')+c.phone:c.email;
+  return '<button class="sm-opt '+(wa?'wa':'ol')+'" onclick="sendTo(\''+via+'\','+i+')"><span class="sm-ic '+(wa?'wa':'ol')+'">'+(wa?WA_SVG:MAIL_SVG)+'</span><span><b>'+(wa?'WhatsApp':(SEND_INFO.email_app==='eml'?'Email':'Outlook email'))+'</b><small>'+escHtml(sub)+'</small></span></button>'}
+function renderSendMenu(){
+  const I=SEND_INFO,box=$('sendmenu');if(!I)return;
+  let h='<div class=sm-cap>'+escHtml(I.doc+' '+I.number)+' · send to client</div>';
+  if(!I.has_pdf){box.innerHTML=h+'<div class=muted style="font-size:12px">This document has no PDF yet. Generate it first.</div>';return}
+  const cs=I.contacts;
+  if(cs.length){
+    const c=cs[0];
+    if(c.phone)h+=sendOptHtml('whatsapp',c,0);
+    if(c.email)h+=sendOptHtml('email',c,0)}
+  // WeChat (Edy, 2026-12-18: orders to suppliers): always offered; uses the
+  // first saved contact that has a WeChat name, if any.
+  const wci=cs.findIndex(x=>x.wechat);
+  h+=sendOptHtml('wechat',wci>=0?cs[wci]:null,wci>=0?wci:-2);
+  if(cs.length){
+    cs.slice(1,7).forEach((x,k)=>{const i=k+1;if(i===wci&&!x.phone&&!x.email)return;
+      h+='<div class=sm-row><span title="'+escHtml((x.name||'')+' '+(x.phone||'')+' '+(x.email||''))+'">'+escHtml(x.name||x.phone||x.email||x.wechat)+(x.name?' <span class=muted>'+escHtml(x.phone||x.email||x.wechat)+'</span>':'')+'</span>'+
+        (x.phone?'<button class=sm-mini onclick="sendTo(\'whatsapp\','+i+')">WhatsApp</button>':'')+(x.email?'<button class=sm-mini onclick="sendTo(\'email\','+i+')">Email</button>':'')+(x.wechat?'<button class=sm-mini onclick="sendTo(\'wechat\','+i+')">WeChat</button>':'')+'</div>'})}
+  if(!SEND_FORM)h+='<button class="sm-opt sm-other" onclick="SEND_FORM=true;renderSendMenu()"><span><b>Send to another contact…</b><small>Type a mobile number or email</small></span></button>';
+  else{
+    if(!cs.length)h+='<div class=muted style="font-size:11.5px;margin-bottom:8px">'+(I.client_found?'No mobile or email saved for '+escHtml(I.client)+' yet.':escHtml(I.client||'This client')+' isn\'t in Clients yet.')+' Type one below.</div>';
+    h+='<div class=sm-form><input id=sm-name placeholder="Name (e.g. Mr. Ahmed)"><input id=sm-phone placeholder="Mobile, e.g. 050 123 4567" inputmode=tel><input id=sm-email placeholder="Email address"><input id=sm-wechat placeholder="WeChat name (optional, for your reference)">'+
+      (I.client_found?'<label style="display:flex;gap:6px;align-items:center;font-size:11.5px;margin:2px 0 8px"><input type=checkbox id=sm-save checked style="width:auto;margin:0"> Save this contact to '+escHtml(I.client)+'</label>':'')+
+      '<div style="display:flex;gap:6px"><button class="btn" style="flex:1" onclick="sendTo(\'whatsapp\',-1)">WhatsApp</button><button class="btn" style="flex:1" onclick="sendTo(\'wechat\',-1)">WeChat</button><button class="btn dark" style="flex:1" onclick="sendTo(\'email\',-1)">Email</button></div></div>'}
+  if(SEND_EDIT){
+    h+='<div class=sm-cap style="margin-top:10px">WhatsApp message</div><div class=sm-form><textarea id=sm-wa>'+escHtml(I.whatsapp_text)+'</textarea></div>'+
+      '<div class=sm-cap>Email subject and message</div><div class=sm-form><input id=sm-subj value="'+escHtml(I.subject)+'"><textarea id=sm-mail>'+escHtml(I.email_text)+'</textarea></div>'}
+  h+='<div class=sm-cap style="margin-top:8px">Attached</div><div class=sm-file title="'+escHtml(I.file_name)+'">📄 '+escHtml(I.file_name)+'</div>';
+  const last=I.sends[0];
+  h+='<div class=sm-foot><span>'+(last?'Last sent '+sendAgo(last.at)+' by '+escHtml(SEND_VIA[last.via]||last.via):'Not sent yet')+'</span><span style="display:flex;gap:12px">'+
+    (SEND_EDIT?'':'<button class=sm-link onclick="SEND_EDIT=true;renderSendMenu()">Edit message</button>')+
+    '<button class=sm-link onclick="closeSendMenu();openSendPanel(SEND_REL)">History'+(I.sends.length?' ('+I.sends.length+')':'')+'</button></span></div>';
+  box.innerHTML=h}
+function sendFormVal(id){const el=$(id);return el?el.value.trim():''}
+async function sendTo(via,i){
+  const I=SEND_INFO;if(!I)return;
+  let c;
+  if(i===-1)c={name:sendFormVal('sm-name'),phone:sendFormVal('sm-phone'),email:sendFormVal('sm-email'),wechat:sendFormVal('sm-wechat')};
+  else c=I.contacts[i]||{name:'',wechat:''};
+  if(via==='whatsapp'&&!c.phone){toast('Type a mobile number first');return}
+  if(via==='email'&&!c.email){toast('Type an email address first');return}
+  const save=i===-1&&$('sm-save')&&$('sm-save').checked&&(via!=='wechat'||c.wechat);
+  const fixName=n=>(n||'').trim();
+  const body={rel:SEND_REL,via,name:fixName(c.name),phone:c.phone||'',to:c.email||'',wechat:c.wechat||c.name||'',save_contact:!!save,
+    text:via==='whatsapp'?($('sm-wa')?$('sm-wa').value:I.whatsapp_text):($('sm-mail')?$('sm-mail').value:I.email_text),
+    subject:$('sm-subj')?$('sm-subj').value:I.subject};
+  // the ready message greets the contact actually picked
+  if(c.name&&I.contacts[0]&&body.text&&!$('sm-wa')){
+    const first=(I.contacts[0].name||'').trim();
+    if(first&&first!==c.name)body.text=body.text.replace(first,c.name)}
+  closeSendMenu();
+  showSendNote(via==='whatsapp'?'Opening WhatsApp…':via==='wechat'?'Opening WeChat…':'Preparing the email…',false);
+  const r=await fetch('/api/send-doc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){hideSendNote();toast(r.error||'Could not send.');return}
+  SEND_LAST=SEND_REL;
+  const rec=INDEX.find(x=>x.rel===SEND_REL);
+  if(rec){rec.last_sent=r.entry;rec.sent_count=(rec.sent_count||0)+1;if(r.follow_up&&r.follow_up.date)rec.follow_up=r.follow_up.date}
+  delete JOB_CACHE[SEND_REL];
+  let msg;
+  if(via==='whatsapp')msg=r.how==='desktop'
+      ?(r.clipboard?'WhatsApp is open on the chat with '+(c.name||r.entry.to)+'. Press Ctrl+V to paste the PDF, then Enter.':'WhatsApp is open on the chat. Attach the PDF with the paperclip, then send.')
+      :'WhatsApp Web opened. Press Ctrl+V in the chat to paste the PDF (or drag it from the folder window), then send.';
+  else if(via==='wechat')msg=r.how==='desktop'
+      ?'WeChat is open. Open the chat'+(c.wechat||c.name?' with '+(c.wechat||c.name):'')+', press Ctrl+V to paste the PDF, then Enter.'
+      :'WeChat wasn\'t found on this PC. The PDF is selected in a folder window: drag it into the chat.';
+  else msg=r.how==='outlook'?'Outlook draft ready with the PDF attached. Check it and press Send.':'Email draft opened with the PDF attached. Check it and press Send.';
+  showSendNote(msg+' Logged as sent.',true);
+  if(!$('v-all').classList.contains('hide'))renderList()}
+function showSendNote(t,undo){
+  $('sendnote-text').textContent=t;$('sendnote-undo').style.display=undo?'':'none';
+  $('sendnote').classList.add('show');clearTimeout(SEND_NOTE_T);
+  if(undo)SEND_NOTE_T=setTimeout(hideSendNote,14000)}
+function hideSendNote(){$('sendnote').classList.remove('show')}
+async function undoLastSend(){
+  if(!SEND_LAST)return;hideSendNote();
+  const r=await fetch('/api/send-undo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rel:SEND_LAST})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not undo.');return}
+  toast('Removed from the send history');
+  delete JOB_CACHE[SEND_LAST];SEND_LAST=null;loadIndex()}
+// ---- history panel (design C)
+async function openSendPanel(rel){
+  closeSendMenu();SEND_REL=rel;if(typeof hidePrev==='function')hidePrev();
+  const p=$('sendpanel');p.innerHTML='<div class=muted style="font-size:12px">Loading…</div>';p.classList.add('open');
+  const info=await loadSendInfo(rel);
+  if(!info||SEND_REL!==rel){closeSendPanel();return}
+  SEND_INFO=info;renderSendPanel()}
+function closeSendPanel(){$('sendpanel').classList.remove('open')}
+function renderSendPanel(){
+  const I=SEND_INFO,p=$('sendpanel');
+  let h='<div style="display:flex;justify-content:space-between;gap:10px"><div><h3>'+escHtml(I.doc+' '+I.number)+'</h3><div class=muted style="font-size:12px;margin-top:2px">'+escHtml(I.client)+(I.project?' · '+escHtml(I.project):'')+'</div></div><button class=sm-link style="font-size:18px;color:var(--muted)" onclick="closeSendPanel()" aria-label=Close>✕</button></div>';
+  const c=I.contacts[0];
+  h+='<div class=sm-cap style="margin-top:18px">'+(I.sends.length?'Send again or to someone else':'Send to the client')+'</div>';
+  if(I.has_pdf){
+    const wci=I.contacts.findIndex(x=>x.wechat);
+    h+='<div class=sp-two>'+(c&&c.phone?sendOptHtml('whatsapp',c,0):'')+(c&&c.email?sendOptHtml('email',c,0):'')+'</div>'+
+      '<div style="margin-top:8px">'+sendOptHtml('wechat',wci>=0?I.contacts[wci]:null,wci>=0?wci:-2)+'</div>';
+    h+='<button class="sm-link" style="margin-top:8px" onclick="openSendMenuFromPanel(event)">More contacts or another number…</button>'}
+  else h+='<div class=muted style="font-size:12px">No PDF yet. Generate it first.</div>';
+  h+='<div class=sm-cap style="margin-top:22px">Send history</div>';
+  if(!I.sends.length)h+='<div class=muted style="font-size:12px">Not sent yet.</div>';
+  else h+='<div class=sp-tl>'+I.sends.map(s=>'<div class="sp-ti '+escHtml(s.via)+'"><b>'+escHtml(SEND_VIA[s.via]||s.via)+'</b> to '+escHtml((s.to_name?s.to_name+' ':'')+(s.via==='whatsapp'?'· ':'')+(s.to||''))+(s.cc?', cc '+escHtml(s.cc):'')+
+    '<small>'+escHtml(sendWhen(s.at))+' · by '+escHtml(s.by||'?')+(s.subject?' · "'+escHtml(s.subject)+'"':'')+(s.how==='eml'?' · email file':s.how==='web'?' · WhatsApp Web':'')+'</small></div>').join('')+'</div>';
+  if(I.type==='QTN2'){
+    const fu=I.follow_up&&!I.follow_up.off?I.follow_up:null;
+    h+='<div class=sm-cap style="margin-top:14px">Follow-up</div><div class=sp-fu>';
+    if(fu&&fu.date)h+='Reminder set for <b>'+escHtml(fmtDmy(fu.date))+'</b>'+(fu.auto?' ('+I.follow_days+' days after sending)':'')+'. It shows on Home and under "Follow-up due" if no LPO is marked by then.';
+    else h+=I.sends.length?'No reminder set.':'A reminder is set automatically '+I.follow_days+' days after you send it.';
+    h+='<div style="margin-top:7px;display:flex;gap:10px;align-items:center"><input type=date id=sp-fudate value="'+escHtml(fu&&fu.date||'')+'" style="width:150px;margin:0"><button class=sm-link onclick="saveFollowUp($(\'sp-fudate\').value)">'+(fu?'Change':'Set')+'</button>'+(fu?'<button class=sm-link onclick="saveFollowUp(\'\')">Clear</button>':'')+'</div></div>'}
+  const n=k=>INDEX.filter(SEND_FILTERS[k].test).length;
+  h+='<div class=sm-cap style="margin-top:20px">Quick filters in All Docs</div><div class=sp-chips>'+
+    Object.keys(SEND_FILTERS).map(k=>'<button class=sfchip onclick="setSendFilter(\''+k+'\');closeSendPanel()">'+SEND_FILTERS[k].label+' ('+n(k)+')</button>').join('')+'</div>';
+  p.innerHTML=h}
+function openSendMenuFromPanel(ev){
+  const rel=SEND_REL;closeSendPanel();
+  setTimeout(()=>{const row=document.querySelector('.row[data-rel="'+CSS.escape(rel)+'"] .sendbtn');
+    if(row){row.scrollIntoView({block:'center'});row.click()}
+    else openSendMenu(rel,{stopPropagation(){},clientX:window.innerWidth-40,clientY:80,currentTarget:null})},60)}
+async function saveFollowUp(date){
+  const r=await fetch('/api/doc-followup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rel:SEND_REL,date})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not save.');return}
+  SEND_INFO.follow_up=r.follow_up;
+  const rec=INDEX.find(x=>x.rel===SEND_REL);if(rec)rec.follow_up=r.follow_up.date||'';
+  delete JOB_CACHE[SEND_REL];
+  toast(date?'Follow-up set for '+fmtDmy(date):'Follow-up cleared');
+  renderSendPanel();if(!$('v-all').classList.contains('hide'))renderList()}
+// ---- All Docs quick filters
+const SEND_FILTERS={
+  unsent:{label:'Not sent yet',tip:'Quotations, invoices and proformas from the last 60 days that were never sent',test:sendUnsent},
+  waiting:{label:'Sent, waiting for reply',tip:'Quotations sent to the client with no LPO yet',test:r=>sendWaiting(r)&&!!r.last_sent},
+  followup:{label:'Follow-up due',tip:'Quotations whose follow-up date has come and that have no LPO yet',test:sendFollowDue}};
+function setSendFilter(k){SEND_FILTER=SEND_FILTER===k?'':k;if(!$('v-all').classList.contains('hide'))renderList()}
+function sendFiltersHtml(){
+  if(['DRAFTS','SOA','SAMPLES','CAT','EXP','DO','PO'].includes(ALLDOCS_TYPE))return '';
+  const counts=Object.keys(SEND_FILTERS).map(k=>[k,INDEX.filter(SEND_FILTERS[k].test).length]);
+  if(!SEND_FILTER&&counts.every(([,n])=>!n))return '';
+  return '<span class=lbl>Sending:</span>'+counts.map(([k,n])=>'<button class="sfchip'+(SEND_FILTER===k?' on':'')+'" title="'+escHtml(SEND_FILTERS[k].tip)+'" onclick="setSendFilter(\''+k+'\')">'+SEND_FILTERS[k].label+' ('+n+')'+(SEND_FILTER===k?' ✕':'')+'</button>').join('')}
+// ---- Home: follow-ups due
+async function loadHomeFollowups(){
+  const box=$('home-followups');if(!box)return;
+  const r=await fetch('/api/followups-due').then(r=>r.json()).catch(()=>({rows:[]}));
+  const rows=r.rows||[];
+  if(!rows.length){box.classList.add('hide');return}
+  box.innerHTML='<div class=fuh>Follow-ups due ('+rows.length+')</div>'+rows.slice(0,6).map(x=>{
+    const ls=x.last_sent;
+    return '<div class=furow onclick="openFollowup(\''+escHtml(String(x.number||''))+'\')"><b>QTN '+escHtml(String(x.number||''))+'</b><span>'+escHtml(x.company||'')+(x.project?' · '+escHtml(x.project):'')+'</span><span class=muted style="flex:0 0 auto">'+(ls?'sent '+escHtml(fmtDmy((ls.at||'').slice(0,10)))+' by '+escHtml(SEND_VIA[ls.via]||ls.via)+' · ':'')+'due '+escHtml(fmtDmy(x.follow_up))+'</span></div>'}).join('')+
+    (rows.length>6?'<div class=muted style="font-size:12px;cursor:pointer" onclick="openFollowup(\'\')">+'+(rows.length-6)+' more…</div>':'');
+  box.classList.remove('hide')}
+function openFollowup(num){
+  view('all');setAllDocsType('QTN2');SEND_FILTER='followup';
+  $('search').value=num||'';renderList()}
+
 function renderList(){
+  if($('sendfilters'))$('sendfilters').innerHTML=sendFiltersHtml();
   if(ALLDOCS_TYPE==='DRAFTS')return renderDraftRows();
   if(ALLDOCS_TYPE==='SOA')return renderStatementRows();
   const q=($('search').value||'').toLowerCase(),ft=ALLDOCS_TYPE,fc=$('fcompany').value,
@@ -22213,7 +22551,7 @@ function renderList(){
   // display swap above, so it's untouched here.
   let rows=INDEX.filter(r=>(ft=='all'||r.type==ft||(ft==='QTN2'&&r.type==='QTN')||(ft==='SAMPLES'&&r.type==='DO'&&r.sample))&&(fc=='all'||r.company_label==fc)
     &&(!q||(r.company_label||'').toLowerCase().includes(q)||(r.number||'').includes(q)||(r.project_label||'').toLowerCase().includes(q))
-    &&(!from||r.date>=from)&&(!to||r.date<=to));
+    &&(!from||r.date>=from)&&(!to||r.date<=to)&&(!SEND_FILTER||SEND_FILTERS[SEND_FILTER].test(r)));
   if(!rows.length){$('listbox').innerHTML=emptyStateHtml(EMPTY_ICON_DOCS,'No Documents Found','No documents match the selected filters. Try expanding the date range or clearing the search.');return}
   // fgroup ("Folders: A-Z" / "Folders: Recent first") — a real switchable
   // option (was a hardcoded CAT-only rule at first, per explicit follow-up
@@ -22312,6 +22650,7 @@ function renderList(){
     let actions='';
     if(hasPdf)actions+='<button class=rbtn onclick="event.stopPropagation();printDocFromAllDocs(\''+pdfRel+'\',this)" title="Print this document">🖶 Print</button>';
     if(hasPdf||hasXlsx||hasWord)actions+='<button class=rbtn onclick="openOpenWithMenu(\''+rel+'\',event)" title="Open this file with your PDF reader, Excel or Word">Open with ▾</button>';
+    actions+=sendBtnHtml(r);
     actions+='<button class="rbtn dlicon" onclick="openDlMenu(\''+rel+'\',event)" title="Download a copy to this PC" aria-label="Download">'+DL_ICON_SVG+'<span style="font-size:9px">▾</span></button>';
     // View-only / Add-new categories (per-user document access): no Edit,
     // the button previews instead. The server refuses changes either way.
@@ -22352,7 +22691,7 @@ function renderList(){
       '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(catNo).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
-      jobChip+dueBar+
+      jobChip+dueBar+sentChipHtml(r)+
       (!jobChip&&r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
       (r.sample?'<span class="statuspill smp '+escHtml(r.sample)+'" title="Sample DO — see Samples">Sample · '+escHtml(SMP_STATUS_LABEL[r.sample]||r.sample)+'</span>':'')+
       (r.in_progress?'<span class="pill inprogresspill">In Progress</span>':'')+
@@ -22435,7 +22774,7 @@ function docAccessLevel(t){
   return DOC_ACCESS[t]||'full'}
 function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'}
 function bootApp(){
-  loadUnits().then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadBrands();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
+  loadUnits().then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadBrands();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
   loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');
@@ -24408,7 +24747,12 @@ def _job_index(brand):
             ordered = max(order_val * rate if had_order else 0, invoiced)
         elif state == "ordered":
             ordered = order_val * rate
+        sends = sorted((x for m in metas for x in (m.get("sends") or []) if isinstance(x, dict)),
+                       key=lambda x: x.get("at") or "")
+        fu = next((m["follow_up"] for m in metas if isinstance(m.get("follow_up"), dict)), None)
         rows.append({
+            "last_sent": sends[-1] if sends else None,
+            "follow_up": (fu or {}).get("date") if fu and not fu.get("off") else "",
             "rel": os.path.relpath(top["path"], qfolder).replace(os.sep, "/"),
             "number": top.get("number"), "rev": int(top.get("rev") or 0), "date": top.get("date") or "",
             "company": company, "project": top.get("project_label") or "", "by": by,
@@ -25068,6 +25412,17 @@ def _job_steps(q, invs):
     steps.append({"key": "qtn", "label": "Quotation", "done": bool(q),
                   "sub": ("QTN " + str(q["number"]) + (" R" + str(q["rev"]) if q["rev"] else "")) if q else "not linked"})
     has_lpo = bool(invs) or bool(q and q["state"] in ("ordered", "invoiced", "completed", "paid"))
+    if q:
+        ls = q.get("last_sent")
+        VIA = {"whatsapp": "WhatsApp", "email": "Email", "wechat": "WeChat"}
+        if ls:
+            d = datetime.date.fromisoformat((ls.get("at") or "")[:10]) if (ls.get("at") or "")[:10] else None
+            sub = VIA.get(ls.get("via"), "") + (" · " + d.strftime("%d %b").lstrip("0") if d else "")
+        elif has_lpo:
+            sub = ""
+        else:
+            sub = "follow up " + q["follow_up"] if q.get("follow_up") else "not sent yet"
+        steps.append({"key": "sent", "label": "Sent to client", "done": bool(ls) or has_lpo, "sub": sub})
     lpo_sub = (q or {}).get("lpo_number") or ("status Approved" if q and q.get("how") == "approved" else "")
     steps.append({"key": "lpo", "label": "LPO Received", "done": has_lpo, "sub": lpo_sub or ("" if has_lpo else "waiting")})
     steps.append({"key": "inv", "label": "Invoiced", "done": bool(invs),
@@ -25141,6 +25496,485 @@ def api_doc_job():
         if q:
             out["qtn"] = {"number": q["number"], "rel": q["rel"], "company": q["company"]}
     return jsonify(out)
+
+# ---- Send to client (Edy, 2026-12-18, designs A + C): the All Docs row's
+# "Send ▾" menu opens WhatsApp (chat with the client, PDF on the clipboard
+# ready to paste) or Outlook (ready draft with the PDF attached) in one
+# click. Every send is logged in the document's .meta.json under "sends"
+# (synced through R2 like order/payment), which drives the Sent chip, the
+# "Sent to client" tracker step, the send-history panel and follow-up
+# reminders on quotations.
+#   Outlook: Classic Outlook is driven through COM (pywin32) so the draft
+#   keeps the user's signature. New Outlook has no COM, so the fallback
+#   writes a draft .eml (X-Unsent: 1) and opens it with the default mail app.
+#   WhatsApp: click-to-chat links can't carry a file, so the PDF goes on the
+#   Windows clipboard (CF_HDROP, as if copied in Explorer) and the chat opens
+#   in WhatsApp Desktop (whatsapp://send), falling back to WhatsApp Web.
+SEND_DOC_NAMES = {"QTN2": "Quotation", "QTN": "Quotation", "INV": "Tax Invoice", "DO": "Delivery Order",
+                  "PO": "Purchase Order", "PI": "Proforma Invoice", "RV": "Payment Receipt",
+                  "CN": "Credit Note", "CAT": "Datasheet", "EXP": "Expense Report"}
+SEND_CACHE = os.path.join(engine.DATA_BASE, "_send_cache")
+SEND_DEFAULT_FOLLOW_DAYS = 3
+SEND_DEFAULT_TEMPLATES = {
+    "whatsapp": "Dear {attn},\n\nPlease find attached our {doc} {number}{for_project}.\n\nKind regards,\n{me}\n{company}",
+    "subject": "{doc} {number}{dash_project} - {company}",
+    "email": "Dear {attn},\n\nPlease find attached our {doc} {number}{for_project}.\nPlease let us know if you have any questions.\n\nKind regards,",
+}
+
+def _send_norm_phone(raw, cc="971"):
+    """'050 123 4567' / '+971 50 123 4567' / '00971501234567' -> '971501234567'."""
+    s = str(raw or "").strip()
+    d = re.sub(r"\D", "", s)
+    if not d:
+        return ""
+    if s.startswith("+"):
+        return d
+    if d.startswith("00"):
+        return d[2:]
+    if d.startswith("0"):
+        return cc + d[1:]
+    if len(d) <= 9:
+        return cc + d
+    return d
+
+def _send_split(raw, kind):
+    """A client field can hold several numbers/addresses ('050.., 055..')."""
+    parts = re.split(r"[,;/\n]+| or ", str(raw or ""))
+    out = []
+    for p in parts:
+        p = p.strip()
+        if kind == "email":
+            m = re.search(r"[\w.+'-]+@[\w-]+(\.[\w-]+)+", p)
+            if m:
+                out.append(m.group(0))
+        elif len(re.sub(r"\D", "", p)) >= 7:
+            out.append(p)
+    return out
+
+def _send_doc(rel, need="view"):
+    folder, path = resolve_rel(rel, need=need)
+    if not path:
+        return None, None, None, (jsonify({"ok": False, "error": _missing_msg(rel)}), 404)
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    pdf = path if path.lower().endswith(".pdf") else os.path.splitext(path)[0] + ".pdf"
+    return folder, path, rec, (None if os.path.isfile(pdf) else
+                               (jsonify({"ok": False, "error": "This document has no PDF yet. Generate it first."}), 400))
+
+def _send_contacts(company):
+    """Primary contact from the client record, then the extra contacts saved
+    from the Send menu (client record "send_contacts")."""
+    c = _client_lookup()(company) or {}
+    out = []
+    phones, emails = _send_split(c.get("phone"), "phone"), _send_split(c.get("email"), "email")
+    if phones or emails:
+        out.append({"name": (c.get("attn") or "").strip(), "phone": phones[0] if phones else "",
+                    "email": emails[0] if emails else "", "primary": True})
+        for p in phones[1:]:
+            out.append({"name": (c.get("attn") or "").strip(), "phone": p, "email": ""})
+        for e in emails[1:]:
+            out.append({"name": (c.get("attn") or "").strip(), "phone": "", "email": e})
+    for x in c.get("send_contacts") or []:
+        if isinstance(x, dict) and (x.get("phone") or x.get("email") or x.get("wechat")):
+            out.append({"name": x.get("name", ""), "phone": x.get("phone", ""), "email": x.get("email", ""),
+                        "wechat": x.get("wechat", ""), "saved": True})
+    return c, out
+
+def _send_fill(tpl, ctx):
+    try:
+        return tpl.format(**ctx)
+    except Exception:
+        return tpl
+
+def _send_ctx(path, rec, attn=""):
+    sc = engine.read_sidecar(path) or {}
+    t = (rec.get("type") or "").upper()
+    brand = (rec.get("brand") or current_brand()).upper()
+    project = (sc.get("project") or rec.get("project_label") or "").strip()
+    project = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", project)).strip()
+    num = str(rec.get("number") or "").lstrip("0") or str(rec.get("number") or "")
+    if int(rec.get("rev") or 0):
+        num += f" R{int(rec['rev'])}"
+    u = accounts.find_user(session.get("user", "")) or {}
+    me = ((u.get("settings") or {}).get("full_name") or session.get("user") or "").strip()
+    attn = (attn or sc.get("customer_attn") or "Sir/Madam").strip()
+    return {"doc": SEND_DOC_NAMES.get(t, "document"), "number": num, "project": project.title() if project.isupper() else project,
+            "for_project": (" for " + (project.title() if project.isupper() else project)) if project else "",
+            "dash_project": (" - " + (project.title() if project.isupper() else project)) if project else "",
+            "company": engine.BRANDS.get(brand, brand.title()), "me": me, "attn": attn,
+            "client": rec.get("company_label") or ""}
+
+def _send_attachment(path, rec, ctx):
+    """Copy the PDF to a friendly name ('Quotation 30405 - Office.pdf') in a
+    temp folder, so the client sees a clean file name. Old copies are
+    cleared after 3 days."""
+    pdf = path if path.lower().endswith(".pdf") else os.path.splitext(path)[0] + ".pdf"
+    try:
+        now = time.time()
+        for d in glob.glob(os.path.join(SEND_CACHE, "*")):
+            if now - os.path.getmtime(d) > 3 * 86400:
+                shutil.rmtree(d, ignore_errors=True)
+    except Exception:
+        pass
+    name = f"{ctx['doc']} {ctx['number']}" + (f" - {ctx['project']}" if ctx.get("project") else "")
+    name = re.sub(r'[\\/:*?"<>|]+', " ", name).strip()[:120] or "document"
+    d = os.path.join(SEND_CACHE, uuid.uuid4().hex[:10])
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, name + ".pdf")
+    shutil.copyfile(pdf, out)
+    return out
+
+def _send_log(folder, path, entry):
+    meta = _read_doc_meta(path)
+    meta.setdefault("sends", []).append(entry)
+    meta["sends"] = meta["sends"][-50:]
+    rec = engine.parse_filename(os.path.basename(path)) or {}
+    if (rec.get("type") or "").upper() == "QTN2" and not (meta.get("follow_up") or {}).get("off"):
+        days = int(load_cfg().get("send_follow_days") or SEND_DEFAULT_FOLLOW_DAYS)
+        meta["follow_up"] = {"date": (datetime.date.today() + datetime.timedelta(days=days)).isoformat(),
+                             "by": session.get("user", ""), "auto": True}
+    _write_doc_meta(path, meta)
+    parts = os.path.normpath(folder).split(os.sep)
+    if len(parts) >= 2:
+        threading.Thread(target=_upload_doc_meta, args=(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}"),
+                         daemon=True).start()
+    return meta
+
+def _clipboard_set_file(path):
+    """Put a file on the Windows clipboard the way Explorer's Copy does, so
+    Ctrl+V in WhatsApp pastes it as an attachment."""
+    import struct
+    import win32clipboard
+    files = (os.path.abspath(path) + "\0\0").encode("utf-16-le")
+    data = struct.pack("IiiII", 20, 0, 0, 0, 1) + files
+    win32clipboard.OpenClipboard()
+    try:
+        win32clipboard.EmptyClipboard()
+        win32clipboard.SetClipboardData(win32clipboard.CF_HDROP, data)
+        fmt = win32clipboard.RegisterClipboardFormat("Preferred DropEffect")
+        win32clipboard.SetClipboardData(fmt, struct.pack("I", 1))
+    finally:
+        win32clipboard.CloseClipboard()
+
+def _open_wechat():
+    """Bring WeChat (Weixin) for Windows to the front. -> True if started."""
+    if not sys.platform.startswith("win"):
+        return False
+    cands = []
+    try:
+        import winreg
+        for key in (r"Software\Tencent\WeChat", r"Software\Tencent\Weixin"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+                    d = winreg.QueryValueEx(k, "InstallPath")[0]
+                    cands += [os.path.join(d, "Weixin.exe"), os.path.join(d, "WeChat.exe")]
+            except OSError:
+                pass
+    except Exception:
+        pass
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+        cands += [os.path.join(base, "Tencent", "Weixin", "Weixin.exe"), os.path.join(base, "Tencent", "WeChat", "WeChat.exe")]
+    for exe in cands:
+        if os.path.isfile(exe):
+            try:
+                subprocess.Popen([exe])
+                return True
+            except Exception:
+                pass
+    try:
+        os.startfile("weixin://")
+        return True
+    except Exception:
+        return False
+
+def _outlook_classic_draft(to, cc, subject, body, attachment):
+    """Classic Outlook through COM. Raises if Classic Outlook isn't there
+    (e.g. only New Outlook is installed)."""
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()
+    try:
+        ol = win32com.client.Dispatch("Outlook.Application")
+        mail = ol.CreateItem(0)
+        mail.To = to
+        if cc:
+            mail.CC = cc
+        mail.Subject = subject
+        mail.Attachments.Add(attachment)
+        mail.Display(False)          # Outlook adds the default signature here
+        sig = mail.HTMLBody or ""
+        html_body = "<div style=\"font-family:Calibri,Arial,sans-serif;font-size:11pt\">" + \
+            "<br>".join(escape_html(l) for l in body.split("\n")) + "</div>"
+        m = re.search(r"<body[^>]*>", sig, re.I)
+        mail.HTMLBody = (sig[:m.end()] + html_body + sig[m.end():]) if m else (html_body + sig)
+        try:
+            mail.GetInspector.Activate()
+        except Exception:
+            pass
+    finally:
+        pythoncom.CoUninitialize()
+
+def escape_html(s):
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;"))
+
+def _eml_draft(to, cc, subject, body, attachment):
+    """New Outlook / any mail app: a draft .eml (X-Unsent: 1 opens it as a
+    message ready to send, not as a received mail)."""
+    from email.message import EmailMessage
+    msg = EmailMessage()
+    msg["To"] = to
+    if cc:
+        msg["Cc"] = cc
+    msg["Subject"] = subject
+    msg["X-Unsent"] = "1"
+    msg.set_content(body)
+    with open(attachment, "rb") as f:
+        msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename=os.path.basename(attachment))
+    out = os.path.splitext(attachment)[0] + ".eml"
+    with open(out, "wb") as f:
+        f.write(bytes(msg))
+    _open_native(out)
+    return out
+
+def _open_native(target):
+    if sys.platform.startswith("win"):
+        os.startfile(target)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", target])
+    else:
+        subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+@app.get("/api/send-info")
+def api_send_info():
+    """Contacts, ready messages and the send history for one document."""
+    rel = request.args.get("rel", "")
+    folder, path, rec, err = _send_doc(rel)
+    if not path:
+        return err
+    client, contacts = _send_contacts(rec.get("company_label") or "")
+    ctx = _send_ctx(path, rec, (contacts[0]["name"] if contacts else "") or client.get("attn", ""))
+    cfg = load_cfg()
+    tpl = dict(SEND_DEFAULT_TEMPLATES, **(cfg.get("send_templates") or {}))
+    meta = _read_doc_meta(path)
+    return jsonify({"ok": True, "has_pdf": err is None, "type": (rec.get("type") or "").upper(),
+                    "doc": ctx["doc"], "number": ctx["number"], "client": rec.get("company_label") or "",
+                    "client_found": bool(client), "project": ctx["project"],
+                    "contacts": contacts, "file_name": f"{ctx['doc']} {ctx['number']}" + (f" - {ctx['project']}" if ctx['project'] else "") + ".pdf",
+                    "whatsapp_text": _send_fill(tpl["whatsapp"], ctx), "subject": _send_fill(tpl["subject"], ctx),
+                    "email_text": _send_fill(tpl["email"], ctx),
+                    "sends": list(reversed(meta.get("sends") or [])), "follow_up": meta.get("follow_up"),
+                    "email_app": cfg.get("send_email_app") or "auto",
+                    "follow_days": int(cfg.get("send_follow_days") or SEND_DEFAULT_FOLLOW_DAYS)})
+
+@app.post("/api/send-doc")
+def api_send_doc():
+    """{rel, via: whatsapp|email, name, phone | to, cc, subject, text, save_contact}"""
+    data = request.json or {}
+    folder, path, rec, err = _send_doc(data.get("rel", ""))
+    if err:
+        return err
+    via = (data.get("via") or "").lower()
+    if via not in ("whatsapp", "email", "wechat"):
+        return jsonify({"ok": False, "error": "Pick WhatsApp, WeChat or email."}), 400
+    company = rec.get("company_label") or ""
+    name = (data.get("name") or "").strip()[:80]
+    ctx = _send_ctx(path, rec, name)
+    text = (data.get("text") or "").strip()
+    entry = {"via": via, "to_name": name, "by": session.get("user", ""), "at": datetime.datetime.now().isoformat(timespec="seconds"),
+             "file": f"{ctx['doc']} {ctx['number']}.pdf"}
+    try:
+        att = _send_attachment(path, rec, ctx)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Could not prepare the PDF: {e}"}), 500
+    how = ""
+    if via == "whatsapp":
+        phone = _send_norm_phone(data.get("phone"), str(load_cfg().get("send_country_code") or "971"))
+        if len(phone) < 8:
+            return jsonify({"ok": False, "error": "Enter the client's mobile number."}), 400
+        entry["to"] = "+" + phone
+        clip = True
+        try:
+            _clipboard_set_file(att)
+        except Exception:
+            clip = False
+        from urllib.parse import quote
+        q = f"phone={phone}" + (f"&text={quote(text)}" if text else "")
+        try:
+            if not sys.platform.startswith("win"):
+                raise OSError("not Windows")
+            os.startfile("whatsapp://send?" + q)
+            how = "desktop"
+        except Exception:
+            import webbrowser
+            webbrowser.open("https://web.whatsapp.com/send?" + q)
+            how = "web"
+            try:
+                if sys.platform.startswith("win"):
+                    subprocess.Popen(["explorer", "/select,", att])
+            except Exception:
+                pass
+        entry["how"] = how
+        result = {"clipboard": clip, "how": how}
+    elif via == "wechat":
+        # WeChat for Windows has no link that opens a given chat, so the PDF
+        # goes on the clipboard and WeChat comes to the front; the user
+        # picks the chat and presses Ctrl+V.
+        entry["to"] = (data.get("wechat") or "").strip()[:80]
+        clip = True
+        try:
+            _clipboard_set_file(att)
+        except Exception:
+            clip = False
+        opened = _open_wechat()
+        if not opened:
+            try:
+                if sys.platform.startswith("win"):
+                    subprocess.Popen(["explorer", "/select,", att])
+            except Exception:
+                pass
+        how = "desktop" if opened else "none"
+        entry["how"] = how
+        result = {"clipboard": clip, "how": how}
+    else:
+        to = ", ".join(_send_split(data.get("to"), "email"))
+        cc = ", ".join(_send_split(data.get("cc"), "email"))
+        if not to:
+            return jsonify({"ok": False, "error": "Enter the client's email address."}), 400
+        subject = (data.get("subject") or _send_fill(SEND_DEFAULT_TEMPLATES["subject"], ctx)).strip()
+        entry.update({"to": to, "cc": cc, "subject": subject[:200]})
+        app_pref = load_cfg().get("send_email_app") or "auto"
+        try:
+            if app_pref == "eml" or not sys.platform.startswith("win"):
+                raise RuntimeError("eml chosen")
+            _outlook_classic_draft(to, cc, subject, text, att)
+            how = "outlook"
+        except Exception:
+            if app_pref == "outlook":
+                return jsonify({"ok": False, "error": "Classic Outlook didn't answer. Open Outlook (not the New Outlook) and try again, or switch Settings > Sending to Automatic."}), 500
+            try:
+                _eml_draft(to, cc, subject, text, att)
+                how = "eml"
+            except Exception as e:
+                return jsonify({"ok": False, "error": f"Could not open an email draft: {e}"}), 500
+        entry["how"] = how
+        result = {"how": how}
+    # remember a new contact on the client record when asked
+    if data.get("save_contact") and company:
+        try:
+            clients = load_clients()
+            k = re.sub(r"\s+", " ", company).strip().lower()
+            c2 = next((x for x in clients if re.sub(r"\s+", " ", (x.get("name") or "")).strip().lower() == k), None)
+            if c2 is None:
+                c2 = next((x for x in clients if price_match.same_company(x.get("name") or "", company)), None)
+            if c2 is not None:
+                lst = [x for x in (c2.get("send_contacts") or []) if isinstance(x, dict)]
+                new = {"name": name, "phone": (data.get("phone") or "").strip() if via == "whatsapp" else "",
+                       "email": entry.get("to", "") if via == "email" else "",
+                       "wechat": entry.get("to", "") if via == "wechat" else ""}
+                if not any(new[f] and x.get(f) == new[f] for x in lst for f in ("phone", "email", "wechat")):
+                    lst.append(new)
+                    c2["send_contacts"] = lst[-20:]
+                    save_clients(current_brand(), clients)
+        except Exception:
+            traceback.print_exc()
+    meta = _send_log(folder, path, entry)
+    try:
+        audit.log("doc_sent", session.get("user", ""), doc=f"{ctx['doc']} {ctx['number']}", client=company, via=via, to=entry.get("to", ""))
+    except Exception:
+        pass
+    result.update({"ok": True, "entry": entry, "follow_up": meta.get("follow_up"), "how": how})
+    return jsonify(result)
+
+@app.post("/api/send-undo")
+def api_send_undo():
+    """Remove the newest send entry (the user closed the draft without sending)."""
+    data = request.json or {}
+    folder, path = resolve_rel(data.get("rel", ""), need="view")
+    if not path:
+        return jsonify({"ok": False, "error": _missing_msg(data.get("rel", ""))}), 404
+    meta = _read_doc_meta(path)
+    sends = meta.get("sends") or []
+    if not sends:
+        return jsonify({"ok": True})
+    sends.pop()
+    meta["sends"] = sends
+    if not sends and (meta.get("follow_up") or {}).get("auto"):
+        meta.pop("follow_up", None)
+    meta.setdefault("send_undos", []).append({"by": session.get("user", ""), "at": datetime.datetime.now().isoformat(timespec="seconds")})
+    meta["send_undos"] = meta["send_undos"][-20:]
+    _write_doc_meta(path, meta)
+    parts = os.path.normpath(folder).split(os.sep)
+    if len(parts) >= 2:
+        _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
+    return jsonify({"ok": True})
+
+@app.post("/api/doc-followup")
+def api_doc_followup():
+    """{rel, date: 'YYYY-MM-DD' | ''} sets or clears a quotation's follow-up reminder."""
+    data = request.json or {}
+    folder, path = resolve_rel(data.get("rel", ""), need="view")
+    if not path:
+        return jsonify({"ok": False, "error": _missing_msg(data.get("rel", ""))}), 404
+    d = (data.get("date") or "").strip()
+    meta = _read_doc_meta(path)
+    if d:
+        try:
+            datetime.date.fromisoformat(d)
+        except ValueError:
+            return jsonify({"ok": False, "error": "Pick a valid date."}), 400
+        meta["follow_up"] = {"date": d, "by": session.get("user", "")}
+    else:
+        meta["follow_up"] = {"off": True, "by": session.get("user", "")}
+    _write_doc_meta(path, meta)
+    parts = os.path.normpath(folder).split(os.sep)
+    if len(parts) >= 2:
+        _upload_doc_meta(path, f"{parts[-2]}/{parts[-1]}/{os.path.basename(path)}")
+    return jsonify({"ok": True, "follow_up": meta["follow_up"]})
+
+@app.post("/api/send-settings")
+def api_send_settings():
+    """Admin: email app (auto | outlook | eml), follow-up days, country code, message templates."""
+    if session.get("role") != "admin":
+        return jsonify({"ok": False, "error": "Only an admin can change this."}), 403
+    data = request.json or {}
+    cfg = load_cfg()
+    if data.get("email_app") in ("auto", "outlook", "eml"):
+        cfg["send_email_app"] = data["email_app"]
+    if "follow_days" in data:
+        try:
+            cfg["send_follow_days"] = max(1, min(60, int(data["follow_days"])))
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": "Follow-up days must be a number."}), 400
+    if isinstance(data.get("templates"), dict):
+        t = {k: str(v)[:2000] for k, v in data["templates"].items() if k in SEND_DEFAULT_TEMPLATES and str(v).strip()}
+        cfg["send_templates"] = t
+    save_cfg(cfg)
+    return jsonify({"ok": True})
+
+@app.get("/api/send-settings")
+def api_send_settings_get():
+    cfg = load_cfg()
+    return jsonify({"email_app": cfg.get("send_email_app") or "auto",
+                    "follow_days": int(cfg.get("send_follow_days") or SEND_DEFAULT_FOLLOW_DAYS),
+                    "templates": dict(SEND_DEFAULT_TEMPLATES, **(cfg.get("send_templates") or {})),
+                    "defaults": SEND_DEFAULT_TEMPLATES})
+
+@app.get("/api/followups-due")
+def api_followups_due():
+    """Quotations sent to the client whose follow-up date has come and that
+    have no order yet (Home page reminder)."""
+    brand = current_brand()
+    if not doc_access_ok("QTN2", "view", brand):
+        return jsonify({"rows": []})
+    today = datetime.date.today().isoformat()
+    out = []
+    for r in _conversion_rows(brand):
+        if r.get("state") != "quoted" or not r.get("follow_up") or r["follow_up"] > today:
+            continue
+        if session.get("role") != "admin" and (r.get("by") or "").lower() != (session.get("user") or "").lower():
+            continue
+        out.append({k: r.get(k) for k in ("rel", "number", "company", "project", "follow_up", "last_sent")})
+    out.sort(key=lambda x: x["follow_up"])
+    return jsonify({"rows": out})
 
 # ---- Signed DO on a Tax Invoice (Edy, 2026-12-17): attaching the signed
 # Delivery Order is what makes the invoice's quotation count as Completed in

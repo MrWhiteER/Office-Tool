@@ -3023,3 +3023,31 @@ Edy picked option C (mockups in project files `statement/`).
   open in the PDF reader (`/api/statement-open`), "New for this client",
   two-click Delete (`/api/statement-delete`, needs Full on INV), and
   "+ New statement". Tab access follows DO / INV (`allDocsTabDocType`).
+- **Send to client by WhatsApp, WeChat or Outlook** (Edy, 2026-12-18,
+  designs A + C; WeChat added for orders to suppliers). Every All Docs row
+  with a PDF has **Send ▾** (`openSendMenu` → `#sendmenu`): one click on
+  the client's saved contact (client record phone/email, several numbers
+  split on `,;/`) plus extra contacts saved from the menu (client record
+  `send_contacts`, kept by `/api/clients` saves). `GET /api/send-info`
+  gives contacts, ready messages (templates in cfg `send_templates`,
+  defaults `SEND_DEFAULT_TEMPLATES`), history and follow-up.
+  `POST /api/send-doc` copies the PDF to `DATA_BASE/_send_cache/` with a
+  friendly name, then: **WhatsApp** = PDF on the Windows clipboard as a
+  file (CF_HDROP, `_clipboard_set_file`) + `whatsapp://send?phone=&text=`
+  (WhatsApp Desktop), falling back to WhatsApp Web + Explorer /select.
+  Click-to-chat links cannot carry files, hence the clipboard. Phones are
+  normalised to 971 by default (`_send_norm_phone`, cfg
+  `send_country_code`). **WeChat** = clipboard + start WeChat/Weixin.exe
+  (no link opens a given chat). **Email** = Classic Outlook via COM
+  (`_outlook_classic_draft`, draft displayed so the signature is kept),
+  else a draft `.eml` with `X-Unsent: 1` opened by the default mail app
+  (New Outlook has no COM). Settings > **Sending** (admin): email app
+  auto/outlook/eml, follow-up days, ready messages. Each send is logged in
+  the doc's `.meta.json` `sends` (uploaded to R2); `/api/send-undo` drops
+  the newest (Undo on the note bar). Quotations get `follow_up` (sent +
+  N days, `/api/doc-followup` to change/clear). Shown as: row chip
+  Sent Xd ago / Follow up / Not sent (docs from 2026-12-18 on), tracker
+  step "Sent to client" (`_job_steps`, `last_sent` on `_job_index` rows),
+  `#sendpanel` history drawer, All Docs "Sending:" filter chips (Not sent
+  yet / Sent, waiting for reply / Follow-up due), and "Follow-ups due" on
+  Home (`/api/followups-due`).
