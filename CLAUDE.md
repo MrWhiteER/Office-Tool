@@ -3088,3 +3088,48 @@ edits. Documents already damaged this way need their prices typed again
   `loadBrands()` clears the preview cache and re-renders when the brand
   changed; `runPreviewNow()` drops a render whose brand no longer matches
   `BRAND` and queues a new one.
+
+## No data lost on Generate or Edit, every format (2026-12-18)
+
+Edy: "no price, quantity or any other information may ever disappear in
+any format, on generate or on Edit." Every editable format was generated
+with full data in a headless browser, opened with Edit after a page
+reload, saved again and reopened (form data compared field by field, PDF
+text checked for every price/quantity): Quotation, Purchase Order, PO
+Item List, Tax Invoice, Delivery Order, Sample DO, Expense Report,
+Datasheet. What was lost, and the fixes:
+
+- **Tax Invoice / Delivery Order Edit read only the Excel cells.** The DO
+  sheet has no unit column (MTR came back as PCS) and no notes cell read
+  back (Notes vanished), a blank Prev. Delivery came back as 3 from the
+  template, and the separate Attn / PO Box / City / Country boxes were
+  merged into Address. `engine.generate()` now saves the exact form data
+  as a `.json` sidecar next to the xlsx with `_xlsx_sha1`.
+  `app._merge_xlsx_sidecar` (in `/api/doc`) returns the sidecar while the
+  fingerprint matches; if the xlsx was changed since (Excel, sync), the
+  cells win and only notes, the customer boxes (when the block is
+  unchanged) and DO units by row are carried over. Older files with no
+  sidecar open as before. The sidecar uploads/syncs like the PDF types'.
+- **Address lines glued together** on INV/DO ("Mr. LeaUnit 608"):
+  `customerBlockForXlsx` used `textContent`. Now `richPlainLines()` keeps
+  `<br>`/`<div>` breaks. `collectDocData` also sends `customer_attn`,
+  `customer_address_raw`, `customer_po_box`, `customer_city`,
+  `customer_country` for INV/DO, and `populateGenericDocForm` restores them.
+- **A line item with a price/qty but no description was dropped silently**
+  (`items.filter(x=>x.description)`). `collectDocData` keeps any row with
+  content (`itemHasContent`), and `generate()` refuses rows without a
+  description with a message naming the row.
+- **Stale edit data warning (QTN 30770 class)**: PDF-only types save
+  `_pdf_sha1` in the sidecar. If the PDF and its sidecar come from
+  different saves, `/api/doc` sets `stale_warning` and the Edit banner
+  says to check against the PDF before saving. The datasheet re-render
+  refreshes the fingerprint.
+- **Same-size edits never reached other PCs**: the document sync skipped
+  any file with the cloud's size. A same-size cloud copy saved >5 min
+  after the local one is now compared by ETag (MD5) and downloaded when
+  different (`photo_store._cloud_is_newer`); equal content only gets its
+  mtime moved, no download.
+- Expense markdown no longer crashes Generate on an amount like "1,250.50".
+- Not changed: the Delivery Order PDF has no Unit column (it never had;
+  the unit is kept in the data now). Proforma / Payment Receipt / Credit
+  Note have no Edit form, so All Docs only previews them.

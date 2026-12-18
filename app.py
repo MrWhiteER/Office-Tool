@@ -4840,6 +4840,13 @@ def _api_doc_from_pdf(rel, path, meta):
                 resp["rel"] = rel
             return jsonify(resp), 404
         sidecar = dict(sidecar)
+        # Edy, 2026-12-18 (QTN 30770): the PDF had the prices, the edit data
+        # didn't, because an older copy of the edit data had come back from
+        # the cloud. If the saved edit data was not made together with this
+        # PDF, say so on the Edit screen instead of quietly showing it.
+        pdf_sha = sidecar.pop("_pdf_sha1", "")
+        if pdf_sha and pdf_sha != engine.file_sha1(path):
+            sidecar["stale_warning"] = True
         sidecar["original"] = rel
         sidecar["doc_type"] = doc_type
         if doc_type == "QTN2":
@@ -5204,6 +5211,43 @@ def api_alldocs_move():
             errors.append({"rel": rel, "error": str(e)})
     return jsonify({"moved": moved, "errors": errors})
 
+# Edy, 2026-12-18: a Tax Invoice / Delivery Order opened with Edit was read
+# back out of its Excel cells only, and the sheet has no cell for some of
+# what was typed: a DO's units (MTR came back as PCS) and Notes, the
+# separate Attn / PO Box / City / Country boxes, the address's line breaks.
+# Saving again then printed the damaged version. engine.generate() now
+# keeps the exact form data next to the xlsx (sidecar with the xlsx's
+# fingerprint). While the fingerprint matches, Edit gets exactly what was
+# generated. If the xlsx was changed afterwards (opened and saved in Excel,
+# or a sync brought a different copy), the Excel cells win, and only what
+# the sheet can't hold is carried over from the sidecar.
+_SIDECAR_ONLY_KEYS = ("notes", "customer_attn", "customer_address_raw", "customer_po_box",
+                      "customer_city", "customer_country")
+
+def _merge_xlsx_sidecar(xlsx_path, data):
+    side = engine.read_sidecar(xlsx_path)
+    if not side or not side.get("_xlsx_sha1"):
+        return data
+    if side["_xlsx_sha1"] == engine.file_sha1(xlsx_path):
+        out = {k: v for k, v in side.items() if k not in ("replace", "_xlsx_sha1", "original", "imported")}
+        for k in ("original", "imported", "number", "rev", "date"):
+            if k in data:
+                out[k] = data[k]
+        return out
+    out = dict(data)
+    if side.get("customer_block", "") == data.get("customer_block", ""):
+        for k in _SIDECAR_ONLY_KEYS:
+            if k in side:
+                out[k] = side[k]
+    elif side.get("notes"):
+        out["notes"] = side["notes"]
+    # The DO sheet has no unit column: keep each row's unit by position.
+    old_items = side.get("items") or []
+    for i, it in enumerate(out.get("items") or []):
+        if not it.get("unit") and i < len(old_items) and old_items[i].get("unit"):
+            it["unit"] = old_items[i]["unit"]
+    return out
+
 @app.get("/api/doc")
 def api_doc():
     """Load every field of an existing document so it can be fully edited."""
@@ -5225,6 +5269,7 @@ def api_doc():
                 "company": meta["company_label"], "project": meta["project_label"],
                 "date": meta["date"], "original": rel, "imported": False}
         data.update(extra)          # may add area / qtn_number / lpo_number / type (INV's own "Type" field)
+        data = _merge_xlsx_sidecar(path, data)
         data["doc_type"] = meta["type"]   # QTN / INV / DO — kept separate so it can't collide with INV's "type" field
         if meta["type"].upper() == "INV":
             pt = _read_doc_meta(path).get("pay_terms")
@@ -5502,7 +5547,9 @@ def api_generate():
                     cfg = load_cfg()
                     _assign_series_color(cfg, series_label)
                     save_cfg(cfg)
-            engine.save_sidecar(pdf_path, data)
+            # The PDF's fingerprint goes with the form data, so Edit can warn
+            # when the two ever come from different saves (see _api_doc_from_pdf).
+            engine.save_sidecar(pdf_path, dict(data, _pdf_sha1=engine.file_sha1(pdf_path)))
             # Markdown companion — every field in full, plain readable text,
             # no embedded images — so this document's complete content can be
             # read (and edited) in one pass without opening the PDF or
@@ -13288,9 +13335,16 @@ function collectTerms(){
 // PO Box/City/Country fields hold gets composed into one plain-text (no
 // HTML) multi-line block for that cell, company name included since there's
 // no separate slot for it the way QTN2's own template has.
+// A richbox's text with its line breaks kept: Enter makes <div>/<br>, which
+// textContent drops, so "Mr. Lea" + "Unit 608" used to print as
+// "Mr. LeaUnit 608" on the Tax Invoice / Delivery Order (Edy, 2026-12-18).
+function richPlainLines(el){
+  const d=document.createElement('div');
+  d.innerHTML=String((el&&el.innerHTML)||'').replace(/<br\s*\/?>/gi,'\n').replace(/<\/(div|p)>/gi,'\n').replace(/<(div|p)[^>]*>/gi,'\n');
+  return d.textContent.replace(/\u00a0/g,' ').split('\n').map(l=>l.trim()).filter(Boolean).join('\n')}
 function customerBlockForXlsx(){
-  const attn=$('customer_attn').textContent.trim();
-  const addr=$('customer_address').textContent.trim();
+  const attn=richPlainLines($('customer_attn'));
+  const addr=richPlainLines($('customer_address'));
   const pobox=$('customer_pobox').value.trim(),city=$('customer_city').value.trim();
   const country=countryName($('customer-country').value);
   const extra=[pobox?('PO Box '+pobox):'',city,country].filter(Boolean).join(', ');
@@ -18951,8 +19005,17 @@ function showPreviewError(msg){
     .filter(l=>l).join(' ');
   empty.textContent='Preview failed: '+clean}
 
+// A line item counts as filled when any of its own values is (not just the
+// description): a row with a price or quantity but no description used to
+// vanish silently on save. generate() refuses such rows with a message.
+const ITEM_CONTENT_KEYS=['description','qty','price','lpo_qty','prev_delivery','delivered','photo','type'];
+function itemHasContent(x){
+  if(!x)return false;
+  if(ITEM_CONTENT_KEYS.some(k=>String(x[k]??'').replace(/<[^>]*>|&nbsp;/g,'').trim()!==''))return true;
+  return Object.keys(x).some(k=>k.startsWith('il_')&&String(x[k]??'').trim()!=='')}
+function itemDescEmpty(x){return String((x&&x.description)||'').replace(/<[^>]*>|&nbsp;/g,'').trim()===''}
 function collectDocData(){
-  const data={doc_type:TYPE,items:items.filter(x=>x.description),company:companyVal()};
+  const data={doc_type:TYPE,items:items.filter(itemHasContent),company:companyVal()};
   // if(el) guard — found live, via a real console error ("Cannot read
   // properties of null (reading 'classList')") thrown from fieldVal(null)
   // straight out of the global autosave-on-visibilitychange/pagehide
@@ -18966,7 +19029,13 @@ function collectDocData(){
   // it — not a design choice to skip null fields here.
   HEAD[TYPE].forEach(f=>{const el=$('h-'+f[0]);if(el)data[f[0]]=fieldVal(el)});
   if(TYPE!=='DO')Object.assign(data,collectDiscVat());
-  if(isQtnLike())Object.assign(data,collectQtn2Extra());else data.customer_block=customerBlockForXlsx();
+  if(isQtnLike())Object.assign(data,collectQtn2Extra());
+  else{
+    data.customer_block=customerBlockForXlsx();
+    // the separate boxes too, so Edit puts each line back where it was typed
+    data.customer_attn=richText($('customer_attn'));data.customer_address_raw=richText($('customer_address'));
+    data.customer_po_box=$('customer_pobox').value.trim();data.customer_city=$('customer_city').value.trim();
+    data.customer_country=$('customer-country').value}
   if(hasDocNotes())data.notes=$('doc-notes').value.trim();
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
@@ -19005,6 +19074,8 @@ async function generate(){
   const data=invKindForSend({...formData});data.replace=EDITING||'';
   if(!data.company){alert(TYPE==='CAT'?'Enter the product name.':TYPE==='EXP'?'Enter the employee name.':'Enter the company name.');return null}
   if(!data.number){alert('Enter a document number.');return null}
+  const noDesc=(data.items||[]).map((x,i)=>itemDescEmpty(x)?i+1:0).filter(Boolean);
+  if(noDesc.length){alert('Line item '+noDesc.join(', ')+' has no description. Type its description or remove the row, so its price and quantity are not lost.');return null}
   if(TYPE==='CAT'&&!EDITING){
     const existingRel=await catProductNameExists(data.company);
     if(existingRel){
@@ -19373,6 +19444,13 @@ function populateGenericDocForm(doc_type,data){
     TERMS_PAYMENT=(tui.payment&&tui.payment.length)?tui.payment:[{percent:50,label:'Advance'},{percent:50,label:'Upon Delivery'}];
     renderPaymentStages();
     setWarranty(tui.warranty||'5');
+  }else if(data.customer_address_raw!==undefined||data.customer_attn!==undefined){
+    // saved with the separate boxes (Tax Invoices / DOs from 2026-12-18 on)
+    $('customer_attn').innerHTML=data.customer_attn||'';
+    $('customer_address').innerHTML=data.customer_address_raw||'';
+    $('customer_pobox').value=data.customer_po_box||'';
+    $('customer_city').value=data.customer_city||'';
+    setCountryValue('customer',data.customer_country||'');
   }else{
     // customerBlockForXlsx() always composes company first — strip it back
     // off so re-Generating doesn't duplicate it.
@@ -19759,6 +19837,7 @@ async function openDoc(rel){
   fetch('/api/doc-page-count?f='+encodeURIComponent(rel)).then(r=>r.json()).catch(()=>({pages:1}))
     .then(pc=>showPreviewPages(pc.pages||1,null,rel));
   enterDocEditMode(label);
+  if(r.stale_warning)$('editwarnbanner').textContent='⚠️ Check this document against its PDF before saving: the saved edit data is not from the same save as the PDF, so some prices or quantities shown here may be older than what the PDF shows.';
   EDIT_REV=r.imported?null:revInfoFor(rel);
   if(EDIT_REV&&EDIT_REV.rev<EDIT_REV.latest){
     $('editmodaltitle').textContent=label+' — R'+EDIT_REV.rev;
@@ -26359,6 +26438,8 @@ def rerender_all_datasheets(backup=True):
                 render_data = dict(data)
                 render_data["cat_ordering_default_widths"] = widths
                 html_engine.RENDERERS["CAT"](render_data, pdf_path, brand="SOLOLUCE")
+                if "_pdf_sha1" in data:   # the PDF changed on purpose: refresh its fingerprint
+                    engine.save_sidecar(pdf_path, dict(data, _pdf_sha1=engine.file_sha1(pdf_path)))
                 engine.save_markdown(pdf_path, "CAT", data, brand="SOLOLUCE", badge_library=badge_library)
                 if not _backup_doc_to_cloud(pdf_path, None, "SOLOLUCE", "CAT", ""):
                     _queue_pending_cloud_upload(pdf_path, None, "SOLOLUCE", "CAT", "")

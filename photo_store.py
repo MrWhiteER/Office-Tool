@@ -633,6 +633,47 @@ def _local_wins(dest, skip=None):
         return False
 
 
+# Same size is not proof of same content: changing a price from 1,250 to
+# 1,350 on another PC can leave the edit data (and even the PDF) exactly the
+# same size, and the size-only check then kept the old copy here for good,
+# so the next Edit on this PC started from the old prices (Edy, 2026-12-18).
+# A cloud copy saved well after this PC's copy is downloaded even at the
+# same size. Downloads take the cloud's time as their mtime (see
+# sync_down_documents), so a file already in step never matches this; the
+# slack covers the few seconds between writing a file here and its upload.
+CLOUD_NEWER_SLACK_SECONDS = 300
+
+def _cloud_is_newer(dest, obj):
+    """True when the same-size cloud copy is newer AND really different.
+    Content is compared with the object's ETag (the MD5 of a single-part
+    upload, which upload_document's put_object always is), so a file that
+    only looks newer (e.g. uploaded later by a retry) costs no download:
+    its mtime is just moved to the cloud's time."""
+    try:
+        cloud_ts = obj["LastModified"].timestamp()
+        if cloud_ts - os.path.getmtime(dest) <= CLOUD_NEWER_SLACK_SECONDS:
+            return False
+    except Exception:
+        return False
+    etag = str(obj.get("ETag") or "").strip('"').lower()
+    if etag and "-" not in etag:
+        import hashlib
+        h = hashlib.md5()
+        try:
+            with open(dest, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+        except OSError:
+            return True
+        if h.hexdigest() == etag:
+            try:
+                os.utime(dest, (cloud_ts, cloud_ts))
+            except OSError:
+                pass
+            return False
+    return True
+
+
 def upload_document(local_path, key_suffix):
     """
     Best-effort cloud backup of ONE generated document (called from
@@ -749,7 +790,7 @@ def sync_down_documents(local_base_folder, on_progress=None, skip=None):
                     continue
                 seen.add(rest)
                 dest = os.path.join(local_base_folder, *rest.split("/"))
-                if os.path.isfile(dest) and os.path.getsize(dest) == obj["Size"]:
+                if os.path.isfile(dest) and os.path.getsize(dest) == obj["Size"] and not _cloud_is_newer(dest, obj):
                     continue
                 if os.path.isfile(dest) and _local_wins(dest, skip):
                     continue   # local copy is newer and not uploaded yet, see _LOCAL_BUSY

@@ -223,6 +223,19 @@ def previous_for_company(folder, company, doc_type="QTN2", limit=3):
 def sidecar_path(doc_path):
     return os.path.splitext(doc_path)[0] + ".json"
 
+def file_sha1(path):
+    """Fingerprint of a generated file, stored in its sidecar so Edit can
+    tell whether the saved form data still belongs to this exact file."""
+    import hashlib
+    h = hashlib.sha1()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return ""
+    return h.hexdigest()
+
 def save_sidecar(doc_path, data):
     try:
         with open(sidecar_path(doc_path), "w", encoding="utf-8") as f:
@@ -345,7 +358,7 @@ def build_markdown(doc_type, data, brand=None, badge_library=None):
             L.append(f"**Period:** {data['project'].replace('_to_', ' to ')}")
         L.append("")
         rows = data.get("rows") or []
-        total = sum(float(r.get("amount") or 0) for r in rows)
+        total = sum(n for n in (_num(r.get("amount")) for r in rows) if isinstance(n, (int, float)))
         L += ["## Expense Lines", "",
               _md_table(["Date", "Product", "Description", "Payment Method", "Amount"],
                         [[r.get("date", ""), r.get("product", ""), r.get("description", ""),
@@ -2195,6 +2208,14 @@ def generate(doc_type, data, dest_folder, brand=None, make_pdf=True):
     xlsx_path = os.path.join(dest_folder, stem + ".xlsx")
     FILLERS[doc_type](data, xlsx_path, brand=brand)
     result = {"xlsx": xlsx_path}
+    # Edy, 2026-12-18: "no price, quantity or any other information may ever
+    # disappear". Reading a Tax Invoice / Delivery Order back out of its
+    # Excel cells for Edit lost what the sheet has no cell for (a DO's units
+    # and Notes, the separate Attn/PO Box/City/Country boxes, line breaks).
+    # So INV/DO now keep the exact form data as a JSON sidecar too, like the
+    # PDF-only types, stamped with the xlsx's fingerprint: Edit uses it only
+    # while it still belongs to this exact xlsx (see app.api_doc).
+    save_sidecar(xlsx_path, dict(data, _xlsx_sha1=file_sha1(xlsx_path)))
     # Markdown companion (see save_markdown's own docstring) — centralized
     # here so every caller of generate() (the main Build form, and the
     # Quotation-approval/submittal pipeline's own direct DO+INV generation)
