@@ -3016,3 +3016,10 @@ Edy picked option C (mockups in project files `statement/`).
   converted to AED (`_fx_to_aed`) and marked "(converted)". The Income
   tab's ledger (`/api/finance/ledger`) now converts non-AED invoices to AED
   too (original in `total_orig`); it used to add USD/EUR as if AED.
+- **All Docs tabs Samples + Statement of Account** (Edy, same day).
+  Samples = DO rows with `r.sample` (Sample DOs). Statement of Account
+  lists the statements saved with Save PDF (`GET /api/statements`, files
+  in `DATA_BASE/_statements/<BRAND>/`, this PC only, not synced), click to
+  open in the PDF reader (`/api/statement-open`), "New for this client",
+  two-click Delete (`/api/statement-delete`, needs Full on INV), and
+  "+ New statement". Tab access follows DO / INV (`allDocsTabDocType`).

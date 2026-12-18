@@ -9433,6 +9433,8 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <button data-t=PO onclick="setAllDocsType('PO')">Purchase Order</button>
       <button data-t=CAT onclick="setAllDocsType('CAT')">Sololuce Datasheet</button>
       <button data-t=EXP onclick="setAllDocsType('EXP')">Expense Report</button>
+      <button data-t=SAMPLES onclick="setAllDocsType('SAMPLES')">Samples</button>
+      <button data-t=SOA onclick="setAllDocsType('SOA')">Statement of Account</button>
       <button data-t=DRAFTS onclick="setAllDocsType('DRAFTS')">Drafts</button>
     </div>
     <div class=filterbar>
@@ -20071,6 +20073,7 @@ async function loadIndex(){
   const curCo=$('fcompany').value;
   $('fcompany').innerHTML='<option value=all>All companies</option>'+cl.map(c=>'<option'+(c===curCo?' selected':'')+'>'+c+'</option>').join('');
   if(ALLDOCS_TYPE==='DRAFTS'){const dr=await fetch('/api/drafts').then(r=>r.json());ALLDOCS_DRAFTS=dr.drafts||[]}
+  if(ALLDOCS_TYPE==='SOA')await loadAllDocsStatements();
   renderList()}
 
 // ---------------------------------------------------------------- countries (client Country field: flag + searchable picker)
@@ -21789,7 +21792,7 @@ let ALLDOCS_TYPE='all', ALLDOCS_DRAFTS=[];
 async function setAllDocsType(t){
   ALLDOCS_TYPE=t;
   document.querySelectorAll('#alldocstypeseg button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
-  const isDrafts=t==='DRAFTS';
+  const isDrafts=t==='DRAFTS'||t==='SOA';
   ['fcompany','frange','fgroup'].forEach(id=>$(id).classList.toggle('hide',isDrafts));
   // Folder order's own starting point per tab — A-Z for CAT's category
   // folders (a fixed, known set — see allDocsGroupKey's own comment),
@@ -21801,15 +21804,16 @@ async function setAllDocsType(t){
   updateFsortVisibility();
   if(isDrafts){
     $('ffrom').classList.add('hide');$('fto').classList.add('hide');
-    const res=await fetch('/api/drafts').then(r=>r.json());
-    ALLDOCS_DRAFTS=res.drafts||[]}
+    if(t==='SOA')await loadAllDocsStatements();
+    else{const res=await fetch('/api/drafts').then(r=>r.json());
+    ALLDOCS_DRAFTS=res.drafts||[]}}
   renderList()}
 // fsort (date newest/oldest) only means something once rows are actually
 // ordered by date — in A-Z mode they're ordered by name instead (see
 // renderList), so fsort has nothing left to control there and stays
 // hidden rather than sitting visible but silently ignored.
 function updateFsortVisibility(){
-  $('fsort').classList.toggle('hide', ALLDOCS_TYPE==='DRAFTS'||$('fgroup').value==='az')}
+  $('fsort').classList.toggle('hide', ALLDOCS_TYPE==='DRAFTS'||ALLDOCS_TYPE==='SOA'||$('fgroup').value==='az')}
 function onGroupOrderChange(){updateFsortVisibility();renderList()}
 // CAT (Sololuce Datasheet) records group by category/series instead of
 // product name in All Docs — every other doc type keeps grouping by its
@@ -22198,6 +22202,7 @@ async function savePayment(auto){
 
 function renderList(){
   if(ALLDOCS_TYPE==='DRAFTS')return renderDraftRows();
+  if(ALLDOCS_TYPE==='SOA')return renderStatementRows();
   const q=($('search').value||'').toLowerCase(),ft=ALLDOCS_TYPE,fc=$('fcompany').value,
     from=$('ffrom').value,to=$('fto').value,sortDir=$('fsort').value,groupOrder=$('fgroup').value;
   // "Quotation" matches both QTN2 (current) and QTN (legacy Excel) records —
@@ -22206,7 +22211,7 @@ function renderList(){
   // fcompany still filters by the actual company/product field (r.company_label)
   // regardless of type — a separate concern from allDocsGroupKey's grouping/
   // display swap above, so it's untouched here.
-  let rows=INDEX.filter(r=>(ft=='all'||r.type==ft||(ft==='QTN2'&&r.type==='QTN'))&&(fc=='all'||r.company_label==fc)
+  let rows=INDEX.filter(r=>(ft=='all'||r.type==ft||(ft==='QTN2'&&r.type==='QTN')||(ft==='SAMPLES'&&r.type==='DO'&&r.sample))&&(fc=='all'||r.company_label==fc)
     &&(!q||(r.company_label||'').toLowerCase().includes(q)||(r.number||'').includes(q)||(r.project_label||'').toLowerCase().includes(q))
     &&(!from||r.date>=from)&&(!to||r.date<=to));
   if(!rows.length){$('listbox').innerHTML=emptyStateHtml(EMPTY_ICON_DOCS,'No Documents Found','No documents match the selected filters. Try expanding the date range or clearing the search.');return}
@@ -22371,6 +22376,37 @@ function renderDraftRows(){
       '<span class=rowactions><button class=rbtn onclick="event.stopPropagation();deleteDraftFromAllDocs(\''+d.id+'\')" title="Delete draft">Delete</button></span>'+
     '</div>'
   ).join('')+'</div>'}
+// All Docs > Statement of Account (Edy, 2026-12-18): the statements saved
+// with Save PDF (DATA_BASE/_statements/<BRAND>/, this PC only), newest
+// first, plus "+ New statement" which opens the Statement page.
+let ALLDOCS_SOA=[];
+async function loadAllDocsStatements(){
+  const r=await fetch('/api/statements').then(r=>r.json()).catch(()=>({}));
+  ALLDOCS_SOA=r.statements||[]}
+function renderStatementRows(){
+  const q=($('search').value||'').toLowerCase();
+  const rows=ALLDOCS_SOA.filter(x=>!q||(x.client+' '+x.project).toLowerCase().includes(q));
+  const head='<div style="display:flex;justify-content:flex-end;margin:0 0 10px"><button class="btn dark" onclick="view(\'statement\');setStmtTab(\'clients\')">+ New statement</button></div>';
+  if(!rows.length){$('listbox').innerHTML=head+emptyStateHtml(EMPTY_ICON_DOCS,'No Statements Yet','Make one from Statement → Client balances, then Save PDF. Saved statements show up here.');return}
+  $('listbox').innerHTML=head+'<div class=rowgroup>'+rows.map((x,i)=>
+    '<div class=row onclick="openSavedStatement('+i+')" title="Open in your PDF reader">'+
+      '<span class=pill>SOA</span>'+
+      '<span style=flex:1><b>'+escHtml(x.client)+'</b>'+(x.project&&x.project!=='ALL'?' · '+escHtml(x.project):' · All projects')+(x.unpaid?' <span class=muted>(unpaid only)</span>':'')+'</span>'+
+      '<span class=muted style=width:110px>'+escHtml(x.date_display||'')+'</span>'+
+      '<span class=rowactions>'+
+        '<button class=rbtn onclick="event.stopPropagation();openStatementFor(ALLDOCS_SOA['+i+'].client)" title="Make an up-to-date statement for this client">New for this client</button>'+
+        '<button class=rbtn onclick="event.stopPropagation();deleteSavedStatement('+i+',this)" title="Click twice to delete">Delete</button>'+
+      '</span></div>').join('')+'</div>'}
+async function openSavedStatement(i){
+  const x=ALLDOCS_SOA[i];if(!x)return;
+  const r=await fetch('/api/statement-open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({f:x.file})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok)toast(r.error||'Could not open it.')}
+async function deleteSavedStatement(i,btn){
+  const x=ALLDOCS_SOA[i];if(!x)return;
+  if(!btn.dataset.armed){btn.dataset.armed='1';btn.textContent='Sure?';setTimeout(()=>{if(btn.isConnected){delete btn.dataset.armed;btn.textContent='Delete'}},2500);return}
+  const r=await fetch('/api/statement-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({f:x.file})}).then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not delete it.');return}
+  await loadAllDocsStatements();renderList()}
 function resumeDraftFromAllDocs(id){DRAFTS=ALLDOCS_DRAFTS;loadDraft(id)}
 async function deleteDraftFromAllDocs(id){
   const r=await fetch('/api/drafts-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})}).then(r=>r.json());
@@ -22496,8 +22532,11 @@ function applyDocAccessUI(){
     const t=m?m[1]:(oc.includes('launcherGoSololuce')?'CAT':null);
     if(t)b.classList.toggle('noaccess',!canMakeDoc(t))});
   document.querySelectorAll('#alldocstypeseg button').forEach(b=>{
-    const t=b.dataset.t;if(t&&t!=='all'&&t!=='DRAFTS')b.classList.toggle('noaccess',docAccessLevel(t)==='none')});
-  if(typeof ALLDOCS_TYPE!=='undefined'&&ALLDOCS_TYPE!=='all'&&ALLDOCS_TYPE!=='DRAFTS'&&docAccessLevel(ALLDOCS_TYPE)==='none')setAllDocsType('all')}
+    const t=b.dataset.t;if(t&&t!=='all'&&t!=='DRAFTS')b.classList.toggle('noaccess',docAccessLevel(allDocsTabDocType(t))==='none')});
+  if(typeof ALLDOCS_TYPE!=='undefined'&&ALLDOCS_TYPE!=='all'&&ALLDOCS_TYPE!=='DRAFTS'&&docAccessLevel(allDocsTabDocType(ALLDOCS_TYPE))==='none')setAllDocsType('all')}
+// All Docs tabs that aren't a document type of their own follow the
+// access of the type they come from.
+function allDocsTabDocType(t){return t==='SAMPLES'?'DO':t==='SOA'?'INV':t}
 function docAccessFrom(u){
   const m={...(u.doc_access||{})};(u.blocked_doc_types||[]).forEach(t=>{if(!m[t])m[t]='none'});return m}
 // ---- Live permission changes (Edy, 2026-12-05): an admin's change to
@@ -24809,6 +24848,67 @@ def api_statement_of_account():
         except Exception:
             opened = False
     return jsonify({**info, "file": fname, "opened": opened, "url": "/statement-file?f=" + fname})
+
+_SOA_FILE_RE = re.compile(r"^([A-Z]+)_STATEMENT_(.+?)_([^_]+)_(\d{4}-\d{2}-\d{2})(_UNPAID)?\.pdf$")
+
+def _statement_path(fname):
+    fname = os.path.basename(fname or "")
+    if not _SOA_FILE_RE.match(fname):
+        return None
+    path = os.path.join(engine.DATA_BASE, "_statements", current_brand(), fname)
+    return path if os.path.isfile(path) else None
+
+@app.get("/api/statements")
+def api_statements():
+    """All Docs > Statement of Account: the statements saved on this PC."""
+    brand = current_brand()
+    if not doc_access_ok("INV", "view", brand):
+        return jsonify({"ok": False, "statements": []})
+    folder = os.path.join(engine.DATA_BASE, "_statements", brand)
+    out = []
+    if os.path.isdir(folder):
+        for f in os.listdir(folder):
+            m = _SOA_FILE_RE.match(f)
+            if not m:
+                continue
+            p = os.path.join(folder, f)
+            out.append({"file": f, "client": m.group(2).replace("-", " "), "project": m.group(3).replace("-", " "),
+                        "date": m.group(4), "date_display": html_engine._fmt_date(m.group(4)),
+                        "unpaid": bool(m.group(5)), "mtime": os.path.getmtime(p)})
+    out.sort(key=lambda x: -x["mtime"])
+    return jsonify({"ok": True, "statements": out})
+
+@app.post("/api/statement-open")
+def api_statement_open():
+    if not doc_access_ok("INV", "view", current_brand()):
+        return jsonify({"ok": False, "error": "You don't have access to Tax Invoices."}), 403
+    path = _statement_path((request.json or {}).get("f"))
+    if not path:
+        return jsonify({"ok": False, "error": "That statement isn't on this PC anymore."}), 404
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(path)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Could not open it: {e}"}), 500
+    return jsonify({"ok": True})
+
+@app.post("/api/statement-delete")
+def api_statement_delete():
+    if not doc_access_ok("INV", "full", current_brand()):
+        return jsonify({"ok": False, "error": "You can't delete statements."}), 403
+    path = _statement_path((request.json or {}).get("f"))
+    if not path:
+        return jsonify({"ok": False, "error": "That statement isn't on this PC anymore."}), 404
+    try:
+        os.remove(path)
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"Could not delete it (is it open?): {e}"}), 500
+    audit.log("statement_delete", session.get("user", ""), file=os.path.basename(path))
+    return jsonify({"ok": True})
 
 @app.get("/statement-preview")
 def statement_preview():
