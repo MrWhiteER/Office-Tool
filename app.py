@@ -11085,8 +11085,13 @@ function brandIcon(code,kind){
   const c=code.toLowerCase(),logo=BRAND_LOGOS[code],[imgCls,divCls]=ICON_CLS[kind];
   return logo?'<img class="'+imgCls+' b-'+c+'" src="'+logo+'" alt="">':'<div class="'+divCls+' b-'+c+'"></div>'}
 async function loadBrands(){const r=await fetch('/api/brands').then(r=>r.json());
+  const before=BRAND;
   BRAND=r.current;BRAND_LIST=r.brands||[];applyBrandUI();
-  if(LOGGED_IN&&CURRENT_ROLE!=='admin')applyDocAccessUI()}
+  if(LOGGED_IN&&CURRENT_ROLE!=='admin')applyDocAccessUI();
+  // BRAND starts as 'ARTEMIS' until this answers. Anything previewed before
+  // then was drawn in Artemis's format (Edy, 2026-12-18: Sololuce opened
+  // with the Artemis header), so drop it and draw again in the real profile.
+  if(BRAND!==before){pvInvalidateAll();if(!$('v-build').classList.contains('hide')&&!EDIT_MODE)runPreview()}}
 function applyBrandUI(){
   const b=BRAND_LIST.find(x=>x.code===BRAND)||{code:BRAND,label:BRAND};
   $('brandbtnlabel').textContent=b.code;
@@ -18753,6 +18758,7 @@ async function runPreviewNow(){
   if(TYPE==='INV')data.inv_kind=INV_KIND;
   invKindForSend(data);
   data.brand=BRAND;  // render in the profile this window shows, not whatever config.json says right now
+  const sentBrand=BRAND;
   const photoIds=new Set();
   const body=JSON.stringify(pvRefPhotos(data,photoIds));
   const sig=pvHash(body);
@@ -18780,6 +18786,9 @@ async function runPreviewNow(){
   if(mySeq!==PV_SEQ[t])return;  // superseded by a newer request for this tool
   if(pages)pages.classList.remove('pv-loading');
   if(r.superseded)return;
+  // The profile changed while this rendered (e.g. at startup): it is in the
+  // old profile's format, so never show or keep it. Draw it again instead.
+  if(sentBrand!==BRAND){if(TYPE===t)PV_PENDING[t]=true;return}
   if(r.missing_photos&&!r.error)r.error='A photo could not be sent to the preview. Try again.';
   if(!r.error)pvCachePut(t,sig,r);
   if(TYPE!==t){
@@ -22780,7 +22789,9 @@ function docAccessLevel(t){
   return DOC_ACCESS[t]||'full'}
 function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'}
 function bootApp(){
-  loadUnits().then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadBrands();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
+  // The first form and its preview wait for the profile, or they are made
+  // in the default ARTEMIS format before the real profile is known.
+  Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
   loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');

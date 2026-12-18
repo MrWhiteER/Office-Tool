@@ -3076,3 +3076,15 @@ edits. Documents already damaged this way need their prices typed again
   (`initRailAutoClose`), which turns hover expansion off until the pointer
   leaves the rail. A manual pin (dragged open) and the brand popup's
   `.pinned` still keep it open.
+## Fixed: wrong profile's header in the preview on startup (2026-12-18)
+
+- The JS `BRAND` starts as `'ARTEMIS'` and only becomes the real profile when
+  `/api/brands` answers. `bootApp()` ran `setType('QTN2')` (which renders a
+  preview with `data.brand=BRAND`) in parallel with `loadBrands()`, so on
+  Sololuce/ADS/Watt the first preview was often drawn in Artemis's format
+  and stayed on screen. Reproduced headless: old code sent `brand: ARTEMIS`
+  on a SOLOLUCE start.
+- Now `bootApp()` waits for `loadBrands()` before `setType('QTN2')`;
+  `loadBrands()` clears the preview cache and re-renders when the brand
+  changed; `runPreviewNow()` drops a render whose brand no longer matches
+  `BRAND` and queues a new one.
