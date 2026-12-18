@@ -2405,78 +2405,78 @@ PO_TERMS_DEFAULT = {
 }
 
 def render_statement_pdf(data, out_path, brand=None):
-    """Statement of Account for one client project (Edy, 2026-12-18).
-    data keys: customer_name, customer_lines[], project, terms (text),
-    currency, invoices[{number, date (ISO), due (ISO), amount, received,
-    credited, lines[text], state: paid|overdue|due, left (days)}].
-    Plain text everywhere: escaped here (the Jinja env has autoescape off)."""
+    """Client Statement of Account (Edy, 2026-12-18, option C): account
+    summary, every transaction in the period with a running balance, the
+    invoices still to pay and an ageing line. mode "unpaid" leaves out the
+    transaction table and groups the unpaid invoices by project.
+    data = app._soa_build(...) plus customer_name, customer_lines[], project,
+    terms. Plain text everywhere: escaped here (autoescape is off)."""
     from html import escape as _e
     cur = data.get("currency") or "AED"
     style = brand_doc_style(brand)
-    theme = style["theme"]
-    invs, tot_inv, tot_rec, tot_cred, tot_over = [], 0.0, 0.0, 0.0, 0.0
-    n_pay = n_cred = 0
-    over_nums, next_due = [], None
-    for i in data.get("invoices") or []:
-        amount = _f(i.get("amount"))
-        rec = _f(i.get("received"))
-        cred = _f(i.get("credited"))
-        bal = max(0.0, round(amount - rec - cred, 2))
-        tot_inv += amount
-        tot_rec += rec
-        tot_cred += cred
-        n_pay += int(i.get("n_payments") or 0)
-        n_cred += int(i.get("n_credits") or 0)
-        left = i.get("left")
-        if bal <= 0.005:
-            status, color, edge = "Paid in full", "#1f7a54", "#1f7a54"
-        elif left is not None and left < 0:
-            status, color, edge = f"{-left} day{'s' if -left != 1 else ''} overdue", "#c2410c", "#c2410c"
-            tot_over += bal
-            over_nums.append(str(i.get("number")))
+    mode = "unpaid" if data.get("mode") == "unpaid" else "all"
+    start, end = data.get("start") or "", data.get("end") or ""
+    projects = data.get("projects") or []
+    show_proj = not data.get("project") and len(projects) > 1
+    m = lambda v: money(v or 0)
+    lines = []
+    if start:
+        lines.append({"date": _fmt_date(start), "text": "Opening balance", "project": "", "due": "",
+                      "debit": "", "credit": "", "balance": m(data.get("opening")), "cls": "open"})
+    for t in data.get("lines") or []:
+        lines.append({"date": _fmt_date(t.get("date") or ""), "text": _e(t.get("text") or ""),
+                      "project": _e(t.get("project") or ""), "due": _fmt_date(t.get("due") or ""),
+                      "debit": m(t["debit"]) if t.get("debit") else "", "credit": m(t["credit"]) if t.get("credit") else "",
+                      "balance": m(t.get("balance")), "cls": t.get("kind") or ""})
+    unpaid, groups = [], {}
+    for e in data.get("unpaid") or []:
+        late = e.get("late")
+        if late is not None and late > 0:
+            due_txt, late_cls = f"{late} day{'s' if late != 1 else ''} late", "late"
+        elif late == 0:
+            due_txt, late_cls = "Due today", "soon"
+        elif late is not None:
+            due_txt, late_cls = f"in {-late} day{'s' if late != -1 else ''}", "soon" if -late <= 7 else ""
         else:
-            if left == 0:
-                status = "Due today"
-            elif left is not None:
-                status = f"Due in {left} day{'s' if left != 1 else ''}"
-            else:
-                status = "Not yet due"
-            color, edge = "#4b5563", theme.get("primary") or "#33526e"
-            if i.get("due") and (next_due is None or i["due"] < next_due[0]):
-                next_due = (i["due"], bal, str(i.get("number")))
-        invs.append({
-            "number": _e(str(i.get("number") or "")),
-            "date": _fmt_date(i.get("date") or ""), "due": _fmt_date(i.get("due") or "") or "—",
-            "amount": money(amount), "balance": money(bal),
-            "lines": [_e(str(x)) for x in (i.get("lines") or [])],
-            "status": status, "status_color": color, "edge": edge,
-        })
-    balance = max(0.0, round(tot_inv - tot_rec - tot_cred, 2))
-    rec_sub = f"{n_pay} payment{'s' if n_pay != 1 else ''}"
-    if n_cred:
-        rec_sub += f" · {n_cred} credit note{'s' if n_cred != 1 else ''} ({money(tot_cred)})"
+            due_txt, late_cls = "", ""
+        row = {"inv": _e(str(e.get("inv") or "")), "project": _e(e.get("project") or ""),
+               "date": _fmt_date(e.get("date") or ""), "due": _fmt_date(e.get("due") or "") or "—",
+               "due_txt": due_txt, "late_cls": late_cls, "amount": m(e.get("amount")),
+               "paid": m(e.get("paid")), "balance": m(e.get("balance"))}
+        unpaid.append(row)
+        g = groups.setdefault(e.get("project") or "", {"name": _e(e.get("project") or "No project"), "rows": [],
+                                                       "amount": 0.0, "paid": 0.0, "balance": 0.0})
+        g["rows"].append(row)
+        g["amount"] += e.get("amount") or 0
+        g["paid"] += e.get("paid") or 0
+        g["balance"] += e.get("balance") or 0
+    group_list = [{**g, "amount": m(g["amount"]), "paid": m(g["paid"]), "balance": m(g["balance"])}
+                  for _k, g in sorted(groups.items(), key=lambda kv: kv[0].lower())]
+    ag = data.get("ageing") or [0, 0, 0, 0, 0]
+    ageing = [{"label": l, "value": m(v), "cls": c if v > 0.005 else "zero"} for l, v, c in
+              zip(["Not yet due", "1–30 days late", "31–60 days late", "61–90 days late", "Over 90 days"], ag,
+                  ["ok", "late", "late", "late", "late"])]
+    if mode == "unpaid":
+        balance = max(0.0, data.get("balance_due") or 0)
+    else:
+        balance = max(0.0, data.get("closing") or 0)
+    overdue = data.get("overdue") or 0
     context = {
-        "company": company_info(brand),
-        **style,
-        "bank": bank_info(brand),
+        "company": company_info(brand), **style, "bank": bank_info(brand),
         "customer_name": _e(data.get("customer_name") or ""),
         "customer_lines": [_e(x) for x in (data.get("customer_lines") or []) if str(x).strip()],
-        "project": _e(data.get("project") or "All projects"),
-        "date": _fmt_date(data.get("date") or datetime.date.today().isoformat()),
-        "terms": _e(data.get("terms") or ""),
-        "currency": _e(cur),
-        "sum_invoiced": money(tot_inv),
-        "sum_invoiced_sub": f"{len(invs)} tax invoice{'s' if len(invs) != 1 else ''}",
-        "sum_received": money(tot_rec + tot_cred),
-        "sum_received_sub": rec_sub,
-        "overdue_any": tot_over > 0.005,
-        "sum_overdue": money(tot_over),
-        "sum_overdue_sub": ("INV " + ", ".join(_e(n) for n in over_nums[:3]) + (" …" if len(over_nums) > 3 else "")) if over_nums else "",
-        "next_due": _fmt_date(next_due[0]) if next_due else "—",
-        "next_due_sub": f"{money(next_due[1])} · INV {_e(next_due[2])}" if next_due else "Nothing waiting",
-        "invoices": invs,
-        "balance": f"{cur} {money(balance)}",
-        "amount_words": number_to_words(balance, currency=cur),
+        "project": _e(data.get("project") or ("All (%d)" % len(projects) if len(projects) > 1 else (projects[0] if projects else "—"))),
+        "date": _fmt_date(end or datetime.date.today().isoformat()),
+        "period": (f"{_fmt_date(start)} – {_fmt_date(end)}" if start else f"Up to {_fmt_date(end)}"),
+        "terms": _e(data.get("terms") or ""), "currency": _e(cur), "mode": mode, "show_proj": show_proj,
+        "opening": m(data.get("opening")), "has_opening": bool(start),
+        "invoiced": m(data.get("invoiced")), "paid": m(data.get("paid")), "credited": m(data.get("credited")),
+        "has_credit": (data.get("credited") or 0) > 0.005,
+        "overdue": m(overdue), "overdue_any": overdue > 0.005,
+        "lines": lines, "unpaid": unpaid, "groups": group_list, "group_by_project": show_proj,
+        "ageing": ageing, "balance_plain": m(balance), "balance": f"{cur} {m(balance)}",
+        "balance_sub": (f"of which {cur} {m(overdue)} is overdue" if overdue > 0.005 else number_to_words(balance, currency=cur)),
+        "mixed": bool(data.get("mixed")),
     }
     return render_pdf("statement.html", context, out_path)
 

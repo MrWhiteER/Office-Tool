@@ -5853,7 +5853,15 @@ def submission_submittal():
 # ---------------------------------------------------------------- Statement of Account
 @app.get("/api/finance/ledger")
 def api_finance_ledger():
-    return jsonify({"ledger": load_ledger()})
+    # The Income tab adds everything up in AED, so a USD/EUR invoice's
+    # total is converted here (its own amount stays in total_orig).
+    out = []
+    for e in load_ledger():
+        cur = (e.get("currency") or "AED").upper()
+        if cur != "AED":
+            e = {**e, "total_orig": e.get("total"), "total": round(float(e.get("total") or 0) * _fx_to_aed(cur), 2)}
+        out.append(e)
+    return jsonify({"ledger": out})
 
 @app.post("/api/finance/mark-paid")
 def api_finance_mark_paid():
@@ -8041,6 +8049,22 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .pv-jump{animation:pvJump 1.6s ease}
 @keyframes pvJump{0%,40%{box-shadow:0 0 0 3px var(--amber,#e0a030);border-color:var(--amber,#e0a030)}100%{box-shadow:0 0 0 0 transparent}}
 .pvrow{display:flex;gap:14px;align-items:flex-start;justify-content:safe center;width:100%}
+.soactl{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
+.soafld{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+.soafld>span{font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.soafld select,.soafld input{min-width:0}
+.soapages{display:flex;flex-direction:column;align-items:center;gap:14px;margin-top:14px;background:var(--seg-bg);border-radius:10px;padding:16px}
+.soapages:empty{display:none}
+.soapages img{width:100%;max-width:760px;box-shadow:0 6px 18px rgba(0,0,0,.22);background:#fff;border-radius:2px;display:block}
+.soapages.busy img{opacity:.55;transition:opacity .15s}
+table.soatbl{width:100%;border-collapse:collapse;font-size:13px}
+table.soatbl th{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);text-align:left;padding:8px 10px;font-weight:700}
+table.soatbl td{padding:10px;border-top:1px solid var(--line)}
+table.soatbl tbody tr{cursor:pointer}
+table.soatbl tbody tr:hover td{background:var(--tint)}
+table.soatbl tr.sel td{background:var(--tint)}
+table.soatbl .r,table.soatbl th.r{text-align:right;font-variant-numeric:tabular-nums}
+#soa-card{scroll-margin-top:70px}
 .pvpage{box-shadow:0 6px 18px rgba(0,0,0,.28);background:#fff;display:block;border-radius:2px;-webkit-user-drag:none;user-select:none;flex-shrink:0;min-width:0}
 .pvtool.hide{display:none}
 .previewpane img.pvimg{max-width:100%;height:auto;box-shadow:0 8px 24px rgba(0,0,0,.35);background:#fff;margin:0 auto;display:block;-webkit-user-drag:none;user-select:none}
@@ -9664,11 +9688,32 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <div class=muted style="font-size:12px;margin-top:8px">Counts every Quotation made in the app (latest revision only), before VAT. A Quotation counts as LPO Received when it's marked Ordered in All Docs (Order ▾) or its status is Approved. It counts as Invoiced when a Tax Invoice has its number in "Order Number", and as Completed once that invoice has its signed DO attached (All Docs, Signed DO on the invoice). Completed counts the invoiced amount. Paid counts what the client has paid on those invoices (Payment Receipts, or the invoice's payment status in All Docs). Old Excel quotations aren't counted, because they don't record who made them.</div>
   </div>
   <div id=v-statement class=hide style="padding:20px;max-width:1100px;margin:0 auto">
-    <div style="display:flex;justify-content:flex-end;margin:0 0 10px">
+    <div style="display:flex;align-items:center;gap:12px;margin:0 0 12px">
+      <div class=seg id=stmt-tabs><button type=button data-t=clients class=on onclick="setStmtTab('clients')">Client balances</button><button type=button data-t=income onclick="setStmtTab('income')">Income</button></div>
+      <div style="flex:1"></div>
       <button type=button class=btn id=stmt-reveal-btn onclick=toggleStatementReveal() title="Figures stay blurred until you reveal them, and blur again the moment you look away">
         <span id=stmt-reveal-icon></span><span id=stmt-reveal-label>Show numbers</span>
       </button>
     </div>
+    <div id=stmt-clients>
+      <div class=card><div class=ch>Client balances</div><div class=cb>
+        <p class=muted style="font-size:11.5px;margin:0 0 10px">What each client owes on Tax Invoices made in the app, after Payment Receipts, Credit Notes and payments marked by hand. Click a client to see their Statement of Account.</p>
+        <div id=soa-balances><p class=muted style="font-size:12.5px">Loading…</p></div>
+      </div></div>
+      <div class=card id=soa-card><div class=ch>Statement of Account</div><div class=cb>
+        <div class=soactl>
+          <label class=soafld style="flex:1.6;min-width:200px"><span>Client</span><select id=soa-client onchange="soaPickClient(this.value)"></select></label>
+          <label class=soafld style="flex:1;min-width:140px"><span>Project</span><select id=soa-project onchange="soaSet('project',this.value)"></select></label>
+          <label class=soafld><span>From</span><input type=date id=soa-start onchange="soaSet('start',this.value)"></label>
+          <label class=soafld><span>To</span><input type=date id=soa-end onchange="soaSet('end',this.value)"></label>
+          <div class=soafld><span>Show</span><div class=seg id=soa-mode><button type=button data-m=all class=on onclick="soaSet('mode','all')">Everything</button><button type=button data-m=unpaid onclick="soaSet('mode','unpaid')">Unpaid only</button></div></div>
+          <button type=button class="btn dark" id=soa-save onclick=soaSave() style="align-self:flex-end">Save PDF</button>
+        </div>
+        <p class=muted id=soa-info style="font-size:11.5px;margin:8px 0 0">Pick a client to see their statement. Leave From empty for the whole history.</p>
+        <div id=soa-pages class=soapages></div>
+      </div></div>
+    </div>
+    <div id=stmt-income class=hide>
     <div class=kpirow>
       <div class=kpitile><div class=kpilabel>Total Invoiced</div><div class="kpivalue stmt-amt" id=kpi-invoiced>AED 0</div></div>
       <div class=kpitile><div class=kpilabel>Total Collected</div><div class="kpivalue stmt-amt" id=kpi-collected style="color:var(--success)">AED 0</div></div>
@@ -9679,6 +9724,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <div class=card><div class=ch>Outstanding Client Payments</div><div class=cb>
       <div id=statement-companies></div>
     </div></div>
+    </div>
   </div>
 
   <!-- SOLOLUCE FULL CATALOG BUILDER -->
@@ -11451,7 +11497,7 @@ function view(v){
   // open to print right now (EDITING) vs. an unsaved in-progress draft.
   $('bar-print-btn').style.display=isDoc?'':'none';
   DOC_VIEW_LIST.forEach(dv=>$('n-'+dv).classList.toggle('on',v===dv));
-  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement')loadStatement();if(v=='conversion'){$('title').textContent='Sales Performance';loadConversion()}if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
+  if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement'){loadStatement();if(STMT_TAB==='clients')loadClientBalances()}if(v=='conversion'){$('title').textContent='Sales Performance';loadConversion()}if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
 // The one way to open a document screen — every rail button and Menu tile
 // goes through here. Only resets the form when actually switching type, so
 // clicking the nav item you're already on never wipes work in progress
@@ -20098,6 +20144,7 @@ function clientCardHtml(c){
     (meta?'<div class=clientmeta>'+escHtml(meta)+'</div>':'')+
     '<div class=clientactions onclick="event.stopPropagation()">'+
       '<button class=btn onclick="useClientInBuild(\''+c.id+'\')">Use in Build</button>'+
+      '<button class=btn onclick="openStatementFor((CLIENT_RECORDS.find(x=>x.id===\''+c.id+'\')||{}).name)">Statement</button>'+
       '<button class=btn onclick="exportClient(\''+c.id+'\')">Export</button>'+
       '<button class=btn onclick="deleteClient(\''+c.id+'\',this)">Delete</button>'+
     '</div></div>'}
@@ -21025,7 +21072,7 @@ function renderStatementCompanies(){
       '<div class=companyinvoices id="'+cid+'">'+
         d.items.sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(e=>
           '<div class=invoicerow>'+
-            '<span class=muted>INV '+escHtml(e.number||'')+' · '+escHtml(e.date||'')+' · '+moneySpan(e.total)+'</span>'+
+            '<span class=muted>INV '+escHtml(e.number||'')+' · '+escHtml(e.date||'')+' · '+moneySpan(e.total)+(e.total_orig!=null?' <span class=stmt-amt>('+escHtml(e.currency||'')+' '+Math.round(e.total_orig).toLocaleString()+')</span>':'')+'</span>'+
             '<button class="paytogglebtn '+(e.paid?'paid':'unpaid')+'" onclick="event.stopPropagation();toggleInvoicePaid(\''+escHtml(e.rel).replace(/'/g,"\\'")+'\')">'+(e.paid?'✓ Paid':'Mark Paid')+'</button>'+
           '</div>').join('')+
       '</div>'+
@@ -21242,8 +21289,8 @@ function openRowGenMenu(rel,docType,ev){
   $('qtngen-list').innerHTML=(form?'<div class=muted style="font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:8px 12px 2px">OPENS FILLED IN · EDIT, THEN GENERATE</div>':'')+
     opts.map(([kind,label])=>{
       if(kind==='SOA'){const rec=INDEX.find(x=>x.rel===rel)||{};
-        label='Statement of Account'+(rec.project_label?' · '+escHtml(rec.project_label):'');
-        return '<div class=cpitem style="cursor:pointer;border-top:1px solid var(--line)" onclick="selectRowGenKind(\'SOA\')" title="Every Tax Invoice for this client project, with payments, due dates and the balance"><span class=cpname style="font-weight:700;color:var(--amber2)">'+label+'</span></div>'}
+        label='Statement of Account'+(rec.company_label?' · '+escHtml(rec.company_label):'');
+        return '<div class=cpitem style="cursor:pointer;border-top:1px solid var(--line)" onclick="selectRowGenKind(\'SOA\')" title="Every Tax Invoice for this client, with payments, due dates and the balance"><span class=cpname style="font-weight:700;color:var(--amber2)">'+label+'</span></div>'}
       return '<div class=cpitem style="cursor:pointer" onclick="selectRowGenKind(\''+kind+'\')"><span class=cpname>'+label+'</span></div>'}).join('')}
 function closeQtnGenMenu(){$('qtngenmenu').style.display='none'}
 // ---------------------------------------------------------------- Create next → filled-in form (Edy, 2026-12-17)
@@ -21986,15 +22033,103 @@ function openOpenWithMenu(rel,ev){
   showCtxMenu({preventDefault(){},stopPropagation(){},clientX:b.left,clientY:b.bottom+4},
     opts.map((x,i)=>'<div class=cpitem style="cursor:pointer" onclick="closeCtxMenu();openNative(OPENWITH_FILES['+i+'][1])"><span class=cpname>Open with '+x[0]+'</span></div>').join(''))}
 let OPENWITH_FILES=[];
-// Statement of Account for an invoice's client project (Edy, 2026-12-18).
-// The server builds the PDF and opens it in the PC's PDF reader.
-async function makeStatement(rel){
-  toast('Making the Statement of Account…');
-  const r=await fetch('/api/statement-of-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rel})})
+// Client Statement of Account (Edy, 2026-12-18, option C of round 2). The
+// Statement page's "Client balances" tab lists what each client owes; the
+// statement preview below it is the real PDF, rendered to page images
+// (/api/statement-of-account without save, /statement-preview?n=). Save
+// PDF writes it to _statements/<BRAND>/ and opens it in the PDF reader.
+let STMT_TAB='clients',SOA_CLIENTS=[],SOA_SEQ=0,SOA_TIMER=null;
+const SOA={company:'',project:'',start:'',end:'',mode:'all'};
+function soaKey(n){return String(n||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').replace(/\b(llc|l l c|est|co|fze|fzco|trading)\b/g,' ').replace(/\s+/g,' ').trim()}
+function soaFindClient(name){
+  const k=soaKey(name);if(!k)return null;
+  return SOA_CLIENTS.find(c=>c.company===name)||SOA_CLIENTS.find(c=>soaKey(c.company)===k)||
+    SOA_CLIENTS.find(c=>{const ck=soaKey(c.company);return ck&&(ck.startsWith(k+' ')||k.startsWith(ck+' '))})||null}
+function setStmtTab(t){
+  STMT_TAB=t;
+  $('stmt-clients').classList.toggle('hide',t!=='clients');
+  $('stmt-income').classList.toggle('hide',t!=='income');
+  document.querySelectorAll('#stmt-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
+  if(t==='clients')loadClientBalances()}
+async function loadClientBalances(){
+  const r=await fetch('/api/client-balances').then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){$('soa-balances').innerHTML='<p class=muted style="font-size:12.5px">'+escHtml(r.error||'Could not load client balances.')+'</p>';return}
+  SOA_CLIENTS=r.clients||[];
+  renderClientBalances();
+  renderSoaClientSelect();
+  if(SOA.company){const m=soaFindClient(SOA.company);if(m)SOA.company=m.company}
+  if(SOA.company)soaFillProjects()}
+function renderClientBalances(){
+  const box=$('soa-balances');
+  if(!SOA_CLIENTS.length){box.innerHTML='<p class=muted style="font-size:12.5px;padding:6px 0">No Tax Invoices made in the app yet.</p>';return}
+  box.innerHTML='<table class=soatbl><thead><tr><th>Client</th><th class=r>Invoices</th><th class=r>Unpaid</th><th class=r>Overdue</th><th class=r>Overdue amount</th><th class=r>They owe</th><th></th></tr></thead><tbody>'+
+    SOA_CLIENTS.map((c,i)=>'<tr class="'+(c.company===SOA.company?'sel':'')+'" onclick="soaPickClient(SOA_CLIENTS['+i+'].company)">'+
+      '<td><b>'+escHtml(c.company)+'</b>'+(c.projects.length?'<div class=muted style="font-size:11px">'+c.projects.length+' project'+(c.projects.length===1?'':'s')+'</div>':'')+'</td>'+
+      '<td class=r>'+c.invoices+'</td><td class=r>'+c.open+'</td>'+
+      '<td class=r style="'+(c.overdue_count?'color:var(--danger);font-weight:700':'')+'">'+c.overdue_count+'</td>'+
+      '<td class=r style="'+(c.overdue>0?'color:var(--danger);font-weight:700':'')+'">'+moneySpan(c.overdue)+'</td>'+
+      '<td class=r style="font-weight:700">'+moneySpan(c.owed)+'</td>'+
+      '<td class=r><button type=button class=btn onclick="event.stopPropagation();soaPickClient(SOA_CLIENTS['+i+'].company)">Statement</button></td></tr>').join('')+
+    '</tbody></table>'}
+function renderSoaClientSelect(){
+  const sel=$('soa-client');
+  sel.innerHTML='<option value="">Pick a client…</option>'+SOA_CLIENTS.map(c=>'<option>'+escHtml(c.company)+'</option>').join('');
+  sel.value=SOA.company}
+function soaFillProjects(){
+  const c=SOA_CLIENTS.find(x=>x.company===SOA.company);
+  const ps=c?c.projects:[];
+  if(SOA.project&&!ps.some(p=>p.toLowerCase()===SOA.project.toLowerCase()))SOA.project='';
+  $('soa-project').innerHTML='<option value="">All projects'+(ps.length>1?' ('+ps.length+')':'')+'</option>'+ps.map(p=>'<option>'+escHtml(p)+'</option>').join('');
+  const m=ps.find(p=>p.toLowerCase()===SOA.project.toLowerCase());
+  $('soa-project').value=m||'';SOA.project=m||''}
+function soaPickClient(company){
+  SOA.company=company||'';SOA.project='';
+  $('soa-client').value=SOA.company;
+  soaFillProjects();renderClientBalances();
+  if(SOA.company){soaPreview();$('soa-card').scrollIntoView({behavior:'smooth',block:'start'})}
+  else{$('soa-pages').innerHTML='';$('soa-info').textContent='Pick a client to see their statement.'}}
+function soaSet(k,v){
+  SOA[k]=v;
+  if(k==='mode')document.querySelectorAll('#soa-mode button').forEach(b=>b.classList.toggle('on',b.dataset.m===v));
+  clearTimeout(SOA_TIMER);SOA_TIMER=setTimeout(soaPreview,250)}
+async function soaPreview(){
+  if(!SOA.company)return;
+  const seq=++SOA_SEQ;
+  $('soa-pages').classList.add('busy');
+  $('soa-info').textContent='Making the statement…';
+  const r=await fetch('/api/statement-of-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...SOA})})
     .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
-  if(!r.ok){toast(r.error||'Could not make the statement.');return}
-  if(!r.opened){toast('Statement saved as '+r.file+', but it could not be opened here.');return}
-  toast('Statement of Account ready: '+r.invoices+' invoice'+(r.invoices===1?'':'s')+(r.mixed_currency?' (mixed currencies shown in AED)':''))}
+  if(seq!==SOA_SEQ)return;
+  $('soa-pages').classList.remove('busy');
+  if(!r.ok){$('soa-pages').innerHTML='';$('soa-info').textContent=r.error||'Could not make the statement.';return}
+  $('soa-info').textContent=r.invoices+' tax invoice'+(r.invoices===1?'':'s')+' · balance due '+r.currency+' '+Number(r.balance_due||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})+
+    (r.mixed_currency?' · mixed currencies shown in AED':'')+'. This is the PDF the client gets.';
+  let h='';for(let n=1;n<=r.pages;n++)h+='<img alt="Page '+n+'" src="/statement-preview?n='+n+'&t='+r.stamp+'">';
+  $('soa-pages').innerHTML=h}
+async function soaSave(){
+  if(!SOA.company){toast('Pick a client first.');return}
+  const btn=$('soa-save');btn.disabled=true;
+  try{
+    const r=await fetch('/api/statement-of-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...SOA,save:true})})
+      .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+    if(!r.ok){toast(r.error||'Could not save the statement.');return}
+    toast(r.opened?'Statement saved and opened: '+r.file:'Statement saved as '+r.file+', but it could not be opened here.')
+  }finally{btn.disabled=false}}
+function openStatementFor(company,project){
+  if(!company){toast('This client has no name.');return}
+  SOA.company=company;SOA.project=project||'';
+  view('statement');STMT_TAB='clients';
+  $('stmt-clients').classList.remove('hide');$('stmt-income').classList.add('hide');
+  document.querySelectorAll('#stmt-tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t==='clients'));
+  loadClientBalances().then(()=>{
+    const m=soaFindClient(company);
+    if(!m){
+      $('soa-pages').innerHTML='';$('soa-info').textContent='No Tax Invoices made in the app for '+company+' yet.';return}
+    SOA.company=m.company;$('soa-client').value=SOA.company;soaFillProjects();renderClientBalances();soaPreview();
+    $('soa-card').scrollIntoView({behavior:'smooth',block:'start'})})}
+function makeStatement(rel){
+  const rec=INDEX.find(x=>x.rel===rel)||{};
+  openStatementFor(rec.company_label||'','')}
 // Payment terms on a Tax Invoice (see /api/doc-payment-terms). '' = the
 // client's terms from Clients (else 30 days).
 let TERMS_REL='',TERMS_PICK='';
@@ -24399,40 +24534,77 @@ def api_doc_payment_terms():
     _meta_upload(folder, path)
     return jsonify({"ok": True, "pay_terms": pt})
 
-# ---- Statement of Account per project (Edy, 2026-12-18, option C). Every
-# app-made Tax Invoice (latest revision) for one client + project, with
-# the Payment Receipts, Credit Notes and hand-set payment marks against it,
-# each invoice's due date from its payment terms, and the balance.
-def _statement_for(brand, company, project):
+# ---- Client Statement of Account (Edy, 2026-12-18, option C of the second
+# round). A statement is per CLIENT: every app-made Tax Invoice (latest
+# revision) for that client, optionally one project, with the Payment
+# Receipts, Credit Notes and hand-set payment marks against them. Laid out
+# like Zoho Books: account summary (opening balance, invoiced, paid,
+# credited, balance due, overdue), every transaction in the period with a
+# running balance, then the invoices still to pay and an ageing line.
+# "Unpaid only" drops the activity table (QuickBooks "open item" style).
+def _soa_iso(d):
+    s = str(d or "").strip()[:10]
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
+    if m:
+        return s
+    m = re.match(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$", s)
+    if m:
+        return f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    return ""
+
+def _soa_same_client(a, b):
+    a, b = (a or "").strip().lower(), (b or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    try:
+        return price_match.same_company(a, b)
+    except Exception:
+        return False
+
+def _soa_invoices(brand, company="", project=""):
+    """Latest-revision app-made Tax Invoices, optionally of one client
+    (and one project), each with its receipts/credits/hand-set payment."""
     _rows, invs = _job_index(brand)
-    ck = (company or "").strip().lower()
     pk = (project or "").strip().lower()
-    sel = [i for i in invs.values() if (i.get("company") or "").strip().lower() == ck
-           and (not pk or (i.get("project") or "").strip().lower() == pk)]
-    sel.sort(key=lambda i: (i.get("date") or "", str(i.get("number"))))
+    out = [i for i in invs.values()
+           if (not company or _soa_same_client(company, i.get("company")))
+           and (not pk or (i.get("project") or "").strip().lower() == pk)
+           and own_doc_ok("INV", i.get("path") or "")]
+    out.sort(key=lambda i: (_soa_iso(i.get("date")), str(i.get("number"))))
+    return out
+
+def _soa_transactions(brand, invs):
+    """-> (currency, mixed, [txn]) where txn = {date, kind inv|pay|cn,
+    text, inv, project, due, debit, credit}. Amounts are in the one
+    currency all the invoices share, else converted to AED."""
     receipts = _receipts_by_invoice(brand)
     credits = _receipts_by_invoice(brand, "CN", "against_invoice")
-    curs = {i.get("currency") or "AED" for i in sel}
+    curs = {i.get("currency") or "AED" for i in invs}
     one_cur = curs.pop() if len(curs) == 1 else None
-    out_cur = one_cur or "AED"
-    today = datetime.date.today()
-    rows = []
-    for i in sel:
+    txns = []
+    for i in invs:
         rate = 1.0 if one_cur else _fx_to_aed(i.get("currency") or "AED")
-        gross = i.get("gross") or 0.0
-        nk = _num_key(i.get("number"))
-        lines, rec, cred, n_pay, n_cred = [], 0.0, 0.0, 0, 0
-        for x in sorted(receipts.get(nk, []), key=lambda x: x["date"]):
-            lines.append(f"Receipt RV {x['number']} · {html_engine._fmt_date(x['date'])} · {html_engine.money(x['amount'] * rate)}")
+        gross = float(i.get("gross") or 0.0)
+        num = str(i.get("number") or "")
+        nk = _num_key(num)
+        d = _soa_iso(i.get("date"))
+        due = (i.get("due") or {}).get("due") or ""
+        proj = i.get("project") or ""
+        txns.append({"date": d, "kind": "inv", "text": f"Invoice INV {num}", "inv": num, "project": proj,
+                     "due": due, "debit": round(gross * rate, 2), "credit": 0.0})
+        rec = cred = 0.0
+        for x in receipts.get(nk, []):
+            txns.append({"date": _soa_iso(x["date"]) or d, "kind": "pay", "text": f"Payment received, RV {x['number']} (INV {num})",
+                         "inv": num, "project": proj, "due": "", "debit": 0.0, "credit": round(x["amount"] * rate, 2)})
             rec += x["amount"]
-            n_pay += 1
-        for x in sorted(credits.get(nk, []), key=lambda x: x["date"]):
-            lines.append(f"Credit Note CN {x['number']} · {html_engine._fmt_date(x['date'])} · {html_engine.money(x['amount'] * rate)}")
+        for x in credits.get(nk, []):
+            txns.append({"date": _soa_iso(x["date"]) or d, "kind": "cn", "text": f"Credit note CN {x['number']} (INV {num})",
+                         "inv": num, "project": proj, "due": "", "debit": 0.0, "credit": round(x["amount"] * rate, 2)})
             cred += x["amount"]
-            n_cred += 1
         pay = i.get("payment") or {}
         if pay.get("how") in ("marked", "statement"):
-            # a hand-set status says how much is in, whatever receipts exist
             if pay.get("status") == "paid":
                 extra = max(0.0, gross - rec - cred)
             elif pay.get("status") == "partial":
@@ -24440,22 +24612,66 @@ def _statement_for(brand, company, project):
             else:
                 extra = 0.0
             if extra > 0.005:
-                when = (pay.get("at") or "")[:10]
-                lines.append(f"Payment received{' · ' + html_engine._fmt_date(when) if when else ''} · {html_engine.money(extra * rate)}"
-                             + (f" ({pay['note']})" if pay.get("note") else ""))
-                rec += extra
-                n_pay += 1
-        due = i.get("due") or {}
-        left = None
-        if due.get("due"):
-            left = (datetime.date.fromisoformat(due["due"]) - today).days
-        rows.append({"number": i.get("number"), "date": i.get("date"), "due": due.get("due", ""),
-                     "amount": gross * rate, "received": rec * rate, "credited": cred * rate,
-                     "lines": lines, "left": left, "n_payments": n_pay, "n_credits": n_cred,
-                     "terms_days": due.get("days"), "path": i.get("path")})
-    return rows, out_cur, one_cur is None and bool(sel)
+                when = _soa_iso((pay.get("at") or "")[:10]) or d
+                txns.append({"date": when, "kind": "pay", "text": f"Payment received (INV {num})" + (f", {pay['note']}" if pay.get("note") else ""),
+                             "inv": num, "project": proj, "due": "", "debit": 0.0, "credit": round(extra * rate, 2)})
+    order = {"inv": 0, "pay": 1, "cn": 2}
+    txns.sort(key=lambda t: (t["date"] or "9999", order[t["kind"]]))
+    return (one_cur or "AED"), (one_cur is None and bool(invs)), txns
 
-def _statement_customer(company, rows):
+def _soa_build(brand, company, project="", start="", end="", mode="all"):
+    """Everything the statement PDF and the preview need."""
+    invs = _soa_invoices(brand, company, project)
+    cur, mixed, txns = _soa_transactions(brand, invs)
+    end = _soa_iso(end) or datetime.date.today().isoformat()
+    start = _soa_iso(start)
+    if start and start > end:
+        start, end = end, start
+    opening = sum(t["debit"] - t["credit"] for t in txns if start and t["date"] and t["date"] < start)
+    in_period = [t for t in txns if (not start or not t["date"] or t["date"] >= start) and (not t["date"] or t["date"] <= end)]
+    bal = opening
+    lines = []
+    for t in in_period:
+        bal += t["debit"] - t["credit"]
+        lines.append({**t, "balance": bal})
+    # per-invoice balance as of the end date
+    open_inv = {}
+    for t in txns:
+        if t["date"] and t["date"] > end:
+            continue
+        e = open_inv.setdefault(t["inv"], {"inv": t["inv"], "project": t["project"], "date": "", "due": "",
+                                           "amount": 0.0, "paid": 0.0})
+        if t["kind"] == "inv":
+            e.update(date=t["date"], due=t["due"], amount=e["amount"] + t["debit"])
+        else:
+            e["paid"] += t["credit"]
+    end_d = datetime.date.fromisoformat(end)
+    unpaid, ageing = [], [0.0] * 5
+    for e in open_inv.values():
+        b = round(e["amount"] - e["paid"], 2)
+        if b <= 0.005:
+            continue
+        late = None
+        if e["due"]:
+            try:
+                late = (end_d - datetime.date.fromisoformat(e["due"])).days
+            except ValueError:
+                late = None
+        idx = 0 if late is None or late <= 0 else 1 if late <= 30 else 2 if late <= 60 else 3 if late <= 90 else 4
+        ageing[idx] += b
+        unpaid.append({**e, "balance": b, "late": late})
+    unpaid.sort(key=lambda e: (e["due"] or e["date"] or "9999", e["inv"]))
+    balance_due = sum(e["balance"] for e in unpaid)
+    return {"invoices": invs, "currency": cur, "mixed": mixed, "start": start, "end": end, "mode": mode,
+            "opening": opening, "lines": lines,
+            "invoiced": sum(t["debit"] for t in in_period),
+            "paid": sum(t["credit"] for t in in_period if t["kind"] == "pay"),
+            "credited": sum(t["credit"] for t in in_period if t["kind"] == "cn"),
+            "closing": bal, "unpaid": unpaid, "balance_due": balance_due,
+            "overdue": sum(ageing[1:]), "ageing": ageing,
+            "projects": sorted({i.get("project") or "" for i in invs} - {""})}
+
+def _statement_customer(company, invs):
     """Header block: the Clients record if there is one, else the newest
     invoice's own "To" block."""
     c = _client_lookup()(company)
@@ -24469,21 +24685,65 @@ def _statement_customer(company, rows):
         if c.get("trn"):
             lines.append("TRN " + c["trn"])
         return c.get("name") or company, lines
-    for r in reversed(rows):
+    for i in reversed(invs):
         try:
-            block = (engine.read_full_record(r["path"], "INV") or {}).get("customer_block") or ""
+            block = (engine.read_full_record(i["path"], "INV") or {}).get("customer_block") or ""
         except Exception:
             block = ""
         ls = [x.strip() for x in block.split("\n") if x.strip()]
         if ls:
-            name = ls[0]
-            return name, ls[1:6]
+            return ls[0], ls[1:6]
     return company, []
+
+@app.get("/api/client-balances")
+def api_client_balances():
+    """Statement page, Client balances tab: one row per client with what
+    they owe and what is overdue, in AED."""
+    brand = current_brand()
+    if not doc_access_ok("INV", "view", brand):
+        return jsonify({"ok": False, "error": "You don't have access to Tax Invoices."}), 403
+    groups = []
+    for i in _soa_invoices(brand):
+        name = (i.get("company") or "").strip()
+        if not name:
+            continue
+        g = next((g for g in groups if _soa_same_client(g["company"], name)), None)
+        if not g:
+            g = {"company": name, "invs": []}
+            groups.append(g)
+        elif len(name) > len(g["company"]):
+            g["company"] = name
+        g["invs"].append(i)
+    out = []
+    for g in groups:
+        b = _soa_build(brand, g["company"])
+        rate = _fx_to_aed(b["currency"])
+        out.append({"company": g["company"], "invoices": len(g["invs"]), "open": len(b["unpaid"]),
+                    "overdue_count": sum(1 for e in b["unpaid"] if (e["late"] or 0) > 0),
+                    "owed": round(b["balance_due"] * rate, 2), "overdue": round(b["overdue"] * rate, 2),
+                    "currency": b["currency"], "projects": b["projects"],
+                    "first": min((_soa_iso(i.get("date")) for i in g["invs"] if i.get("date")), default="")})
+    out.sort(key=lambda r: (-r["owed"], r["company"].lower()))
+    return jsonify({"ok": True, "clients": out})
+
+def _soa_render(brand, company, project, start, end, mode, out_path):
+    b = _soa_build(brand, company, project, start, end, mode)
+    if not b["invoices"]:
+        return None, b
+    name, lines = _statement_customer(company, b["invoices"])
+    days = sorted({(i.get("due") or {}).get("days") for i in b["invoices"]} - {None})
+    terms = ("Immediate" if days == [0] else f"{days[0]} days") if len(days) == 1 else \
+        (f"{days[0]}–{days[-1]} days" if days else "")
+    html_engine.render_statement_pdf({**b, "customer_name": name, "customer_lines": lines, "project": project,
+                                      "terms": terms}, out_path, brand)
+    return name, b
 
 @app.post("/api/statement-of-account")
 def api_statement_of_account():
-    """{rel: a Tax Invoice} or {company, project} -> a Statement of Account
-    PDF for that client project, opened with the PC's PDF reader."""
+    """{company, project?, start?, end?, mode: all|unpaid, save?} or {rel:
+    a Tax Invoice} -> a client Statement of Account. Without save it
+    renders a preview (pages served by /statement-preview); with save it
+    writes the PDF to _statements/<BRAND>/ and opens it."""
     data = request.json or {}
     brand = current_brand()
     if not doc_access_ok("INV", "view", brand):
@@ -24494,26 +24754,48 @@ def api_statement_of_account():
         rec = engine.parse_filename(os.path.basename(path or "")) or {}
         if not path or (rec.get("type") or "").upper() != "INV":
             return jsonify({"ok": False, "error": "Pick a Tax Invoice made in the app."}), 400
-        company, project = rec.get("company_label", ""), rec.get("project_label", "")
+        company = rec.get("company_label", "")
     if not company:
         return jsonify({"ok": False, "error": "Which client?"}), 400
-    rows, cur, mixed = _statement_for(brand, company, project)
-    if not rows:
-        return jsonify({"ok": False, "error": "No Tax Invoices made in the app for this project yet."}), 404
-    name, lines = _statement_customer(company, rows)
-    days = sorted({r["terms_days"] for r in rows if r.get("terms_days") is not None})
-    terms = ("Immediate" if days == [0] else f"{days[0]} days") if len(days) == 1 else \
-        (f"{days[0]}–{days[-1]} days" if days else "")
+    mode = "unpaid" if data.get("mode") == "unpaid" else "all"
     out_dir = os.path.join(engine.DATA_BASE, "_statements", brand)
     os.makedirs(out_dir, exist_ok=True)
-    fname = f"{brand}_STATEMENT_{engine._slug(name)}_{engine._slug(project or 'ALL')}_{datetime.date.today().isoformat()}.pdf"
-    out = os.path.join(out_dir, fname)
+    save = bool(data.get("save"))
+    if save:
+        tmp = os.path.join(out_dir, f"_saving_{os.getpid()}_{threading.get_ident()}.pdf")
+    else:
+        tmp = os.path.join(out_dir, "_preview.pdf")
     try:
-        html_engine.render_statement_pdf({"customer_name": name, "customer_lines": lines, "project": project,
-                                          "terms": terms, "currency": cur, "invoices": rows}, out, brand)
+        name, b = _soa_render(brand, company, project, data.get("start"), data.get("end"), mode, tmp)
     except Exception as e:
         traceback.print_exc()
         return jsonify({"ok": False, "error": f"Could not make the statement: {e}"}), 500
+    if name is None:
+        return jsonify({"ok": False, "error": "No Tax Invoices made in the app for this client yet."}), 404
+    info = {"ok": True, "company": company, "invoices": len(b["invoices"]), "mixed_currency": b["mixed"],
+            "currency": b["currency"], "balance_due": round(b["balance_due"], 2), "projects": b["projects"]}
+    if not save:
+        import fitz
+        prev_dir = os.path.join(out_dir, "_preview")
+        os.makedirs(prev_dir, exist_ok=True)
+        for f in os.listdir(prev_dir):
+            try:
+                os.remove(os.path.join(prev_dir, f))
+            except OSError:
+                pass
+        with fitz.open(tmp) as doc:
+            for n, pg in enumerate(doc, 1):
+                pg.get_pixmap(dpi=130).save(os.path.join(prev_dir, f"p{n}.png"))
+            info["pages"] = doc.page_count
+        info["stamp"] = int(time.time() * 1000)
+        return jsonify(info)
+    fname = (f"{brand}_STATEMENT_{engine._slug(name)}_{engine._slug(project or 'ALL')}"
+             f"_{datetime.date.today().isoformat()}{'_UNPAID' if mode == 'unpaid' else ''}.pdf")
+    out = os.path.join(out_dir, fname)
+    try:
+        os.replace(tmp, out)
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"Could not save the statement (is it open in a PDF reader?): {e}"}), 500
     audit.log("statement_of_account", session.get("user", ""), company=company, project=project)
     opened = True
     if not data.get("no_open"):
@@ -24526,8 +24808,19 @@ def api_statement_of_account():
                 subprocess.Popen(["xdg-open", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             opened = False
-    return jsonify({"ok": True, "file": fname, "opened": opened, "invoices": len(rows), "mixed_currency": mixed,
-                    "url": "/statement-file?f=" + fname})
+    return jsonify({**info, "file": fname, "opened": opened, "url": "/statement-file?f=" + fname})
+
+@app.get("/statement-preview")
+def statement_preview():
+    n = request.args.get("n", "1")
+    if not n.isdigit():
+        return jsonify({"error": "Bad page."}), 400
+    path = os.path.join(engine.DATA_BASE, "_statements", current_brand(), "_preview", f"p{int(n)}.png")
+    if not os.path.isfile(path):
+        return jsonify({"error": "File not found."}), 404
+    resp = send_file(path, mimetype="image/png")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 @app.get("/statement-file")
 def statement_file():

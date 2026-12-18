@@ -2990,14 +2990,29 @@ Edy picked option C (mockups in project files `statement/`).
 - **All Docs**: unpaid invoices show a `.duebar` ("day 28 of 60" + due date,
   amber in the last 7 days, red "N days late"); the plain "Payment pending"
   chip is hidden when the bar shows.
-- **Statement of Account**: Create next ▾ on a Tax Invoice → "Statement of
-  Account · <project>" → `POST /api/statement-of-account {rel}`
-  (`_statement_for`): every app-made Tax Invoice (latest revision) for that
-  company + project, with Payment Receipts / Credit Notes against it
-  (`_receipts_by_invoice`) and hand-set payment marks, rendered by
-  `html_engine.render_statement_pdf` (`templates_html/statement.html`:
-  summary cards Invoiced / Received / Overdue / Next due, one card per
-  invoice, Balance Due bar, bank details). Saved to
-  `DATA_BASE/_statements/<BRAND>/` and opened in the PC's PDF reader
-  (`/statement-file?f=` serves it). Mixed currencies are converted to AED.
-  Not a document type in All Docs; it's rebuilt fresh each time.
+- **Client Statement of Account** (reworked the same day after Edy's
+  feedback: a statement is per CLIENT, the thing we send so they know what
+  they owe; option C of a second round, modelled on Zoho Books / Xero
+  activity + QuickBooks open-item statements). Statement page (rail
+  "Statement") now opens on a **Client balances** tab (the old figures are
+  the **Income** tab): `GET /api/client-balances` lists every client with
+  app-made Tax Invoices, unpaid/overdue counts and what they owe (AED).
+  Below it the statement itself: client, project (All or one), From/To,
+  Everything / Unpaid only, a live preview (the real PDF rendered to PNGs:
+  `POST /api/statement-of-account` without `save` →
+  `/statement-preview?n=`), and Save PDF (`save:true`, written to
+  `DATA_BASE/_statements/<BRAND>/` and opened). Also reached from a client
+  card's **Statement** button in Clients and Create next ▾ on a Tax Invoice
+  (`openStatementFor`). Server: `_soa_invoices` (client match via
+  `price_match.same_company`, own_only respected), `_soa_transactions`
+  (invoices, RV receipts, CN credits, hand-set payment marks),
+  `_soa_build` (opening balance before From, running balance, per-invoice
+  balance and ageing as of To). PDF (`statement.html`,
+  `render_statement_pdf`): account summary box, account activity with
+  running balance, Still to pay (grouped by project when there are
+  several), ageing (not due / 1-30 / 31-60 / 61-90 / 90+), Balance Due,
+  bank. Unpaid only drops the activity table. Currency: one currency for
+  all of a client's invoices prints in that currency; mixed currencies are
+  converted to AED (`_fx_to_aed`) and marked "(converted)". The Income
+  tab's ledger (`/api/finance/ledger`) now converts non-AED invoices to AED
+  too (original in `total_orig`); it used to add USD/EUR as if AED.

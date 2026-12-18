@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="{{ doc_page_js }}"></script>
 <style>
-  /* Statement of Account per project (Edy, 2026-12-18, option C: summary
-     cards, then one card per Tax Invoice). Same design tokens as
+  /* Client Statement of Account (Edy, 2026-12-18, option C of round 2:
+     account summary, activity with running balance, still to pay, ageing). Same design tokens as
      payment_receipt.html / invoice.html. Every text value arrives already
      escaped (html_engine.render_statement_pdf). */
   @font-face{font-family:'Archivo';src:url({{ archivo_src }}) format('woff2');font-weight:100 900;font-display:swap}
@@ -17,8 +17,29 @@
   .k{font-size:8px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#8a919b}
   .v{font-size:11.5px;font-weight:600;margin-top:3px}
   .card{border:1px solid #d6dbe1;border-radius:6px;padding:10px 12px}
-  .inv{display:grid;grid-template-columns:1.15fr 1.6fr .95fr .95fr;gap:10px;align-items:center;border:1px solid #e5e9ee;border-radius:5px;padding:9px 12px;margin-bottom:6px;break-inside:avoid}
   .r{text-align:right}
+  .sum{border:1px solid #d6dbe1;border-radius:5px;overflow:hidden;font-size:10px}
+  .sum .h{background:#f1f4f7;padding:7px 12px;font-family:'Archivo',sans-serif;font-weight:700;font-size:8.5px;letter-spacing:.9px;text-transform:uppercase;color:#4b5563}
+  .sum .l{display:flex;justify-content:space-between;gap:12px;padding:5px 12px;border-top:1px solid #edf0f3}
+  .sum .l.b{font-weight:800;font-size:11px;background:#fbfcfd}
+  .sum .l.o{color:#c2410c;font-weight:700}
+  table.t{width:100%;border-collapse:collapse;font-size:9.6px}
+  table.t thead{display:table-header-group}
+  table.t th{background:{{ theme.thead }};color:#fff;font-family:'Archivo',sans-serif;font-weight:600;font-size:8px;letter-spacing:.5px;text-transform:uppercase;padding:7px 7px;text-align:left}
+  table.t th.r{text-align:right}
+  table.t td{padding:6.5px 7px;border-bottom:1px solid #e5e9ee;vertical-align:top}
+  table.t tr{break-inside:avoid}
+  table.t tbody tr:nth-child(even) td{background:#f8fafb}
+  table.t tr.open td{background:#eef2f6!important;font-weight:600}
+  table.t tr.ph td{background:#fff!important;font-family:'Archivo',sans-serif;font-weight:700;color:{{ theme.primary }};font-size:8.5px;letter-spacing:.6px;padding-top:10px}
+  table.t tr.sub td{background:#fbfcfd!important;font-weight:700;border-bottom:1.5px solid #c9d2dc}
+  .late{color:#c2410c;font-weight:700}
+  .soon{color:#b45309;font-weight:600}
+  .sec{font-size:8px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#8a919b;margin:16px 0 6px}
+  .age{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid #d6dbe1;border-radius:5px;overflow:hidden;break-inside:avoid}
+  .age>div{padding:7px 10px;border-left:1px solid #e5e9ee}
+  .age>div:first-child{border-left:0}
+  .age .ok{color:#1f7a54}.age .zero{color:#9ca3af}
 </style>
 </head>
 <body>
@@ -37,7 +58,7 @@
 
   <div slot="footer" style="display:flex;align-items:center;justify-content:space-between;border-top:1px solid #d6dbe1;padding-top:6px;margin-top:2px;font-size:8.5px;color:#8a919b;letter-spacing:.3px;">
     <span>{{ company.name }}{% if company.trn %} &nbsp;&middot;&nbsp; TRN {{ company.trn }}{% endif %}</span>
-    <span>Lists the Tax Invoices for this project. Please tell us of any difference within 7 days.</span>
+    <span>Please check this statement and tell us of any difference within 7 days.</span>
   </div>
 
   <!-- ===== TITLE ===== -->
@@ -46,56 +67,86 @@
     <div style="height:4px;width:56px;background:{{ theme.accent }};margin-top:8px;border-radius:2px;"></div>
   </div>
 
-  <!-- ===== META GRID ===== -->
-  <div style="display:grid;grid-template-columns:1.2fr 1fr;border:1px solid #d6dbe1;border-radius:5px;overflow:hidden;margin-bottom:14px;">
-    <div style="padding:11px 14px;border-right:1px solid #e5e9ee;">
-      <div class="k">Client</div>
+  <!-- ===== CLIENT + SUMMARY ===== -->
+  <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:12px;margin-bottom:10px;">
+    <div style="border:1px solid #d6dbe1;border-radius:5px;padding:11px 14px;">
+      <div class="k">To</div>
       <div style="font-size:12.5px;font-weight:600;color:#1f2328;margin-top:3px;">{{ customer_name }}</div>
       {% if customer_lines %}
       <div style="font-size:10px;color:#6b7280;margin-top:2px;line-height:1.5;">{% for line in customer_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
       {% endif %}
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:9px;padding-top:8px;border-top:1px solid #edf0f3;">
+        <div><div class="k">Statement Date</div><div class="v">{{ date }}</div></div>
+        <div><div class="k">Project</div><div class="v">{{ project }}</div></div>
+        {% if terms %}<div><div class="k">Payment Terms</div><div class="v">{{ terms }}</div></div>{% endif %}
+        <div><div class="k">Currency</div><div class="v">{{ currency }}{% if mixed %} <span style="font-weight:400;color:#8a919b;font-size:9px;">(converted)</span>{% endif %}</div></div>
+      </div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;">
-      <div style="padding:9px 14px;border-bottom:1px solid #e5e9ee;"><div class="k">Project</div><div class="v">{{ project }}</div></div>
-      <div style="padding:9px 14px;border-bottom:1px solid #e5e9ee;border-left:1px solid #e5e9ee;"><div class="k">Statement Date</div><div class="v">{{ date }}</div></div>
-      <div style="padding:9px 14px;"><div class="k">Payment Terms</div><div class="v">{{ terms }}</div></div>
-      <div style="padding:9px 14px;border-left:1px solid #e5e9ee;"><div class="k">Currency</div><div class="v">{{ currency }}</div></div>
+    <div class="sum">
+      {% if mode == 'unpaid' %}
+      <div class="h">Account summary &middot; unpaid as of {{ date }}</div>
+      <div class="l"><span>Unpaid invoices</span><span class="num">{{ unpaid|length }}</span></div>
+      <div class="l b"><span>Balance due</span><span class="num">{{ balance }}</span></div>
+      <div class="l{% if overdue_any %} o{% endif %}"><span>Overdue now</span><span class="num">{{ overdue }}</span></div>
+      {% else %}
+      <div class="h">Account summary &middot; {{ period }}</div>
+      {% if has_opening %}<div class="l"><span>Opening balance</span><span class="num">{{ opening }}</span></div>{% endif %}
+      <div class="l"><span>Invoiced</span><span class="num">{{ invoiced }}</span></div>
+      <div class="l"><span>Payments received</span><span class="num">&minus; {{ paid }}</span></div>
+      {% if has_credit %}<div class="l"><span>Credit notes</span><span class="num">&minus; {{ credited }}</span></div>{% endif %}
+      <div class="l b"><span>Balance due</span><span class="num">{{ balance }}</span></div>
+      <div class="l{% if overdue_any %} o{% endif %}"><span>Overdue now</span><span class="num">{{ overdue }}</span></div>
+      {% endif %}
     </div>
   </div>
 
-  <!-- ===== SUMMARY ===== -->
-  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px;">
-    <div class="card"><div class="k">Invoiced</div><div class="num" style="font-family:'Archivo',sans-serif;font-weight:800;font-size:15px;margin-top:3px;">{{ sum_invoiced }}</div><div style="font-size:8.5px;color:#8a919b;margin-top:2px;">{{ sum_invoiced_sub }}</div></div>
-    <div class="card"><div class="k">Received</div><div class="num" style="font-family:'Archivo',sans-serif;font-weight:800;font-size:15px;margin-top:3px;color:#1f7a54;">{{ sum_received }}</div><div style="font-size:8.5px;color:#8a919b;margin-top:2px;">{{ sum_received_sub }}</div></div>
-    {% if overdue_any %}
-    <div class="card" style="border-color:#f5b8a0;background:#fff6f2;"><div class="k" style="color:#c2410c;">Overdue</div><div class="num" style="font-family:'Archivo',sans-serif;font-weight:800;font-size:15px;margin-top:3px;color:#c2410c;">{{ sum_overdue }}</div><div style="font-size:8.5px;color:#c2410c;margin-top:2px;">{{ sum_overdue_sub }}</div></div>
+  {% if mode != 'unpaid' %}
+  <!-- ===== ACTIVITY ===== -->
+  <div class="sec">Account activity</div>
+  <table class="t">
+    <thead><tr><th style="width:58px">Date</th><th>Transaction</th>{% if show_proj %}<th>Project</th>{% endif %}<th style="width:58px">Due</th><th class="r">Invoiced</th><th class="r">Paid</th><th class="r">Balance</th></tr></thead>
+    <tbody>
+    {% for t in lines %}
+      <tr class="{{ t.cls }}"><td>{{ t.date }}</td><td>{{ t.text }}</td>{% if show_proj %}<td>{{ t.project }}</td>{% endif %}<td>{{ t.due }}</td><td class="r num">{{ t.debit }}</td><td class="r num">{{ t.credit }}</td><td class="r num" style="font-weight:600;">{{ t.balance }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <!-- ===== STILL TO PAY ===== -->
+  <div class="sec">{% if mode == 'unpaid' %}Unpaid invoices{% else %}Still to pay{% endif %}</div>
+  {% if unpaid %}
+  <table class="t">
+    <thead><tr><th>Invoice</th><th>Date</th><th>Due Date</th><th>Due</th><th class="r">Amount</th><th class="r">Paid</th><th class="r">Balance</th></tr></thead>
+    <tbody>
+    {% if group_by_project %}
+      {% for g in groups %}
+      <tr class="ph"><td colspan="7">PROJECT &middot; {{ g.name }}</td></tr>
+      {% for u in g.rows %}
+      <tr><td>INV {{ u.inv }}</td><td>{{ u.date }}</td><td>{{ u.due }}</td><td class="{{ u.late_cls }}">{{ u.due_txt }}</td><td class="r num">{{ u.amount }}</td><td class="r num">{{ u.paid }}</td><td class="r num" style="font-weight:700;">{{ u.balance }}</td></tr>
+      {% endfor %}
+      <tr class="sub"><td colspan="4">{{ g.name }} total</td><td class="r num">{{ g.amount }}</td><td class="r num">{{ g.paid }}</td><td class="r num">{{ g.balance }}</td></tr>
+      {% endfor %}
     {% else %}
-    <div class="card"><div class="k">Overdue</div><div class="num" style="font-family:'Archivo',sans-serif;font-weight:800;font-size:15px;margin-top:3px;">{{ sum_overdue }}</div><div style="font-size:8.5px;color:#8a919b;margin-top:2px;">Nothing late</div></div>
+      {% for u in unpaid %}
+      <tr><td>INV {{ u.inv }}</td><td>{{ u.date }}</td><td>{{ u.due }}</td><td class="{{ u.late_cls }}">{{ u.due_txt }}</td><td class="r num">{{ u.amount }}</td><td class="r num">{{ u.paid }}</td><td class="r num" style="font-weight:700;">{{ u.balance }}</td></tr>
+      {% endfor %}
     {% endif %}
-    <div class="card"><div class="k">Next Due</div><div class="num" style="font-family:'Archivo',sans-serif;font-weight:800;font-size:15px;margin-top:3px;">{{ next_due }}</div><div style="font-size:8.5px;color:#8a919b;margin-top:2px;">{{ next_due_sub }}</div></div>
+    </tbody>
+  </table>
+  <div style="break-inside:avoid;">
+  <div class="sec">How long the balance has been due</div>
+  <div class="age">{% for a in ageing %}<div><div class="k">{{ a.label }}</div><div class="num {{ a.cls }}" style="font-size:11px;font-weight:700;margin-top:3px;">{{ a.value }}</div></div>{% endfor %}</div>
   </div>
-
-  <!-- ===== INVOICES ===== -->
-  <div class="k" style="margin-bottom:6px;">Tax Invoices</div>
-  {% for i in invoices %}
-  <div class="inv" style="border-left:4px solid {{ i.edge }};">
-    <div>
-      <div style="font-size:11.5px;font-weight:700;">INV {{ i.number }}</div>
-      <div style="font-size:8.5px;color:#8a919b;margin-top:2px;">{{ i.date }} &rarr; due {{ i.due }}</div>
-    </div>
-    <div style="font-size:9px;color:#6b7280;line-height:1.5;">
-      {% if i.lines %}{% for l in i.lines %}<div>{{ l }}</div>{% endfor %}{% else %}<div>No payment yet</div>{% endif %}
-    </div>
-    <div class="r"><div class="k">Amount</div><div class="num" style="font-size:11px;font-weight:600;margin-top:2px;">{{ i.amount }}</div></div>
-    <div class="r"><div class="k">Balance</div><div class="num" style="font-size:11px;font-weight:700;margin-top:2px;">{{ i.balance }}</div><div style="font-size:8.5px;font-weight:700;color:{{ i.status_color }};margin-top:1px;">{{ i.status }}</div></div>
-  </div>
-  {% endfor %}
+  {% else %}
+  <div style="border:1px solid #cde9da;background:#f2fbf6;color:#1f7a54;border-radius:5px;padding:10px 14px;font-size:10.5px;font-weight:600;">Nothing to pay. Every invoice is settled.</div>
+  {% endif %}
 
   <!-- ===== BALANCE ===== -->
   <div style="display:flex;align-items:center;justify-content:space-between;gap:20px;background:{{ theme.total }};color:#fff;border-radius:6px;padding:14px 20px;margin-top:12px;break-inside:avoid;">
     <div>
       <div style="font-size:9px;font-weight:600;letter-spacing:1.4px;text-transform:uppercase;color:{{ theme.total_label }};">Balance Due</div>
-      <div style="font-size:11px;color:{{ theme.total_sub }};margin-top:4px;max-width:360px;line-height:1.4;">{{ amount_words }}</div>
+      <div style="font-size:11px;color:{{ theme.total_sub }};margin-top:4px;max-width:360px;line-height:1.4;">{{ balance_sub }}</div>
     </div>
     <div class="num" style="font-family:'Archivo',sans-serif;font-weight:900;font-size:26px;letter-spacing:.5px;white-space:nowrap;color:{{ theme.total_amount }};">{{ balance }}</div>
   </div>
