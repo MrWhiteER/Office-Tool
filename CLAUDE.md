@@ -2972,3 +2972,32 @@ Edy picked option A (mockups in project files `create-next/`).
   local files are left alone; nothing moves on an empty listing or when
   more than a quarter of known keys vanish at once.
 - `build_filename` writes Rev as an integer, so a typed "00" saves as R0.
+
+## Statement of Account per project + payment terms (2026-12-18)
+
+Edy picked option C (mockups in project files `statement/`).
+- **Payment terms**: clients take 30/40/60 days to pay. An invoice's terms
+  come from, in order: the invoice's own meta `pay_terms {days}` (set on the
+  Tax Invoice form, `#inv-terms-wrap`/`INV_TERMS` → `data.payment_terms`,
+  written by `/api/generate` via `_set_inv_pay_terms`; or All Docs job panel
+  **Terms ▾** → `POST /api/doc-payment-terms`), else the client's
+  `credit_days` (Clients editor "Payment terms", stored on the client record
+  and as column 17 of the clients workbook; a save without the key keeps the
+  old value), else `DEFAULT_CREDIT_DAYS` (30). `_inv_due` adds `due`
+  {days, source, client_days, due, left} to every invoice in `_job_index`,
+  and `/api/index` returns it as `r.due`. `/api/doc` returns
+  `payment_terms` so Edit restores it.
+- **All Docs**: unpaid invoices show a `.duebar` ("day 28 of 60" + due date,
+  amber in the last 7 days, red "N days late"); the plain "Payment pending"
+  chip is hidden when the bar shows.
+- **Statement of Account**: Create next ▾ on a Tax Invoice → "Statement of
+  Account · <project>" → `POST /api/statement-of-account {rel}`
+  (`_statement_for`): every app-made Tax Invoice (latest revision) for that
+  company + project, with Payment Receipts / Credit Notes against it
+  (`_receipts_by_invoice`) and hand-set payment marks, rendered by
+  `html_engine.render_statement_pdf` (`templates_html/statement.html`:
+  summary cards Invoiced / Received / Overdue / Next due, one card per
+  invoice, Balance Due bar, bank details). Saved to
+  `DATA_BASE/_statements/<BRAND>/` and opened in the PC's PDF reader
+  (`/statement-file?f=` serves it). Mixed currencies are converted to AED.
+  Not a document type in All Docs; it's rebuilt fresh each time.

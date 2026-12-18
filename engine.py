@@ -813,9 +813,9 @@ def _country_code_from_display(text):
 # starting at Company Name.
 CLIENT_SHEET_HEADERS = ["ID", "Company Name", "Section", "Attn", "Address", "PO Box", "City",
                          "Country", "Phone", "Landline", "Email", "Website", "TRN", "Notes",
-                         "Last Updated", "Logo"]
+                         "Last Updated", "Logo", "Payment Terms (days)"]
 CLIENT_EXPORT_HEADERS = CLIENT_SHEET_HEADERS
-_CLIENT_SHEET_WIDTHS = [4, 26, 16, 24, 32, 12, 16, 22, 16, 16, 26, 22, 16, 32, 12, 10]
+_CLIENT_SHEET_WIDTHS = [4, 26, 16, 24, 32, 12, 16, 22, 16, 16, 26, 22, 16, 32, 12, 10, 12]
 
 def build_clients_workbook(clients):
     wb = Workbook()
@@ -843,6 +843,7 @@ def build_clients_workbook(clients):
         ws.cell(row, 15, c.get("updated", ""))
         if c.get("logo"):
             _insert_photo(ws, c["logo"], row, 16)
+        ws.cell(row, 17, c.get("credit_days", ""))
     ws.column_dimensions["A"].hidden = True
     for idx, w in enumerate(_CLIENT_SHEET_WIDTHS, start=1):
         ws.column_dimensions[get_column_letter(idx)].width = w
@@ -897,6 +898,7 @@ def read_clients_workbook(path):
             "notes": g(13),
             "updated": g(14),
             "logo": images_by_row.get(row_num, ""),
+            "credit_days": g(16),
         })
     return clients
 

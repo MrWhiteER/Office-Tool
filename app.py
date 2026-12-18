@@ -1212,7 +1212,8 @@ CLIENTS_CACHE_FILE = os.path.join(CLIENTS_DIR, "clients.json")  # local read-fas
 CLIENTS_KEY = photo_store.SYSTEM_PREFIX + "clients.json"  # R2 — the real source of truth across every PC
 
 CLIENT_FIELDS = ("id", "name", "category", "attn", "address", "po_box", "city", "country",
-                  "phone", "landline", "email", "website", "trn", "notes", "logo", "updated")
+                  "phone", "landline", "email", "website", "trn", "notes", "logo", "updated",
+                  "credit_days")
 
 def _fill_client_defaults(clients):
     # older records (saved before category/landline/website/trn existed)
@@ -4127,6 +4128,17 @@ def api_remove_unit():
 def api_clients():
     return jsonify({"clients": load_clients()})
 
+def _clean_credit_days(v):
+    """Payment terms in days as a string ("" = not set). 0 = immediate."""
+    v = str(v if v is not None else "").strip()
+    if not v:
+        return ""
+    try:
+        n = int(float(v))
+    except ValueError:
+        return ""
+    return str(max(0, min(n, 365)))
+
 @app.post("/api/clients")
 def api_save_client():
     data = request.json or {}
@@ -4153,8 +4165,13 @@ def api_save_client():
         "notes": (data.get("notes") or "").strip(),
         "logo": data.get("logo") or "",
         "updated": datetime.date.today().isoformat(),
+        "credit_days": _clean_credit_days(data.get("credit_days")),
     }
     existing = next((c for c in clients if c["id"] == record["id"]), None)
+    # Callers that don't know about payment terms (quick-save from Build,
+    # imports) leave out credit_days: keep what the record already had.
+    if existing and "credit_days" not in data:
+        record["credit_days"] = existing.get("credit_days", "")
     if existing:
         clients[clients.index(existing)] = record
     else:
@@ -4775,6 +4792,7 @@ def api_index():
                 i = istate.get((_num_key(r.get("number")), r.get("company_label", "")))
                 if i:
                     r["payment"] = i["payment"]
+                    r["due"] = i["due"]
                     r["job"] = {"state": i["payment"]["status"] if i["signed"] else "awaiting_do"}
     except Exception:
         traceback.print_exc()
@@ -5199,6 +5217,9 @@ def api_doc():
                 "date": meta["date"], "original": rel, "imported": False}
         data.update(extra)          # may add area / qtn_number / lpo_number / type (INV's own "Type" field)
         data["doc_type"] = meta["type"]   # QTN / INV / DO — kept separate so it can't collide with INV's "type" field
+        if meta["type"].upper() == "INV":
+            pt = _read_doc_meta(path).get("pay_terms")
+            data["payment_terms"] = str(pt.get("days", "")) if isinstance(pt, dict) else ""
         return jsonify(data)
     # Best-effort import: this file wasn't made by the app, so we don't know
     # its exact cell layout up front. We still pull the line items out
@@ -5551,6 +5572,8 @@ def api_generate():
                     save_ledger(brand, entries)
         if sample_carry:
             _carry_sample_meta(res.get("pdf") or res.get("xlsx"), sample_carry, data)
+        if dtype == "INV" and "payment_terms" in data:
+            _set_inv_pay_terms(res.get("pdf") or res.get("xlsx"), data.get("payment_terms"))
         rel = os.path.relpath(res.get("pdf", res.get("xlsx")), folder)
 
         fq = data.get("from_qtn") if isinstance(data.get("from_qtn"), dict) else None
@@ -8172,6 +8195,13 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .rbtn.dlicon{display:inline-flex;align-items:center;gap:3px;padding:5px 8px}
 .rbtn.dlicon svg{width:15px;height:15px}
 .rbtn.paybtn.on{background:var(--xs-bg);color:var(--xs);border-color:var(--xs-line)}
+.duebar{width:150px;flex-shrink:0;display:flex;flex-direction:column;gap:4px;--db:var(--info)}
+.duebar .dbtop{display:flex;justify-content:space-between;gap:6px;font-size:10.5px;font-weight:700;color:var(--db);white-space:nowrap}
+.duebar .dbtop span:last-child{font-weight:500;color:var(--muted)}
+.duebar .dbtrack{display:block;height:5px;border-radius:3px;background:var(--line);overflow:hidden}
+.duebar .dbfill{display:block;height:100%;border-radius:3px;background:var(--db)}
+.duebar.soon{--db:var(--amber2)}.duebar.late{--db:var(--danger)}
+.rbtn.termsbtn{white-space:nowrap}
 .subcard{background:var(--card-bg);border:1px solid var(--line);border-radius:11px;padding:14px;margin-bottom:12px;box-shadow:var(--shadow-sm)}
 .subtop{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
 .subname{font-weight:700;font-size:13.5px;color:var(--ink)}
@@ -8901,6 +8931,14 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
           <button type=button data-k=PI onclick="setInvKind('PI')">Proforma Invoice</button>
         </div>
         <p class=muted id=inv-kind-note style="font-size:11.5px;margin:8px 0 0">Proforma: saved as a Proforma Invoice (PI numbering, valid 14 days), not a Tax Invoice.</p>
+        <div id=inv-terms-wrap style="margin-top:12px">
+          <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px">Payment terms (days the client has to pay)</label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <div class=seg id=inv-terms-seg></div>
+            <input id=inv-terms-custom type=number min=0 max=365 step=1 placeholder="Other" style="width:76px" oninput="setInvTerms(this.value,true)">
+          </div>
+          <p class=muted id=inv-terms-note style="font-size:11.5px;margin:6px 0 0"></p>
+        </div>
       </div></div>
 
       <div class=card id=headcard><div class=ch>Header</div><div class=cb id=headfields></div></div>
@@ -10427,6 +10465,17 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <button class=btn style="width:100%;margin-top:6px" id=pay-auto onclick="savePayment(true)">Let receipts decide (automatic)</button>
   </div>
 </div>
+<div class=clientpicker id=termsmenu style="width:330px">
+  <div style="padding:2px">
+    <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:8px" id=terms-title>Payment terms</label>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <div class=seg id=terms-seg></div>
+      <input id=terms-custom type=number min=0 max=365 step=1 placeholder="Other" style="width:70px" oninput="TERMS_PICK=this.value.trim();renderTermsMenu(true)">
+    </div>
+    <div id=terms-info class=muted style="font-size:11px;margin-bottom:8px;line-height:1.45"></div>
+    <button class="btn dark" style="width:100%" onclick="saveTerms()">Save</button>
+  </div>
+</div>
 <div class=clientpicker id=sdomenu style="width:300px">
   <div style="padding:2px">
     <label style="font-size:11px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px" id=sdo-title>Signed DO</label>
@@ -10595,6 +10644,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
         <div class=f><label>Website</label><input id=cf-website placeholder="e.g. www.company.com"></div>
       </div>
       <div class=f><label>Trade License / TRN</label><input id=cf-trn placeholder="e.g. 100294715600003"></div>
+      <div class=f><label>Payment terms (days to pay an invoice)</label><input id=cf-creditdays type=number min=0 max=365 step=1 list=creditdaylist placeholder="e.g. 30, 40 or 60. Blank = 30"><datalist id=creditdaylist><option value=0><option value=30><option value=40><option value=45><option value=60><option value=90></datalist></div>
       <div class=f><label>Notes</label><textarea id=cf-notes style="min-height:60px"></textarea></div>
       <div style="display:flex;gap:8px;margin-top:6px">
         <button class="btn dark" style="flex:1" onclick=saveClientEditor()>Save Client</button>
@@ -12700,8 +12750,37 @@ async function removeNotePhrase(i,btn){
 // becomes PI (invKindForSend). Drafts/tabs keep doc_type INV + inv_kind.
 let INV_KIND='INV';
 function isProforma(){return TYPE==='INV'&&INV_KIND==='PI'}
+// Payment terms on a Tax Invoice (Edy, 2026-12-18). '' = follow the
+// client's terms in Clients (else 30 days). Saved as data.payment_terms and
+// written into the invoice's meta by /api/generate; All Docs counts the
+// due date from it.
+const INV_TERMS_PRESETS=[['0','Immediate'],['30','30 days'],['40','40 days'],['60','60 days']];
+let INV_TERMS='';
+function invClientTermsDays(){
+  const co=(companyVal()||'').trim().toLowerCase();
+  const c=co&&(CLIENT_RECORDS||[]).find(x=>(x.name||'').trim().toLowerCase()===co);
+  return c&&String(c.credit_days||'').trim()!==''?String(c.credit_days):''}
+function renderInvTerms(){
+  const seg=$('inv-terms-seg');if(!seg)return;
+  const cd=invClientTermsDays(),preset=INV_TERMS_PRESETS.some(p=>p[0]===INV_TERMS);
+  seg.innerHTML='<button type=button class="'+(INV_TERMS===''?'on':'')+'" onclick="setInvTerms(\'\')" title="Use the payment terms saved for this client in Clients">Client'+(cd?' ('+(cd==='0'?'immediate':cd+' days')+')':'')+'</button>'+
+    INV_TERMS_PRESETS.map(([v,l])=>'<button type=button class="'+(INV_TERMS===v?'on':'')+'" onclick="setInvTerms(\''+v+'\')">'+l+'</button>').join('');
+  const cu=$('inv-terms-custom');
+  if(document.activeElement!==cu)cu.value=(INV_TERMS!==''&&!preset)?INV_TERMS:'';
+  const days=INV_TERMS!==''?+INV_TERMS:(cd!==''?+cd:30);
+  let note=INV_TERMS===''&&cd===''?'No terms saved for this client, so 30 days. Set them in Clients to change it.':'';
+  const d=$('h-date')&&$('h-date').value;
+  if(d&&/^\d{4}-\d{2}-\d{2}$/.test(d)){const due=new Date(d+'T00:00:00');due.setDate(due.getDate()+days);
+    note=(note?note+' ':'')+'Payment due '+String(due.getDate()).padStart(2,'0')+'.'+String(due.getMonth()+1).padStart(2,'0')+'.'+due.getFullYear()+'.'}
+  $('inv-terms-note').textContent=note}
+function setInvTerms(v,fromInput){
+  v=String(v==null?'':v).trim();
+  if(v!==''){const n=Math.max(0,Math.min(365,parseInt(v,10)));v=isNaN(n)?'':String(n)}
+  INV_TERMS=v;renderInvTerms()}
+['input','change'].forEach(ev=>document.addEventListener(ev,e=>{if(e.target&&e.target.id==='h-date'&&TYPE==='INV')renderInvTerms()}));
 function applyInvKindUI(){
   $('inv-kind-card').classList.toggle('hide',TYPE!=='INV');
+  if($('inv-terms-wrap')){$('inv-terms-wrap').classList.toggle('hide',INV_KIND==='PI');renderInvTerms()}
   document.querySelectorAll('#inv-kind-seg button').forEach(b=>b.classList.toggle('on',b.dataset.k===INV_KIND));
   const n=$('h-number');
   if(TYPE==='INV'&&n&&n.previousElementSibling)n.previousElementSibling.textContent=INV_KIND==='PI'?'PI Number':'INV Number';
@@ -12846,7 +12925,7 @@ function resetGenericDocForm(t){
   items=[{}];SELECTED_ITEMS.clear();renderItems();onCompany();nextNumber(true);resetDiscVat();
   setCompanyVal('');$('customer_attn').innerHTML='';$('customer_address').innerHTML='';
   $('customer_pobox').value='';$('customer_city').value='';setCountryValue('customer','');
-  setQtn2Status('Draft');resetTerms();resetPoTerms();$('doc-notes').value='';
+  setQtn2Status('Draft');resetTerms();resetPoTerms();$('doc-notes').value='';INV_TERMS='';
   if(t==='CAT')resetCatForm();
   if(t==='EXP')resetExpForm();
 }
@@ -18113,6 +18192,7 @@ function fillFromClientIfBlank(name){
 }
 async function onCompany(){const co=companyVal();$('histslot').innerHTML='';
   fillFromClientIfBlank(co);
+  if(TYPE==='INV')renderInvTerms();
   suggestPricesAll();
   if(!co)return;
   const r=await fetch('/api/previous?type='+TYPE+'&company='+encodeURIComponent(co)).then(r=>r.json());
@@ -18716,7 +18796,7 @@ function collectDocData(){
   if(TYPE==='PO'){data.po_terms=collectPoTerms();data.po_mode=PO_MODE;if(PO_MODE==='list')data.items.forEach(ilAutofill)}
   if(TYPE==='CAT')Object.assign(data,collectCatData());
   if(TYPE==='EXP')Object.assign(data,collectExpData());
-  if(TYPE==='INV')data.inv_kind=INV_KIND;
+  if(TYPE==='INV'){data.inv_kind=INV_KIND;if(INV_KIND==='INV')data.payment_terms=INV_TERMS}
   if(FROM_QTN&&['DO','INV'].includes(TYPE))data.from_qtn=FROM_QTN;
   return data}
 // ---------------------------------------------------------------- "Generated" state on the preview (Edy, 2026-12-17)
@@ -19097,7 +19177,7 @@ function populateExpForm(data){
   recomputeExpPeriod()}
 function populateGenericDocForm(doc_type,data){
   if(doc_type==='PO')setPoMode(data.po_mode||'po',true);
-  if(doc_type==='INV')setInvKind(data.inv_kind==='PI'?'PI':'INV',true);
+  if(doc_type==='INV'){INV_TERMS=String(data.payment_terms??'');setInvKind(data.inv_kind==='PI'?'PI':'INV',true)}
   HEAD[doc_type].forEach(f=>{const el=$('h-'+f[0]);if(el)setFieldVal(el,data[f[0]]||'')});
   setCompanyVal(data.company||'');
   items=(data.items&&data.items.length)?data.items:[{}];
@@ -21034,7 +21114,7 @@ const ROW_GEN_OPTIONS={
   QTN2:[['FORM_DO','Delivery Order'],['FORM_INV','Tax Invoice'],['FORM_PI','Proforma Invoice']],
   PI:[['FORM_DO','Delivery Order'],['FORM_INV','Tax Invoice']],
   DO:[['FORM_INV','Tax Invoice']],
-  INV:[['RV','Payment Receipt'],['CN','Credit Note']],
+  INV:[['RV','Payment Receipt'],['CN','Credit Note'],['SOA','Statement of Account']],
 };
 let ROWGEN_REL='',ROWGEN_TYPE='';
 // ---------------------------------------------------------------- Revisions menu (All Docs rows)
@@ -21160,8 +21240,11 @@ function openRowGenMenu(rel,docType,ev){
   box.style.display='block';
   const opts=ROW_GEN_OPTIONS[docType]||[],form=opts.some(o=>o[0].startsWith('FORM_'));
   $('qtngen-list').innerHTML=(form?'<div class=muted style="font-size:10.5px;font-weight:700;letter-spacing:.05em;padding:8px 12px 2px">OPENS FILLED IN · EDIT, THEN GENERATE</div>':'')+
-    opts.map(([kind,label])=>
-    '<div class=cpitem style="cursor:pointer" onclick="selectRowGenKind(\''+kind+'\')"><span class=cpname>'+label+'</span></div>').join('')}
+    opts.map(([kind,label])=>{
+      if(kind==='SOA'){const rec=INDEX.find(x=>x.rel===rel)||{};
+        label='Statement of Account'+(rec.project_label?' · '+escHtml(rec.project_label):'');
+        return '<div class=cpitem style="cursor:pointer;border-top:1px solid var(--line)" onclick="selectRowGenKind(\'SOA\')" title="Every Tax Invoice for this client project, with payments, due dates and the balance"><span class=cpname style="font-weight:700;color:var(--amber2)">'+label+'</span></div>'}
+      return '<div class=cpitem style="cursor:pointer" onclick="selectRowGenKind(\''+kind+'\')"><span class=cpname>'+label+'</span></div>'}).join('')}
 function closeQtnGenMenu(){$('qtngenmenu').style.display='none'}
 // ---------------------------------------------------------------- Create next → filled-in form (Edy, 2026-12-17)
 function htmlToPlain(h){
@@ -21385,6 +21468,7 @@ async function saveExpStatus(status){
 document.addEventListener('click',e=>{
   if($('qtngenmenu').style.display==='block'&&!e.target.closest('#qtngenmenu')&&!e.target.closest('.qtngenbtn'))closeQtnGenMenu()});
 function selectRowGenKind(kind){
+  if(kind==='SOA'){closeQtnGenMenu();makeStatement(ROWGEN_REL);return}
   if(kind==='CN'){
     // Credit Note is the one action that genuinely can't run with zero
     // input — which items and why aren't inferable from the invoice alone
@@ -21496,6 +21580,7 @@ function openClientEditor(id){
   $('cf-email').value=c?(c.email||''):'';
   $('cf-website').value=c?(c.website||''):'';
   $('cf-trn').value=c?(c.trn||''):'';
+  $('cf-creditdays').value=c?(c.credit_days||''):'';
   $('cf-notes').value=c?(c.notes||''):'';
   setClientCountry(c?(c.country||''):'');
   fillDatalist('clientcategories',[...new Set(CLIENT_RECORDS.map(x=>x.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b)));
@@ -21522,7 +21607,7 @@ async function saveClientEditor(){
   const body={id:currentClientId||'',name,category:$('cf-category').value.trim(),attn:$('cf-attn').value.trim(),address:$('cf-address').value.trim(),
     po_box:$('cf-pobox').value.trim(),city:$('cf-city').value.trim(),country:$('cf-country').value,
     phone:$('cf-phone').value.trim(),landline:$('cf-landline').value.trim(),email:$('cf-email').value.trim(),
-    website:$('cf-website').value.trim(),trn:$('cf-trn').value.trim(),notes:$('cf-notes').value.trim(),logo:currentClientLogo};
+    website:$('cf-website').value.trim(),trn:$('cf-trn').value.trim(),credit_days:$('cf-creditdays').value.trim(),notes:$('cf-notes').value.trim(),logo:currentClientLogo};
   const r=await fetch('/api/clients',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
   if(r.error){alert(r.error);return}
   closeClientEditor();await loadClientsView();toast('Client saved')}
@@ -21829,6 +21914,21 @@ const JOB_CHIP={ordered:'LPO Received',invoiced:'Invoiced',completed:'Completed 
 const PAY_STATES=[['pending','Payment pending','Client hasn\'t paid yet'],['partial','Partly paid','Some of it received'],['paid','Paid','Fully received']];
 const PAY_LABEL=Object.fromEntries(PAY_STATES.map(([k,l])=>[k,l]));
 let JOB_OPEN=null,JOB_CACHE={};
+// Payment countdown on unpaid Tax Invoices (Edy, 2026-12-18, option C):
+// a thin bar fills up through the credit period ("day 28 of 60") with the
+// due date beside it; amber in the last week, solid red once late.
+function fmtDmy(iso){return iso&&iso.length>=10?iso.slice(8,10)+'.'+iso.slice(5,7)+'.'+iso.slice(0,4):''}
+function dueBarHtml(r){
+  const d=r.due,p=r.payment;
+  if(!d||!d.due||(p&&p.status==='paid'))return '';
+  const total=Math.max(0,+d.days||0),left=+d.left,used=total-left;
+  const src=d.source==='invoice'?'set on this invoice':d.source==='client'?'from the client\'s terms':'standard, no terms saved for this client';
+  const tip='Payment terms: '+(total?total+' days':'immediate')+' ('+src+'). Due '+fmtDmy(d.due)+'.';
+  let cls='',txt,pct;
+  if(left<0){cls=' late';txt=(-left)+' day'+(-left===1?'':'s')+' late';pct=100}
+  else if(left===0){cls=' soon';txt='Due today';pct=100}
+  else{cls=left<=7?' soon':'';txt=total?'day '+Math.max(0,used)+' of '+total:'Due now';pct=total?Math.max(3,Math.min(100,used/total*100)):100}
+  return '<span class="duebar'+cls+'" title="'+escHtml(tip)+'"><span class=dbtop><span>'+txt+'</span><span>'+fmtDmy(d.due)+'</span></span><span class=dbtrack><span class=dbfill style="width:'+pct.toFixed(0)+'%"></span></span></span>'}
 function toggleRowJob(rel,ev){
   if(ev&&ev.target.closest('button,input,a,select,label'))return;
   const rec=INDEX.find(x=>x.rel===rel);if(!rec)return;
@@ -21860,7 +21960,9 @@ function jobPanelHtml(r,rowFull){
     const sd=r.signed_do,canEdit=docAccessLevel('INV')!=='view';
     if(sd||canEdit)a+='<button class="rbtn sdobtn'+(sd?' on':'')+'" onclick="openSdoMenu(\''+rel+'\',event)" title="The signed Delivery Order for this invoice">'+(sd?'✓ Signed DO ▾':'Attach Signed DO')+'</button>';
     const p=r.payment;
-    if(canEdit||p)a+='<button class="rbtn paybtn on ps-'+((p&&p.status)||'pending')+'" onclick="openPayMenu(\''+rel+'\',event)" title="Has the client paid this invoice?">'+escHtml(PAY_LABEL[(p&&p.status)||'pending'])+' ▾</button>'}
+    if(canEdit||p)a+='<button class="rbtn paybtn on ps-'+((p&&p.status)||'pending')+'" onclick="openPayMenu(\''+rel+'\',event)" title="Has the client paid this invoice?">'+escHtml(PAY_LABEL[(p&&p.status)||'pending'])+' ▾</button>';
+    const du=r.due;
+    if(du&&canEdit)a+='<button class="rbtn termsbtn" onclick="openTermsMenu(\''+rel+'\',event)" title="How many days the client has to pay this invoice">Terms: '+(+du.days?du.days+' days':'immediate')+' ▾</button>'}
   if(t==='QTN2'&&r.ext==='pdf'&&r.parsed&&docAccessLevel('QTN2')!=='view'){
     const os=r.order&&ORDER_LABEL[r.order.status]&&r.order.status!=='completed'?r.order:null;
     a+='<button class="rbtn orderbtn'+(os?' on os-'+os.status:'')+'" onclick="openOrderMenu(\''+rel+'\',event)" title="Did this quotation come back as an order?">'+(os?escHtml(ORDER_LABEL[os.status])+(os.lpo_number?' · '+escHtml(os.lpo_number):'')+' ▾':'Order ▾')+'</button>'}
@@ -21884,6 +21986,50 @@ function openOpenWithMenu(rel,ev){
   showCtxMenu({preventDefault(){},stopPropagation(){},clientX:b.left,clientY:b.bottom+4},
     opts.map((x,i)=>'<div class=cpitem style="cursor:pointer" onclick="closeCtxMenu();openNative(OPENWITH_FILES['+i+'][1])"><span class=cpname>Open with '+x[0]+'</span></div>').join(''))}
 let OPENWITH_FILES=[];
+// Statement of Account for an invoice's client project (Edy, 2026-12-18).
+// The server builds the PDF and opens it in the PC's PDF reader.
+async function makeStatement(rel){
+  toast('Making the Statement of Account…');
+  const r=await fetch('/api/statement-of-account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rel})})
+    .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not make the statement.');return}
+  if(!r.opened){toast('Statement saved as '+r.file+', but it could not be opened here.');return}
+  toast('Statement of Account ready: '+r.invoices+' invoice'+(r.invoices===1?'':'s')+(r.mixed_currency?' (mixed currencies shown in AED)':''))}
+// Payment terms on a Tax Invoice (see /api/doc-payment-terms). '' = the
+// client's terms from Clients (else 30 days).
+let TERMS_REL='',TERMS_PICK='';
+function renderTermsMenu(fromInput){
+  const rec=INDEX.find(x=>x.rel===TERMS_REL)||{};
+  const cd=rec.due&&rec.due.client_days!=null?String(rec.due.client_days):'';
+  const preset=INV_TERMS_PRESETS.some(p=>p[0]===TERMS_PICK);
+  $('terms-seg').innerHTML='<button type=button class="'+(TERMS_PICK===''?'on':'')+'" onclick="TERMS_PICK=\'\';renderTermsMenu()">Client'+(cd?' ('+(cd==='0'?'immediate':cd+'d')+')':'')+'</button>'+
+    INV_TERMS_PRESETS.map(([v,l])=>'<button type=button class="'+(TERMS_PICK===v?'on':'')+'" onclick="TERMS_PICK=\''+v+'\';renderTermsMenu()">'+(v==='0'?'Now':v+'d')+'</button>').join('');
+  if(!fromInput)$('terms-custom').value=TERMS_PICK!==''&&!preset?TERMS_PICK:'';
+  const days=TERMS_PICK!==''?+TERMS_PICK:(cd!==''?+cd:30);
+  let info=TERMS_PICK===''?(cd!==''?'Follows the client\'s terms in Clients.':'No terms saved for this client in Clients, so 30 days.'):'Only this invoice.';
+  if(rec.date&&/^\d{4}-\d{2}-\d{2}/.test(rec.date)){const due=new Date(rec.date.slice(0,10)+'T00:00:00');due.setDate(due.getDate()+(isNaN(days)?30:days));
+    info+=' Invoice date '+fmtDmy(rec.date)+', payment due '+fmtDmy(due.getFullYear()+'-'+String(due.getMonth()+1).padStart(2,'0')+'-'+String(due.getDate()).padStart(2,'0'))+'.'}
+  $('terms-info').textContent=info}
+function openTermsMenu(rel,ev){
+  ev.stopPropagation();TERMS_REL=rel;
+  const rec=INDEX.find(x=>x.rel===rel)||{},d=rec.due||{};
+  $('terms-title').textContent='Tax Invoice '+(rec.number||'')+' · payment terms';
+  TERMS_PICK=d.source==='invoice'?String(d.days):'';
+  renderTermsMenu();
+  const box=$('termsmenu'),r=ev.currentTarget.getBoundingClientRect();
+  box.style.left=Math.max(8,Math.min(Math.round(r.left),window.innerWidth-346))+'px';
+  box.style.top=Math.max(8,Math.min(Math.round(r.bottom)+6,window.innerHeight-220))+'px';
+  box.style.display='block'}
+function closeTermsMenu(){$('termsmenu').style.display='none'}
+document.addEventListener('click',e=>{
+  if($('termsmenu')&&$('termsmenu').style.display==='block'&&e.target.isConnected&&!e.target.closest('#termsmenu')&&!e.target.closest('.termsbtn'))closeTermsMenu()});
+async function saveTerms(){
+  const r=await fetch('/api/doc-payment-terms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rel:TERMS_REL,days:TERMS_PICK})})
+    .then(r=>r.json()).catch(e=>({ok:false,error:e.message}));
+  if(!r.ok){toast(r.error||'Could not save.');return}
+  closeTermsMenu();
+  toast(TERMS_PICK===''?'Payment terms follow the client.':'Payment terms: '+(TERMS_PICK==='0'?'immediate':TERMS_PICK+' days'));
+  JOB_CACHE={};loadIndex()}
 // Payment status on a Tax Invoice (see /api/doc-payment-status).
 let PAY_REL='',PAY_PICK='';
 function renderPayOpts(){
@@ -22037,7 +22183,8 @@ function renderList(){
         : '<button class="rbtn cs" onclick="event.stopPropagation();openCS(\''+rel+'\')" title="Preview in Company System">Edit</button>';
     const rowGenType=(r.type||'').toUpperCase();
     const xs=(r.type==='EXP'&&r.exp_status&&EXP_STATUS_LABEL[r.exp_status.status])?r.exp_status:null;
-    const jobChip=r.job&&JOB_CHIP[r.job.state]?'<span class="jobchip js-'+r.job.state+'">'+JOB_CHIP[r.job.state]+'</span>':'';
+    const dueBar=dueBarHtml(r);
+    const jobChip=r.job&&JOB_CHIP[r.job.state]&&!(dueBar&&r.job.state==='pending')?'<span class="jobchip js-'+r.job.state+'">'+JOB_CHIP[r.job.state]+'</span>':'';
     // QTN2 shows the same short "QTN" badge as legacy QTN — they're one
     // merged "Quotation" filter now, so the badge shouldn't visibly split
     // back into two different-looking codes within it.
@@ -22065,7 +22212,7 @@ function renderList(){
       '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(catNo).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
       '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
-      jobChip+
+      jobChip+dueBar+
       (!jobChip&&r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
       (r.sample?'<span class="statuspill smp '+escHtml(r.sample)+'" title="Sample DO — see Samples">Sample · '+escHtml(SMP_STATUS_LABEL[r.sample]||r.sample)+'</span>':'')+
       (r.in_progress?'<span class="pill inprogresspill">In Progress</span>':'')+
@@ -23884,15 +24031,17 @@ def _inv_link(path):
 # Statement of Account "Paid" tick.
 PAYMENT_STATES = {"pending": "Payment pending", "partial": "Partly paid", "paid": "Paid"}
 
-def _rv_paid_by_invoice(brand):
-    """{invoice number key: total received in Payment Receipts}."""
+def _receipts_by_invoice(brand, dtype="RV", inv_field="invoice_number"):
+    """{invoice number key: [{number, date, amount}]} from the latest
+    revision of every Payment Receipt (RV) or Credit Note (CN, field
+    "against_invoice") made in the app."""
     out = {}
-    folder = folder_for("RV", brand=brand)
+    folder = folder_for(dtype, brand=brand)
     if not folder or not os.path.isdir(folder):
         return out
     groups = {}
     for r in engine.scan_all(folder):
-        if (r.get("type") or "").upper() != "RV" or r.get("ext") != "pdf" or not r.get("parsed"):
+        if (r.get("type") or "").upper() != dtype or r.get("ext") != "pdf" or not r.get("parsed"):
             continue
         if r.get("brand") and r["brand"] != brand:
             continue
@@ -23901,15 +24050,21 @@ def _rv_paid_by_invoice(brand):
             groups[k] = r
     for r in groups.values():
         sc = engine.read_sidecar(r["path"]) or {}
-        inv = _num_key(sc.get("invoice_number"))
+        inv = _num_key(sc.get(inv_field))
         if not inv:
             continue
+        vat = sc.get("vat") or ({"enabled": True, "mode": "percent", "value": 5} if dtype == "CN" else {"enabled": False})
         try:
-            total = html_engine.compute_totals(sc.get("items") or [], None, sc.get("vat") or {"enabled": False})["total"]
+            total = html_engine.compute_totals(sc.get("items") or [], None, vat)["total"]
         except Exception:
             continue
-        out[inv] = out.get(inv, 0) + total
+        out.setdefault(inv, []).append({"number": r.get("number") or sc.get("number") or "",
+                                        "date": sc.get("date") or r.get("date") or "", "amount": round(total, 2)})
     return out
+
+def _rv_paid_by_invoice(brand):
+    """{invoice number key: total received in Payment Receipts}."""
+    return {k: sum(x["amount"] for x in v) for k, v in _receipts_by_invoice(brand).items()}
 
 def _inv_payment(meta, gross, received, ledger_paid):
     """-> {status, how, amount} for one invoice."""
@@ -23926,6 +24081,53 @@ def _inv_payment(meta, gross, received, ledger_paid):
     if ledger_paid:
         return {"status": "paid", "how": "statement", "amount": gross}
     return {"status": "pending", "how": "", "amount": 0}
+
+# ---- Payment terms (Edy, 2026-12-18): clients take 30, 40 or 60 days to
+# pay. Each Tax Invoice's terms come from, in order: the invoice itself
+# (meta "pay_terms", set on the form or in All Docs), the client's
+# "Payment terms" in Clients, else DEFAULT_CREDIT_DAYS.
+DEFAULT_CREDIT_DAYS = 30
+
+def _client_lookup(brand=None):
+    """-> find(company) returning that client's record or None."""
+    recs = load_clients(brand)
+    def find(company):
+        k = re.sub(r"\s+", " ", (company or "")).strip().lower()
+        if not k:
+            return None
+        for c in recs:
+            if re.sub(r"\s+", " ", (c.get("name") or "")).strip().lower() == k:
+                return c
+        for c in recs:
+            try:
+                if price_match.same_company(c.get("name") or "", company):
+                    return c
+            except Exception:
+                pass
+        return None
+    return find
+
+def _inv_due(meta, date_iso, company, client_find):
+    """-> {days, source: invoice|client|default, due, left} for one invoice."""
+    days, src = None, "default"
+    c = client_find(company) if client_find else None
+    cdays = int(c["credit_days"]) if c and str(c.get("credit_days") or "").strip().isdigit() else None
+    pt = meta.get("pay_terms") if isinstance(meta.get("pay_terms"), dict) else None
+    if pt and str(pt.get("days", "")).strip().isdigit():
+        days, src = int(pt["days"]), "invoice"
+    elif cdays is not None:
+        days, src = cdays, "client"
+    if days is None:
+        days = DEFAULT_CREDIT_DAYS
+    out = {"days": days, "source": src, "client_days": cdays}
+    try:
+        d0 = datetime.date.fromisoformat((date_iso or "")[:10])
+    except ValueError:
+        return out
+    due = d0 + datetime.timedelta(days=days)
+    out["due"] = due.isoformat()
+    out["left"] = (due - datetime.date.today()).days
+    return out
 
 def _job_index(brand):
     """Quotation rows for Sales Performance plus every app-made Tax Invoice
@@ -23944,6 +24146,7 @@ def _job_index(brand):
     sub_signed = {_num_key(s.get("inv_number")) for s in load_submissions(brand)
                   if s.get("scanned_do_rel") and s.get("inv_number")}
     rv_paid = _rv_paid_by_invoice(brand)
+    client_find = _client_lookup(brand)
     ifolder = folder_for("INV", brand=brand)
     ledger_paid = set()
     for e in load_ledger(brand):
@@ -23978,7 +24181,9 @@ def _job_index(brand):
                          "qtn": (_num_key(lq.get("number")) if lq else "") or link.get("qtn") or "", "value_aed": (link.get("value") or 0) * rate,
                          "gross": link.get("gross"), "currency": link.get("currency") or "AED",
                          "signed": signed, "signed_do": meta.get("signed_do"), "payment": pay,
-                         "paid_aed": (link.get("value") or 0) * rate * share}
+                         "paid_aed": (link.get("value") or 0) * rate * share,
+                         "company": r.get("company_label", ""), "project": r.get("project_label", ""),
+                         "due": _inv_due(meta, r.get("date") or "", r.get("company_label", ""), client_find)}
     inv_by_qtn = {}
     for i in invs.values():
         if i["qtn"]:
@@ -24159,6 +24364,178 @@ def api_doc_payment_status():
     except Exception:
         pass
     return jsonify({"ok": True, "payment": meta.get("payment")})
+
+def _set_inv_pay_terms(path, days):
+    """Write (or clear, with "") an invoice's own payment terms in its meta."""
+    if not path:
+        return None
+    days = _clean_credit_days(days)
+    meta = _read_doc_meta(path)
+    cur = (meta.get("pay_terms") or {}).get("days", "") if isinstance(meta.get("pay_terms"), dict) else ""
+    if str(cur) == days:
+        return meta.get("pay_terms")
+    entry = {"days": days, "by": session.get("user", ""), "at": datetime.datetime.now().isoformat()}
+    if days:
+        meta["pay_terms"] = entry
+    else:
+        meta.pop("pay_terms", None)
+    meta.setdefault("pay_terms_history", []).append(entry)
+    meta["pay_terms_history"] = meta["pay_terms_history"][-30:]
+    _write_doc_meta(path, meta)
+    return meta.get("pay_terms")
+
+@app.post("/api/doc-payment-terms")
+def api_doc_payment_terms():
+    """{rel, days: number | '' (use the client's terms)} on a Tax Invoice."""
+    data = request.json or {}
+    rel = data.get("rel", "")
+    folder, path, err = _inv_meta_target(rel, "create")
+    if err:
+        return err
+    raw = str(data.get("days") if data.get("days") is not None else "").strip()
+    if raw and not _clean_credit_days(raw):
+        return jsonify({"ok": False, "error": "Payment terms must be a number of days."}), 400
+    pt = _set_inv_pay_terms(path, raw)
+    _meta_upload(folder, path)
+    return jsonify({"ok": True, "pay_terms": pt})
+
+# ---- Statement of Account per project (Edy, 2026-12-18, option C). Every
+# app-made Tax Invoice (latest revision) for one client + project, with
+# the Payment Receipts, Credit Notes and hand-set payment marks against it,
+# each invoice's due date from its payment terms, and the balance.
+def _statement_for(brand, company, project):
+    _rows, invs = _job_index(brand)
+    ck = (company or "").strip().lower()
+    pk = (project or "").strip().lower()
+    sel = [i for i in invs.values() if (i.get("company") or "").strip().lower() == ck
+           and (not pk or (i.get("project") or "").strip().lower() == pk)]
+    sel.sort(key=lambda i: (i.get("date") or "", str(i.get("number"))))
+    receipts = _receipts_by_invoice(brand)
+    credits = _receipts_by_invoice(brand, "CN", "against_invoice")
+    curs = {i.get("currency") or "AED" for i in sel}
+    one_cur = curs.pop() if len(curs) == 1 else None
+    out_cur = one_cur or "AED"
+    today = datetime.date.today()
+    rows = []
+    for i in sel:
+        rate = 1.0 if one_cur else _fx_to_aed(i.get("currency") or "AED")
+        gross = i.get("gross") or 0.0
+        nk = _num_key(i.get("number"))
+        lines, rec, cred, n_pay, n_cred = [], 0.0, 0.0, 0, 0
+        for x in sorted(receipts.get(nk, []), key=lambda x: x["date"]):
+            lines.append(f"Receipt RV {x['number']} · {html_engine._fmt_date(x['date'])} · {html_engine.money(x['amount'] * rate)}")
+            rec += x["amount"]
+            n_pay += 1
+        for x in sorted(credits.get(nk, []), key=lambda x: x["date"]):
+            lines.append(f"Credit Note CN {x['number']} · {html_engine._fmt_date(x['date'])} · {html_engine.money(x['amount'] * rate)}")
+            cred += x["amount"]
+            n_cred += 1
+        pay = i.get("payment") or {}
+        if pay.get("how") in ("marked", "statement"):
+            # a hand-set status says how much is in, whatever receipts exist
+            if pay.get("status") == "paid":
+                extra = max(0.0, gross - rec - cred)
+            elif pay.get("status") == "partial":
+                extra = max(0.0, float(pay.get("amount") or 0) - rec)
+            else:
+                extra = 0.0
+            if extra > 0.005:
+                when = (pay.get("at") or "")[:10]
+                lines.append(f"Payment received{' · ' + html_engine._fmt_date(when) if when else ''} · {html_engine.money(extra * rate)}"
+                             + (f" ({pay['note']})" if pay.get("note") else ""))
+                rec += extra
+                n_pay += 1
+        due = i.get("due") or {}
+        left = None
+        if due.get("due"):
+            left = (datetime.date.fromisoformat(due["due"]) - today).days
+        rows.append({"number": i.get("number"), "date": i.get("date"), "due": due.get("due", ""),
+                     "amount": gross * rate, "received": rec * rate, "credited": cred * rate,
+                     "lines": lines, "left": left, "n_payments": n_pay, "n_credits": n_cred,
+                     "terms_days": due.get("days"), "path": i.get("path")})
+    return rows, out_cur, one_cur is None and bool(sel)
+
+def _statement_customer(company, rows):
+    """Header block: the Clients record if there is one, else the newest
+    invoice's own "To" block."""
+    c = _client_lookup()(company)
+    if c:
+        lines = [x for x in (c.get("address") or "").split("\n") if x.strip()]
+        pc = ", ".join(x for x in [("P.O. Box " + c["po_box"]) if c.get("po_box") else "", c.get("city") or "",
+                                    engine.COUNTRY_NAMES.get((c.get("country") or "").upper(), c.get("country") or "")
+                                    if hasattr(engine, "COUNTRY_NAMES") else ""] if x)
+        if pc:
+            lines.append(pc)
+        if c.get("trn"):
+            lines.append("TRN " + c["trn"])
+        return c.get("name") or company, lines
+    for r in reversed(rows):
+        try:
+            block = (engine.read_full_record(r["path"], "INV") or {}).get("customer_block") or ""
+        except Exception:
+            block = ""
+        ls = [x.strip() for x in block.split("\n") if x.strip()]
+        if ls:
+            name = ls[0]
+            return name, ls[1:6]
+    return company, []
+
+@app.post("/api/statement-of-account")
+def api_statement_of_account():
+    """{rel: a Tax Invoice} or {company, project} -> a Statement of Account
+    PDF for that client project, opened with the PC's PDF reader."""
+    data = request.json or {}
+    brand = current_brand()
+    if not doc_access_ok("INV", "view", brand):
+        return jsonify({"ok": False, "error": "You don't have access to Tax Invoices."}), 403
+    company, project = data.get("company") or "", data.get("project") or ""
+    if data.get("rel"):
+        _f, path = resolve_rel(data["rel"], need="view")
+        rec = engine.parse_filename(os.path.basename(path or "")) or {}
+        if not path or (rec.get("type") or "").upper() != "INV":
+            return jsonify({"ok": False, "error": "Pick a Tax Invoice made in the app."}), 400
+        company, project = rec.get("company_label", ""), rec.get("project_label", "")
+    if not company:
+        return jsonify({"ok": False, "error": "Which client?"}), 400
+    rows, cur, mixed = _statement_for(brand, company, project)
+    if not rows:
+        return jsonify({"ok": False, "error": "No Tax Invoices made in the app for this project yet."}), 404
+    name, lines = _statement_customer(company, rows)
+    days = sorted({r["terms_days"] for r in rows if r.get("terms_days") is not None})
+    terms = ("Immediate" if days == [0] else f"{days[0]} days") if len(days) == 1 else \
+        (f"{days[0]}–{days[-1]} days" if days else "")
+    out_dir = os.path.join(engine.DATA_BASE, "_statements", brand)
+    os.makedirs(out_dir, exist_ok=True)
+    fname = f"{brand}_STATEMENT_{engine._slug(name)}_{engine._slug(project or 'ALL')}_{datetime.date.today().isoformat()}.pdf"
+    out = os.path.join(out_dir, fname)
+    try:
+        html_engine.render_statement_pdf({"customer_name": name, "customer_lines": lines, "project": project,
+                                          "terms": terms, "currency": cur, "invoices": rows}, out, brand)
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": f"Could not make the statement: {e}"}), 500
+    audit.log("statement_of_account", session.get("user", ""), company=company, project=project)
+    opened = True
+    if not data.get("no_open"):
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(out)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", out])
+            else:
+                subprocess.Popen(["xdg-open", out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            opened = False
+    return jsonify({"ok": True, "file": fname, "opened": opened, "invoices": len(rows), "mixed_currency": mixed,
+                    "url": "/statement-file?f=" + fname})
+
+@app.get("/statement-file")
+def statement_file():
+    fname = os.path.basename(request.args.get("f", ""))
+    path = os.path.join(engine.DATA_BASE, "_statements", current_brand(), fname)
+    if not fname.lower().endswith(".pdf") or not os.path.isfile(path):
+        return jsonify({"error": "File not found."}), 404
+    return send_file(path, mimetype="application/pdf", as_attachment=request.args.get("dl") == "1", download_name=fname)
 
 # ---- Files in a job (Edy, 2026-12-17): a Delivery Order, Tax Invoice or
 # Proforma can be linked to a Quotation, either because it was made from it
@@ -24384,7 +24761,7 @@ def _inv_meta_target(rel, need):
         return None, None, (jsonify({"ok": False, "error": _missing_msg(rel)}), 404)
     rec = engine.parse_filename(os.path.basename(path)) or {}
     if (rec.get("type") or "").upper() != "INV":
-        return None, None, (jsonify({"ok": False, "error": "A signed DO can only be attached to a Tax Invoice."}), 400)
+        return None, None, (jsonify({"ok": False, "error": "This only works on a Tax Invoice."}), 400)
     return folder, path, None
 
 @app.post("/api/doc-signed-do")

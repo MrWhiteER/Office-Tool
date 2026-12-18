@@ -2404,6 +2404,82 @@ PO_TERMS_DEFAULT = {
     "note": "Supply strictly as per specification; substitutes require prior approval.",
 }
 
+def render_statement_pdf(data, out_path, brand=None):
+    """Statement of Account for one client project (Edy, 2026-12-18).
+    data keys: customer_name, customer_lines[], project, terms (text),
+    currency, invoices[{number, date (ISO), due (ISO), amount, received,
+    credited, lines[text], state: paid|overdue|due, left (days)}].
+    Plain text everywhere: escaped here (the Jinja env has autoescape off)."""
+    from html import escape as _e
+    cur = data.get("currency") or "AED"
+    style = brand_doc_style(brand)
+    theme = style["theme"]
+    invs, tot_inv, tot_rec, tot_cred, tot_over = [], 0.0, 0.0, 0.0, 0.0
+    n_pay = n_cred = 0
+    over_nums, next_due = [], None
+    for i in data.get("invoices") or []:
+        amount = _f(i.get("amount"))
+        rec = _f(i.get("received"))
+        cred = _f(i.get("credited"))
+        bal = max(0.0, round(amount - rec - cred, 2))
+        tot_inv += amount
+        tot_rec += rec
+        tot_cred += cred
+        n_pay += int(i.get("n_payments") or 0)
+        n_cred += int(i.get("n_credits") or 0)
+        left = i.get("left")
+        if bal <= 0.005:
+            status, color, edge = "Paid in full", "#1f7a54", "#1f7a54"
+        elif left is not None and left < 0:
+            status, color, edge = f"{-left} day{'s' if -left != 1 else ''} overdue", "#c2410c", "#c2410c"
+            tot_over += bal
+            over_nums.append(str(i.get("number")))
+        else:
+            if left == 0:
+                status = "Due today"
+            elif left is not None:
+                status = f"Due in {left} day{'s' if left != 1 else ''}"
+            else:
+                status = "Not yet due"
+            color, edge = "#4b5563", theme.get("primary") or "#33526e"
+            if i.get("due") and (next_due is None or i["due"] < next_due[0]):
+                next_due = (i["due"], bal, str(i.get("number")))
+        invs.append({
+            "number": _e(str(i.get("number") or "")),
+            "date": _fmt_date(i.get("date") or ""), "due": _fmt_date(i.get("due") or "") or "—",
+            "amount": money(amount), "balance": money(bal),
+            "lines": [_e(str(x)) for x in (i.get("lines") or [])],
+            "status": status, "status_color": color, "edge": edge,
+        })
+    balance = max(0.0, round(tot_inv - tot_rec - tot_cred, 2))
+    rec_sub = f"{n_pay} payment{'s' if n_pay != 1 else ''}"
+    if n_cred:
+        rec_sub += f" · {n_cred} credit note{'s' if n_cred != 1 else ''} ({money(tot_cred)})"
+    context = {
+        "company": company_info(brand),
+        **style,
+        "bank": bank_info(brand),
+        "customer_name": _e(data.get("customer_name") or ""),
+        "customer_lines": [_e(x) for x in (data.get("customer_lines") or []) if str(x).strip()],
+        "project": _e(data.get("project") or "All projects"),
+        "date": _fmt_date(data.get("date") or datetime.date.today().isoformat()),
+        "terms": _e(data.get("terms") or ""),
+        "currency": _e(cur),
+        "sum_invoiced": money(tot_inv),
+        "sum_invoiced_sub": f"{len(invs)} tax invoice{'s' if len(invs) != 1 else ''}",
+        "sum_received": money(tot_rec + tot_cred),
+        "sum_received_sub": rec_sub,
+        "overdue_any": tot_over > 0.005,
+        "sum_overdue": money(tot_over),
+        "sum_overdue_sub": ("INV " + ", ".join(_e(n) for n in over_nums[:3]) + (" …" if len(over_nums) > 3 else "")) if over_nums else "",
+        "next_due": _fmt_date(next_due[0]) if next_due else "—",
+        "next_due_sub": f"{money(next_due[1])} · INV {_e(next_due[2])}" if next_due else "Nothing waiting",
+        "invoices": invs,
+        "balance": f"{cur} {money(balance)}",
+        "amount_words": number_to_words(balance, currency=cur),
+    }
+    return render_pdf("statement.html", context, out_path)
+
 RENDERERS = {"QTN2": render_quotation_pdf, "CAT": render_datasheet_pdf, "EXP": render_expense_pdf,
              "INV": render_invoice_pdf, "DO": render_delivery_order_pdf, "PI": render_proforma_invoice_pdf,
              "RV": render_payment_receipt_pdf, "CN": render_credit_note_pdf,
