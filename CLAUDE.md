@@ -3066,3 +3066,13 @@ upload failed (`photo_store._LOCAL_BUSY`, plus the app's retry queue via
 take the cloud's LastModified as their mtime so they don't count as local
 edits. Documents already damaged this way need their prices typed again
 (or their sidecar rebuilt from the PDF).
+
+## Sidebar folds away after a menu click (2026-12-18)
+
+- Edy: the left bar stayed open after picking a menu until you clicked an
+  empty part of the page. Cause: `.rail:focus-within` matched the clicked
+  nav button, which keeps focus. Expansion now uses `:has(:focus-visible)`
+  (keyboard only), and a mouse click on a `.nav` adds `.navpicked`
+  (`initRailAutoClose`), which turns hover expansion off until the pointer
+  leaves the rail. A manual pin (dragged open) and the brand popup's
+  `.pinned` still keep it open.

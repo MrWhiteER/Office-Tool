@@ -7444,13 +7444,19 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
    initRailResizer() near the bottom of the script) — per explicit request,
    drag the handle on the rail's edge left/right to pin it collapsed
    (symbol-only) or expanded (labels showing), independent of hover, and it
-   remembers the choice across restarts (localStorage). */
-.rail:hover,.rail:focus-within,.rail.pinned,.rail.manualpin{width:212px;box-shadow:8px 0 28px rgba(0,0,0,.24)}
+   remembers the choice across restarts (localStorage).
+   Closing after a pick (Edy, 2026-12-18): a mouse click on a .nav adds
+   .navpicked (initRailAutoClose), which turns hover expansion off until the
+   pointer leaves the rail, so the bar folds away as soon as a menu is
+   picked. Keyboard focus only expands it via :focus-visible, because
+   :focus-within also matched the clicked button and kept the bar open until
+   something else on the page took focus. */
+.rail:not(.navpicked):hover,.rail:has(:focus-visible),.rail.pinned,.rail.manualpin{width:212px;box-shadow:8px 0 28px rgba(0,0,0,.24)}
 /* Hover/focus/brand-popup expansion overlays the page: the negative margin
    cancels the extra 148px in the flex row (same curve as width, so the sum
    stays 64px every frame) and .main never reflows. Only a manual pin
    (dragged open) pushes the page, since that's a lasting layout choice. */
-.rail:is(:hover,:focus-within,.pinned):not(.manualpin){margin-right:-148px}
+.rail:is(:not(.navpicked):hover,:has(:focus-visible),.pinned):not(.manualpin){margin-right:-148px}
 /* The draggable handle itself — a sibling of .rail (not a child: living
    inside it would trigger .rail:hover the instant the pointer reaches the
    handle, yanking the rail wider and turning "grab the handle" into
@@ -7465,7 +7471,7 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 .rail-resizer{position:fixed;left:64px;top:0;bottom:0;width:9px;margin-left:-4px;cursor:ew-resize;z-index:21;transition:left .26s cubic-bezier(.32,.08,.24,1)}
 .rail-resizer::after{content:'';position:absolute;top:0;bottom:0;left:4px;width:1px;background:rgba(255,255,255,.16);transition:background .12s,width .12s,left .12s}
 .rail-resizer:hover::after,.rail-resizer.active::after{background:var(--amber);width:3px;left:3px}
-.rail:hover~.rail-resizer,.rail:focus-within~.rail-resizer,.rail.pinned~.rail-resizer,.rail.manualpin~.rail-resizer{left:212px}
+.rail:not(.navpicked):hover~.rail-resizer,.rail:has(:focus-visible)~.rail-resizer,.rail.pinned~.rail-resizer,.rail.manualpin~.rail-resizer{left:212px}
 /* While actively dragging, initRailResizer() drives width/left with inline
    styles every mousemove for direct 1:1 finger-follow — the CSS transition
    would only fight that, so it's switched off for the duration and restored
@@ -7519,9 +7525,9 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
 /* Collapsed: bulb/logo centered, label collapsed to nothing. Expanded (rail
    hovered/focused/pinned): row shifts left and the brand code+chevron fade in
    — see .rail:hover etc. above for what widens the rail itself. */
-.rail:hover .brandbtn,.rail:focus-within .brandbtn,.rail.pinned .brandbtn,.rail.manualpin .brandbtn{justify-content:flex-start;gap:12px;padding:10px 13px}
+.rail:not(.navpicked):hover .brandbtn,.rail:has(:focus-visible) .brandbtn,.rail.pinned .brandbtn,.rail.manualpin .brandbtn{justify-content:flex-start;gap:12px;padding:10px 13px}
 .brandswitchlabel{display:flex;align-items:center;gap:3px;font-size:8.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;max-width:0;opacity:0;overflow:hidden;white-space:nowrap;transition:max-width .2s ease,opacity .12s ease}
-.rail:hover .brandswitchlabel,.rail:focus-within .brandswitchlabel,.rail.pinned .brandswitchlabel,.rail.manualpin .brandswitchlabel{max-width:140px;opacity:1;transition:max-width .26s ease .05s,opacity .2s ease .1s}
+.rail:not(.navpicked):hover .brandswitchlabel,.rail:has(:focus-visible) .brandswitchlabel,.rail.pinned .brandswitchlabel,.rail.manualpin .brandswitchlabel{max-width:140px;opacity:1;transition:max-width .26s ease .05s,opacity .2s ease .1s}
 .chev{font-size:7px;transition:transform .22s;display:inline-block}
 .brandbtn.open .chev{transform:rotate(180deg)}
 /* left offset matches the rail's EXPANDED width (212px)+8px gap: the popup
@@ -7551,9 +7557,9 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
    (hover / keyboard focus-within / brand-popup pinned open): row goes
    left-aligned and the label fades+widens in with a slight delay so it
    doesn't feel like it's racing the rail's own width transition. */
-.rail:hover .nav,.rail:focus-within .nav,.rail.pinned .nav,.rail.manualpin .nav{justify-content:flex-start;padding:11px 0 11px 15px;gap:13px}
+.rail:not(.navpicked):hover .nav,.rail:has(:focus-visible) .nav,.rail.pinned .nav,.rail.manualpin .nav{justify-content:flex-start;padding:11px 0 11px 15px;gap:13px}
 .navlabel{max-width:0;opacity:0;overflow:hidden;white-space:nowrap;transition:max-width .2s ease,opacity .12s ease}
-.rail:hover .navlabel,.rail:focus-within .navlabel,.rail.pinned .navlabel,.rail.manualpin .navlabel{max-width:150px;opacity:1;transition:max-width .28s ease .05s,opacity .22s ease .1s}
+.rail:not(.navpicked):hover .navlabel,.rail:has(:focus-visible) .navlabel,.rail.pinned .navlabel,.rail.manualpin .navlabel{max-width:150px;opacity:1;transition:max-width .28s ease .05s,opacity .22s ease .1s}
 /* Account avatar (rail) — same 21px footprint as .navicon so it lines up
    with every other rail button, just a filled circle + initial instead
    of an outline icon (see openProfileModal()). */
@@ -7576,7 +7582,7 @@ PAGE = r"""<!DOCTYPE html><html lang=en><head><meta charset=utf-8>
   *:not(.btn-spinner):not(.updateoverlayspin),*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
 }
 @media (prefers-reduced-motion:reduce){
-  .rail,.rail:hover,.rail:focus-within,.rail.pinned,.rail.manualpin,.rail-resizer,.nav,.nav .navicon,.nav:hover .navicon,.navlabel,.rail:hover .navlabel,.rail:focus-within .navlabel,.rail.pinned .navlabel,.rail.manualpin .navlabel,.brandbtn,.brandswitchlabel,.rail:hover .brandswitchlabel,.rail:focus-within .brandswitchlabel,.rail.pinned .brandswitchlabel,.rail.manualpin .brandswitchlabel{transition-duration:.001ms!important}
+  .rail,.rail:not(.navpicked):hover,.rail:has(:focus-visible),.rail.pinned,.rail.manualpin,.rail-resizer,.nav,.nav .navicon,.nav:hover .navicon,.navlabel,.rail:not(.navpicked):hover .navlabel,.rail:has(:focus-visible) .navlabel,.rail.pinned .navlabel,.rail.manualpin .navlabel,.brandbtn,.brandswitchlabel,.rail:not(.navpicked):hover .brandswitchlabel,.rail:has(:focus-visible) .brandswitchlabel,.rail.pinned .brandswitchlabel,.rail.manualpin .brandswitchlabel{transition-duration:.001ms!important}
 }
 .main{flex:1;min-width:0}
 .watermark{position:fixed;top:0;left:64px;right:0;bottom:0;z-index:-1;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden}
@@ -23855,6 +23861,12 @@ function initRailResizer(){
     localStorage.setItem('cs_railpin',pin?'1':'0')});
 }
 initRailResizer();
+function initRailAutoClose(){
+  const rail=$('rail');if(!rail)return;
+  rail.addEventListener('click',e=>{
+    if(e.detail&&e.target.closest('.nav'))rail.classList.add('navpicked')});
+  rail.addEventListener('mouseleave',()=>rail.classList.remove('navpicked'))}
+initRailAutoClose();
 window.addEventListener('resize',()=>{renderPreviewPages();fcRenderPreviewPages()});
 checkLogin();
 // Both /api/check-update and /api/apply-update(-progress) are public
