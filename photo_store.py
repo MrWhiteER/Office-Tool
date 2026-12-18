@@ -58,6 +58,8 @@ import json
 import os
 import sys
 import mimetypes
+import threading
+import time
 
 import engine
 
@@ -584,6 +586,53 @@ def delete_photo(filename, allow_bundled_write=False):
 DOCUMENTS_PREFIX = "documents/"
 
 
+# Edy, 2026-12-18: quotation 30770 showed its prices in the PDF but lost
+# them on Edit. The document sync below runs every 30s and re-downloads
+# any local file whose size differs from the cloud copy. Right after a
+# Generate the local PDF and its edit data (.json sidecar, several MB with
+# photos) are NEWER than the cloud copies until their uploads finish, so a
+# sync tick in that window (or after a failed upload) put the OLD cloud
+# copy back over the new local file, and the retry then uploaded that old
+# copy to every PC. The PDF uploads first and usually won; the big sidecar
+# lost. Now a local file is never overwritten while it is being uploaded,
+# while its upload failed and still waits for a retry (kept busy here; the
+# app also passes its retry queue as skip=), or within LOCAL_FRESH_SECONDS
+# of being written on this PC.
+LOCAL_FRESH_SECONDS = 180
+_LOCAL_BUSY = set()
+_LOCAL_BUSY_LOCK = threading.Lock()
+
+def _busy_key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+def mark_local_busy(path):
+    with _LOCAL_BUSY_LOCK:
+        _LOCAL_BUSY.add(_busy_key(path))
+
+def clear_local_busy(path):
+    with _LOCAL_BUSY_LOCK:
+        _LOCAL_BUSY.discard(_busy_key(path))
+
+def is_local_busy(path):
+    with _LOCAL_BUSY_LOCK:
+        return _busy_key(path) in _LOCAL_BUSY
+
+def _local_wins(dest, skip=None):
+    """True when the local file must not be replaced by the cloud copy."""
+    if is_local_busy(dest):
+        return True
+    if skip:
+        try:
+            if skip(dest):
+                return True
+        except Exception:
+            pass
+    try:
+        return time.time() - os.path.getmtime(dest) < LOCAL_FRESH_SECONDS
+    except OSError:
+        return False
+
+
 def upload_document(local_path, key_suffix):
     """
     Best-effort cloud backup of ONE generated document (called from
@@ -612,9 +661,13 @@ def upload_document(local_path, key_suffix):
         return False
     key = DOCUMENTS_PREFIX + key_suffix.replace(os.sep, "/")
     content_type = mimetypes.guess_type(key)[0] or "application/octet-stream"
+    # Stays busy after a failure so the sync can't overwrite it before the
+    # retry uploads it (see _LOCAL_BUSY above).
+    mark_local_busy(local_path)
     try:
         with open(local_path, "rb") as f:
             client.put_object(Bucket=bucket, Key=key, Body=f, ContentType=content_type)
+        clear_local_busy(local_path)
         return True
     except Exception:
         return False
@@ -652,7 +705,7 @@ def delete_document(key_suffix):
         return False
 
 
-def sync_down_documents(local_base_folder, on_progress=None):
+def sync_down_documents(local_base_folder, on_progress=None, skip=None):
     """
     Pulls every object under DOCUMENTS_PREFIX into local_base_folder,
     stripping the "documents/" prefix itself so a key like
@@ -698,8 +751,15 @@ def sync_down_documents(local_base_folder, on_progress=None):
                 dest = os.path.join(local_base_folder, *rest.split("/"))
                 if os.path.isfile(dest) and os.path.getsize(dest) == obj["Size"]:
                     continue
+                if os.path.isfile(dest) and _local_wins(dest, skip):
+                    continue   # local copy is newer and not uploaded yet, see _LOCAL_BUSY
                 os.makedirs(os.path.dirname(dest) or local_base_folder, exist_ok=True)
                 client.download_file(bucket, key, dest)
+                try:   # the cloud's time, so a fresh download doesn't look like a local edit
+                    ts = obj["LastModified"].timestamp()
+                    os.utime(dest, (ts, ts))
+                except Exception:
+                    pass
                 downloaded += 1
                 if on_progress:
                     on_progress(downloaded)

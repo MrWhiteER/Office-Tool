@@ -3051,3 +3051,18 @@ Edy picked option C (mockups in project files `statement/`).
   `#sendpanel` history drawer, All Docs "Sending:" filter chips (Not sent
   yet / Sent, waiting for reply / Follow-up due), and "Follow-ups due" on
   Home (`/api/followups-due`).
+
+## Sync never overwrites a newer local file (2026-12-18)
+
+Lea's quotation 30770: the PDF showed prices but Edit showed none. The
+30s document sync (`photo_store.sync_down_documents`) re-downloaded any
+file whose size differed from the cloud copy, so right after a Generate,
+while the big `.json` sidecar was still uploading (or after its upload
+failed), it put the OLD cloud sidecar back over the new one and the retry
+then spread that old copy to every PC. The PDF uploads first and usually
+survived. Now the sync skips a local file that is being uploaded or whose
+upload failed (`photo_store._LOCAL_BUSY`, plus the app's retry queue via
+`skip=`), or that was written on this PC in the last 3 minutes. Downloads
+take the cloud's LastModified as their mtime so they don't count as local
+edits. Documents already damaged this way need their prices typed again
+(or their sidecar rebuilt from the PDF).

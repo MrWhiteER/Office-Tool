@@ -26399,11 +26399,25 @@ def api_cat_rerender_all():
 # small JSON — a slower-but-real cadence here beats hammering R2 with
 # full bucket listings every few seconds. Best-effort: sync_down_documents
 # already swallows "not configured"/offline on its own.
+def _pending_upload_paths():
+    """Every local file whose cloud upload failed and waits for a retry
+    (document, its .json sidecar and .meta.json) — the sync must not put
+    the older cloud copy back over them (see photo_store._LOCAL_BUSY)."""
+    out = set()
+    for it in _load_pending_cloud_uploads():
+        for p in (it.get("pdf"), it.get("xlsx")):
+            if p:
+                out.update(os.path.normcase(os.path.abspath(x)) for x in
+                           (p, engine.sidecar_path(p), _doc_meta_path(p)))
+    return out
+
 def _documents_sync_loop():
     migrated = False
     while True:
         try:
-            r = photo_store.sync_down_documents(CLOUD_DOCS_BASE)
+            pending = _pending_upload_paths()
+            r = photo_store.sync_down_documents(
+                CLOUD_DOCS_BASE, skip=lambda p: os.path.normcase(os.path.abspath(p)) in pending)
             _HEALTH["doc_sync_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             _HEALTH["doc_sync_ok"] = bool(r.get("ok")) if isinstance(r, dict) else None
             # once per app start, right after the first successful pull (so
