@@ -725,6 +725,31 @@ $internalDst = Join-Path $dst "_internal"
 $internalBak = Join-Path $dst "_internal.bak"
 $exeBak = Join-Path $dst "OfficeTool.exe.bak"
 
+# Another copy of this same install still running (e.g. hidden in the
+# tray) keeps _internal\ locked. Swapping then fails halfway, and the old
+# rollback deleted every unlocked file of the WORKING app (2026-12-19:
+# 45 of ~5,000 files left, "Cannot find win-arm64"). Wait for such copies;
+# if they're still there, leave the installed app untouched.
+function OtherCopies {
+    Get-Process -Name "OfficeTool" -ErrorAction SilentlyContinue | Where-Object {
+        $_.Id -ne $targetPid -and $_.Path -and ($_.Path -eq $exe)
+    }
+}
+$n = 0
+while ((OtherCopies) -and ($n -lt 40)) {
+    Start-Sleep -Milliseconds 250
+    $n++
+}
+if (OtherCopies) {
+    Log "another Office Tool from this folder is still running; update NOT installed, current version left as it was"
+    try { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue } catch {}
+    exit 0
+}
+
+# $backedUp turns true only once the working _internal\ has really been
+# renamed to _internal.bak. Until then rollback must not delete anything.
+$backedUp = $false
+
 try {
     if (Test-Path $internalBak) { Remove-Item -Recurse -Force $internalBak -ErrorAction SilentlyContinue }
     if (Test-Path $exeBak) { Remove-Item -Force $exeBak -ErrorAction SilentlyContinue }
@@ -732,8 +757,9 @@ try {
     # Back up the CURRENT (working) files before touching anything, so a
     # failure partway through this block can restore a known-good app
     # instead of leaving a half-swapped, unlaunchable one.
-    if (Test-Path $internalDst) { Rename-Item -Path $internalDst -NewName "_internal.bak" }
     if (Test-Path $exe) { Copy-Item -Path $exe -Destination $exeBak -Force }
+    if (Test-Path $internalDst) { Rename-Item -Path $internalDst -NewName "_internal.bak" }
+    $backedUp = $true
 
     Move-Item -Path (Join-Path $src "_internal") -Destination $internalDst -Force
     Copy-Item -Path (Join-Path $src "OfficeTool.exe") -Destination $exe -Force
@@ -762,8 +788,14 @@ try {
 } catch {
     Log ("swap FAILED: " + $_.Exception.Message + " -- rolling back to the previous version")
     try {
-        if (Test-Path $internalDst) { Remove-Item -Recurse -Force $internalDst -ErrorAction SilentlyContinue }
-        if (Test-Path $internalBak) { Rename-Item -Path $internalBak -NewName "_internal" }
+        if ($backedUp -and (Test-Path $internalBak)) {
+            # Only now is _internal\ the NEW (half-copied) one; the working
+            # one is safe in _internal.bak. Before the rename succeeded,
+            # _internal\ is still the working app and is left alone.
+            if (Test-Path $internalDst) { Remove-Item -Recurse -Force $internalDst -ErrorAction SilentlyContinue }
+            if (Test-Path $internalDst) { throw "could not clear the half-installed _internal folder" }
+            Rename-Item -Path $internalBak -NewName "_internal"
+        }
         if (Test-Path $exeBak) { Copy-Item -Path $exeBak -Destination $exe -Force }
         Start-Process -FilePath $exe
         Log "rollback complete, previous version relaunched"
