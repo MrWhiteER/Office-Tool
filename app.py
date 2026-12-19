@@ -7955,6 +7955,61 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 #v-build:not(.hide){display:flex;flex-direction:column;height:calc(100vh - 56px)}
 #v-build>.wrap{flex:1 1 0;min-height:0;height:auto}
 @media(max-width:980px){#v-build:not(.hide){display:block;height:auto}}
+/* ---- Ribbon (Edy, 2026-12-19): one Office-style bar on every screen.
+   Format first (amber), then File, Status, Details, Generate far right.
+   Cards that used to sit in the left panel (Currency/Discount/VAT, Terms,
+   Notes, Family...) are MOVED into .ribpop pop-outs at start-up, so all
+   their ids and handlers stay the same. */
+.ribbon{display:flex;align-items:stretch;background:var(--card-bg);border-top:3px solid var(--amber);border-bottom:1px solid var(--line);box-shadow:0 3px 10px rgba(20,20,20,.08);padding:6px 12px 0;min-height:84px;box-sizing:border-box;flex-shrink:0;position:relative;z-index:6;overflow-x:auto;overflow-y:hidden}
+.rg{display:flex;flex-direction:column;padding:0 12px;border-right:1px solid var(--line);flex-shrink:0}
+.rg:last-child{border-right:none}
+.rg.hide{display:none}
+.rg .ri{flex:1;display:flex;align-items:center;gap:4px}
+.rg .rl{font-size:9.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);text-align:center;padding:3px 0 6px;white-space:nowrap}
+.rg.rgfmt .rl{color:var(--amber2);font-weight:700}
+.rg.rggen{margin-left:auto;border-right:none;justify-content:center}
+.rb{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:1px solid transparent;background:transparent;border-radius:7px;padding:4px 8px;font-size:12px;font-weight:600;color:var(--ink);min-width:48px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.rb svg{width:20px;height:20px;color:var(--muted)}
+.rb:hover,.rb.open{background:var(--seg-bg)}
+.rb.hide{display:none}
+.fsw{display:inline-flex;border:1.5px solid var(--amber);border-radius:10px;padding:3px;background:var(--tint);gap:3px}
+.fsw button{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;border:none;border-radius:7px;font-size:13.5px;font-weight:700;color:var(--amber2);background:transparent;white-space:nowrap;cursor:pointer;font-family:inherit}
+.fsw button.on{background:var(--amber);color:#fff;box-shadow:0 1px 3px rgba(150,90,0,.35);cursor:default}
+.fsw button.on:before{content:'\2713';font-size:12px}
+.fsw.single button{cursor:default}
+.stbtn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--seg-bg);color:var(--ink);font-weight:700;font-size:13px;border-radius:20px;padding:7px 14px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.stbtn .d{width:8px;height:8px;border-radius:50%;background:var(--stc,var(--muted))}
+.stbtn .car{font-size:10px;opacity:.6}
+.ribgen{background:var(--ink);color:var(--card-bg);border:none;border-radius:8px;padding:10px 18px;font-weight:700;font-size:13.5px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.ribpop{position:fixed;z-index:246;background:var(--card-bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.18);width:440px;max-width:calc(100vw - 16px);max-height:calc(100vh - 170px);overflow:auto;display:none;transform-origin:top center}
+.ribpop.open{display:block;animation:ribpopIn .16s cubic-bezier(.23,1,.32,1)}
+@keyframes ribpopIn{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+.ribpop>.card{margin:0;border:none;box-shadow:none;background:transparent}
+.ribpop .ribpophead{display:flex;align-items:center;padding:12px 16px 0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.sttrack{position:relative;display:flex;padding:14px 8px 12px}
+.sttrack:before{content:'';position:absolute;left:var(--tk0,10%);right:var(--tk0,10%);top:21px;height:3px;border-radius:3px;background:var(--seg-bg)}
+.sttrack .fill{position:absolute;left:var(--tk0,10%);top:21px;height:3px;border-radius:3px;background:var(--stc,var(--success))}
+.sttrack button{flex:1;text-align:center;position:relative;font-size:11.5px;color:var(--muted);font-weight:500;border:none;background:none;cursor:pointer;padding:0;font-family:inherit}
+.sttrack button i{display:block;width:13px;height:13px;border-radius:50%;background:var(--card-bg);border:2px solid var(--line);margin:1px auto 6px;box-sizing:border-box}
+.sttrack button.done i{background:var(--stc,var(--success));border-color:var(--stc,var(--success))}
+.sttrack button.on{color:var(--stc,var(--success));font-weight:700}
+.sttrack button.on i{background:var(--card-bg);border:4px solid var(--stc,var(--success));width:15px;height:15px;margin-top:0}
+.stnone{margin-left:auto;font-size:11.5px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:3px 9px;background:none;cursor:pointer;font-family:inherit;text-transform:none;letter-spacing:0;font-weight:600}
+.stnone.on{background:var(--seg-bg);color:var(--ink)}
+/* Tab bar: tabs hang from the ribbon, double line under it */
+.doctabstrip#doctabstrip{border-top:none;border-bottom:1px solid var(--line);box-shadow:0 2px 0 var(--card-bg),0 3px 0 var(--line);margin-bottom:3px;padding:0 14px 8px;background:var(--canvas)}
+#doctabstrip .doctab{margin-top:-1px}
+#doctabstrip .doctab.on{background:var(--card-bg);border-color:var(--line);border-bottom:2px solid var(--amber);color:var(--ink)}
+#modebar,#qtn2-statusseg-top,#po-mode-card,#inv-kind-card{display:none!important}
+#editmodalbody.hasribbon{display:flex;flex-direction:column;overflow:hidden}
+#editmodalbody.hasribbon>.wrap{flex:1 1 0;min-height:0;height:auto}
+/* List screens: the filter bars move into a ribbon pinned under the title bar */
+.listribbon{position:sticky;top:56px;z-index:5;flex-wrap:wrap;row-gap:4px;overflow:visible}
+.listribbon .rg .ri{flex-wrap:wrap}
+.listribbon .filterbar{border:none;background:transparent;padding:0;box-shadow:none;flex-wrap:nowrap}
+.listribbon .fsw{flex-wrap:wrap}
+.listribbon .filterbar,.listribbon .seg{margin:0!important}
+@media(max-width:980px){.ribbon .rl{display:none}}
 /* Per explicit request: hover/open/close all animated. Hover is a plain
    CSS transition (lift + shadow, listed alongside the existing background/
    color transition below). Open/close use real @keyframes instead, since
@@ -9040,6 +9095,26 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
         child — exitEditMode() re-inserts buildwrap right after THIS
         element (not v-build's literal firstChild anymore) when the
         edit-existing-document overlay closes, see its own comment. -->
+   <div class=ribbon id=ribbon>
+    <div class="rg rgfmt"><div class=ri><div class=fsw id=rib-fmt></div></div><div class=rl>Format</div></div>
+    <div class=rg><div class=ri>
+      <button type=button class=rb id=rib-new onclick="startNewDocument()" title="Clear the form and start a brand-new document"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9 14h6"/></svg><span>New</span></button>
+      <button type=button class=rb id=rib-drafts onclick="openDraftsPicker(event)" title="Saved drafts"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Drafts ▾</span></button>
+      <button type=button class=rb id=rib-print onclick="printCurrentDoc()" title="Print the saved document"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M6 9V3h12v6"/><rect x=3 y=9 width=18 height=8 rx=2 /><path d="M6 14h12v7H6z"/></svg><span>Print</span></button>
+      <button type=button class=rb id=rib-import onclick="pickCatImportFile()" title="Read a manufacturer's datasheet PDF and pre-fill this form"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 19h16"/></svg><span>Import PDF</span></button>
+    </div><div class=rl>File</div></div>
+    <div class=rg id=rib-status-g><div class=ri><button type=button class=stbtn id=rib-status onclick="ribToggle('status',this)"><span class=d></span><span id=rib-status-t>Draft</span><span class=car>▾</span></button></div><div class=rl>Status</div></div>
+    <div class=rg id=rib-details-g><div class=ri>
+      <button type=button class=rb id=rib-client onclick="openClientPicker(event)" title="Pick a saved client"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=8 r=4 /><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Client ▾</span></button>
+      <button type=button class=rb id=rib-dv onclick="ribToggle('discvat-card',this)" title="Currency, discount and VAT"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=12 r=9 /><path d="M15 9.5a3 3 0 0 0-3-1.5c-1.7 0-3 .9-3 2s1.3 1.7 3 2 3 .9 3 2-1.3 2-3 2a3 3 0 0 1-3-1.5M12 6v12"/></svg><span>AED ▾</span></button>
+      <button type=button class=rb id=rib-invterms onclick="ribToggle('inv-terms-wrap',this)" title="Payment terms"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><rect x=3 y=5 width=18 height=16 rx=2 /><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Payment ▾</span></button>
+      <button type=button class=rb id=rib-qterms onclick="ribToggle('qtn2-terms-card',this)" title="Terms and conditions"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span>Terms ▾</span></button>
+      <button type=button class=rb id=rib-poterms onclick="ribToggle('po-terms-card',this)" title="Terms and instructions"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span>Terms ▾</span></button>
+      <button type=button class=rb id=rib-notes onclick="ribToggle('notes-card',this)" title="Notes printed on the document"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M4 5h16M4 10h16M4 15h10"/></svg><span>Notes ▾</span></button>
+      <button type=button class=rb id=rib-family onclick="ribToggle('cat-sec-family',this)" title="Product family"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><rect x=3 y=4 width=7 height=7 rx=1.5 /><rect x=14 y=4 width=7 height=7 rx=1.5 /><rect x=8.5 y=14 width=7 height=7 rx=1.5 /></svg><span>Family ▾</span></button>
+    </div><div class=rl>Details</div></div>
+    <div class="rg rggen"><div class=ri><button type=button class=ribgen id=rib-gen onclick=onGenerateClick()>Generate PDF</button></div><div class=rl>&nbsp;</div></div>
+   </div>
    <div class=doctabstrip id=doctabstrip></div>
    <div class=wrap id=buildwrap>
     <div class=left>
@@ -11653,7 +11728,8 @@ function view(v){
   // button's own HTML comment); the click handler itself, not this
   // toggle, is what decides whether there's actually a saved document
   // open to print right now (EDITING) vs. an unsaved in-progress draft.
-  $('bar-print-btn').style.display=isDoc?'':'none';
+  $('bar-print-btn').style.display='none';  // Print lives in the ribbon now
+  ribShowList(v);ribClose();
   DOC_VIEW_LIST.forEach(dv=>$('n-'+dv).classList.toggle('on',v===dv));
   if(v=='menu')$('title').textContent='Menu';if(v=='all')loadIndex();if(v=='clients'){$('title').textContent='Clients';loadClientsView()}if(v=='cloudmanager'){$('title').textContent='Cloud Manager';loadCloudManagerPhotos()}if(v=='trash'){$('title').textContent='Recycle Bin';loadTrash()}if(v=='settings')loadSettings();if(v=='submissions')loadSubmissions();if(v=='samples')loadSamplesView();if(v=='all')$('title').textContent='All Docs';if(v=='submissions')$('title').textContent='Submissions';if(v=='statement')$('title').textContent='Statement';if(v=='statement'){loadStatement();if(STMT_TAB==='clients')loadClientBalances()}if(v=='conversion'){$('title').textContent='Sales Performance';loadConversion()}if(v=='fullcatalog'){$('title').textContent='Full Catalog Builder';loadFullCatalogView()}if(v=='scanner')$('title').textContent='Scanner'}
 // The one way to open a document screen — every rail button and Menu tile
@@ -13005,7 +13081,8 @@ function applyInvKindUI(){
   const n=$('h-number');
   if(TYPE==='INV'&&n&&n.previousElementSibling)n.previousElementSibling.textContent=INV_KIND==='PI'?'PI Number':'INV Number';
   const g=$('genbtn');
-  if(TYPE==='INV'&&g)g.textContent=INV_KIND==='PI'?'Generate PDF':'Generate Excel + PDF'}
+  if(TYPE==='INV'&&g)g.textContent=INV_KIND==='PI'?'Generate PDF':'Generate Excel + PDF';
+  ribSync()}
 // Numbering fix (Edy, 2026-12-17): flipping the switch on an OPEN file
 // used to keep EDITING pointed at it, so Generate sent it as `replace` and
 // the server deleted the Tax Invoice while saving the Proforma (its number
@@ -13045,7 +13122,8 @@ function applyPoModeUI(){
   if(isPo){
     $('discvat-card').classList.toggle('hide',list);
     $('po-terms-card').classList.toggle('hide',list);
-  }}
+  }
+  ribSync()}
 function setPoMode(m,silent){
   PO_MODE=m==='list'?'list':'po';
   COLS.PO=PO_MODE==='list'?COLS.PO_LIST:PO_COLS_ORDER;
@@ -13092,6 +13170,114 @@ function ilAutofill(it){
     if(cur==null||cur===''||cur===prev[k])it[k]=auto[k]});
   it.il_auto=auto}
 function startNewDocument(){setType(VISIBLE_TYPES.includes(TYPE)?TYPE:'QTN2')}
+// ---------------------------------------------------------------- Ribbon (Edy, 2026-12-19)
+// One Office-style bar above every document screen: Format (first, amber),
+// File, Status (a pill; the Draft-to-Received track slides down on click),
+// Details pop-outs, Generate. The pop-outs hold the SAME cards that used to
+// sit in the left panel (moved once by ribInit), so every id, handler,
+// draft/restore path and the preview's click-to-field jump keep working.
+const RIB_POPS=['discvat-card','inv-terms-wrap','qtn2-terms-card','po-terms-card','notes-card','cat-sec-family'];
+const RIB_STC={Draft:'var(--muted)',Sent:'var(--info)',Approved:'var(--success)',Revised:'var(--warning)','Pending Approval':'var(--warning)',Received:'var(--success)',None:'var(--muted)'};
+let RIB_OPEN=null;
+function ribInit(){
+  if(!$('ribbon')||$('ribpop-status'))return;
+  const mk=id=>{const p=document.createElement('div');p.className='ribpop';p.id='ribpop-'+id;document.body.appendChild(p);return p};
+  mk('status');
+  RIB_POPS.forEach(id=>{const el=$(id);if(!el)return;const p=mk(id);
+    if(!el.classList.contains('card'))p.style.padding='14px 16px';
+    p.appendChild(el)});
+  // Fields typed in a pop-out update the ribbon labels (currency code etc.)
+  ['input','change'].forEach(ev=>document.addEventListener(ev,e=>{if(e.target&&e.target.closest&&e.target.closest('.ribpop'))ribSync()}));
+  ribSync()}
+function ribVis(id){const el=$(id);return !!el&&!el.classList.contains('hide')}
+// All Docs and Clients: their filter bars move into a ribbon pinned under
+// the title bar (same look as the document ribbon, main switch first).
+function ribInitLists(){
+  const mk=(id,view,groups)=>{
+    if($(id))return;const v=$(view);if(!v)return;
+    const r=document.createElement('div');r.className='ribbon listribbon hide';r.id=id;
+    groups.forEach(([label,els,fmt])=>{
+      const g=document.createElement('div');g.className='rg'+(fmt?' rgfmt':'');
+      const ri=document.createElement('div');ri.className='ri';
+      els.filter(Boolean).forEach(el=>{if(fmt)el.classList.add('fsw');ri.appendChild(el)});
+      const rl=document.createElement('div');rl.className='rl';rl.textContent=label;
+      g.appendChild(ri);g.appendChild(rl);r.appendChild(g)});
+    v.parentNode.insertBefore(r,v)};
+  mk('ribbon-all','v-all',[['Show',[$('alldocstypeseg')],1],['Find',[document.querySelector('#v-all>.filterbar')]]]);
+  const cf=document.querySelector('#v-clients>.filterbar');
+  mk('ribbon-clients','v-clients',[['Group by',[$('clientgroupseg')],1],['Clients',[cf]]])}
+function ribShowList(v){
+  [['ribbon-all','all'],['ribbon-clients','clients']].forEach(([id,vv])=>{const r=$(id);if(r)r.classList.toggle('hide',v!==vv)})}
+function ribSync(){try{ribSyncNow()}catch(e){}}  // can run before later globals (EDIT_MODE...) exist
+function ribSyncNow(){
+  if(!$('ribbon'))return;
+  const t=TYPE;
+  let opts;
+  if(t==='PO')opts=[['Purchase Order',PO_MODE!=='list',"setPoMode('po')"],['Item List',PO_MODE==='list',"setPoMode('list')"]];
+  else if(t==='INV')opts=[['Tax Invoice',INV_KIND!=='PI',"setInvKind('INV')"],['Proforma Invoice',INV_KIND==='PI',"setInvKind('PI')"]];
+  else opts=[[LABEL[t]||t,true,'']];
+  const f=$('rib-fmt');f.classList.toggle('single',opts.length<2);
+  const fh=opts.map(o=>'<button type=button class="'+(o[1]?'on':'')+'"'+(o[1]||!o[2]?'':' onclick="'+o[2]+'"')+'>'+escHtml(o[0])+'</button>').join('');
+  if(f.dataset.h!==fh){f.innerHTML=fh;f.dataset.h=fh}
+  $('rib-new').classList.toggle('hide',EDIT_MODE);
+  $('rib-drafts').classList.toggle('hide',EDIT_MODE);
+  $('rib-import').classList.toggle('hide',t!=='CAT'||EDIT_MODE);
+  const ql=isQtnLike(t);
+  $('rib-status-g').classList.toggle('hide',!ql);
+  if(ql){$('rib-status-t').textContent=qtn2Status;$('rib-status').style.setProperty('--stc',RIB_STC[qtn2Status]||'var(--muted)')}
+  const show=(b,on)=>{$(b).classList.toggle('hide',!on);return on};
+  let any=false;
+  any=show('rib-client',ribVis('clientcard'))||any;
+  $('rib-client').querySelector('span').textContent=(t==='PO'?'Supplier':'Client')+' ▾';
+  any=show('rib-dv',ribVis('discvat-card'))||any;
+  $('rib-dv').querySelector('span').textContent=(($('doc-currency')||{}).value||'AED')+' ▾';
+  any=show('rib-invterms',t==='INV'&&ribVis('inv-terms-wrap'))||any;
+  any=show('rib-qterms',ribVis('qtn2-terms-card'))||any;
+  any=show('rib-poterms',ribVis('po-terms-card'))||any;
+  any=show('rib-notes',ribVis('notes-card'))||any;
+  any=show('rib-family',ribVis('cat-sec-family'))||any;
+  $('rib-details-g').classList.toggle('hide',!any);
+  $('rib-gen').textContent=$('genbtn').textContent;
+  // A pop-out whose card no longer applies to this document closes
+  if(RIB_OPEN&&RIB_OPEN!=='status'&&!ribVis(RIB_OPEN))ribClose();
+  if(RIB_OPEN==='status'&&!ql)ribClose()}
+function ribClose(){
+  document.querySelectorAll('.ribpop.open').forEach(p=>p.classList.remove('open'));
+  document.querySelectorAll('#ribbon .open').forEach(b=>b.classList.remove('open'));
+  RIB_OPEN=null}
+function ribPlace(pop,btn){
+  const r=btn.getBoundingClientRect(),w=pop.offsetWidth;
+  pop.style.left=Math.max(8,Math.min(r.left+r.width/2-w/2,window.innerWidth-w-8))+'px';
+  pop.style.top=(r.bottom+8)+'px'}
+function ribToggle(id,btn,keep){
+  const pop=$('ribpop-'+id);if(!pop)return;
+  const was=pop.classList.contains('open');
+  if(was&&keep)return;
+  ribClose();if(was)return;
+  if(id==='status')ribRenderStatus();
+  pop.classList.add('open');btn.classList.add('open');RIB_OPEN=id;
+  ribPlace(pop,btn)}
+// Opens the pop-out holding el (used when the preview jumps to a field in it)
+function ribReveal(el){
+  const pop=el&&el.closest&&el.closest('.ribpop');if(!pop||pop.classList.contains('open'))return;
+  const id=pop.id.replace('ribpop-',''),btn=document.querySelector('#ribbon [onclick*="\''+id+'\'"]');
+  if(btn)ribToggle(id,btn,true)}
+function ribRenderStatus(){
+  const pop=$('ribpop-status'),list=statusListFor(TYPE).filter(s=>s!=='None');
+  const cur=qtn2Status,i=list.indexOf(cur),n=list.length||1;
+  pop.style.setProperty('--stc',RIB_STC[cur]||'var(--muted)');
+  pop.innerHTML='<div class=ribpophead>Change status<button type=button class="stnone'+(cur==='None'?' on':'')+'" onclick="ribSetStatus(\'None\')">None</button></div>'
+    +'<div class=sttrack style="--tk0:'+(50/n)+'%"><span class=fill style="width:'+(i>0?i*100/n:0)+'%"></span>'
+    +list.map((s,k)=>'<button type=button class="'+(s===cur?'on':(i>=0&&k<i?'done':''))+'" onclick="ribSetStatus(\''+s+'\')"><i></i>'+escHtml(s==='Pending Approval'?'Pending':s)+'</button>').join('')+'</div>'}
+function ribSetStatus(s){setQtn2Status(s);ribClose()}
+document.addEventListener('mousedown',e=>{
+  if(!RIB_OPEN)return;
+  // Clicks inside the pop-out, on its own button, or in a floating helper a
+  // pop-out field opened (autocomplete, rich-text toolbar, pickers) keep it open
+  if(e.target.closest('.ribpop,#ribbon .open,.clientpicker,#richtoolbar,.acpop,.cpitem'))return;
+  ribClose()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&RIB_OPEN)ribClose()});
+window.addEventListener('resize',()=>{if(RIB_OPEN)ribClose()});
 // Which document type the form is currently showing. Each type is its own
 // sidebar entry (see DOC_VIEWS/openDocType) — the rail highlight is handled
 // by view(), so this is purely about swapping the form's own cards.
@@ -13127,7 +13313,8 @@ function setType(t,silent){hideGenDone();TYPE=t;pvActivate(t);
     // skip the normal 700ms typing-debounce and render right away, so the
     // preview pane doesn't sit on the PREVIOUS tool's page for another
     // three-quarters of a second after you've already moved on.
-    runPreview()}}
+    runPreview()}
+  ribSync()}
 // The "wipe the live form to a blank new document of type t" logic,
 // pulled out of setType()'s own !silent branch above (which still calls
 // this — behavior there is unchanged) so a new document TAB can blank the
@@ -13254,7 +13441,7 @@ const PO_TERMS_DEFAULT={delivery:'To site as per address above, on or before req
   note:'Supply strictly as per specification; substitutes require prior approval.'};
 function resetPoTerms(t){t=t||PO_TERMS_DEFAULT;['delivery','payment','note'].forEach(k=>{$('po-terms-'+k).value=t[k]??PO_TERMS_DEFAULT[k]})}
 function collectPoTerms(){const o={};['delivery','payment','note'].forEach(k=>{o[k]=$('po-terms-'+k).value.trim()});return o}
-function setQtn2Status(s){qtn2Status=s;document.querySelectorAll('#qtn2-statusseg-top button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));schedulePreview()}
+function setQtn2Status(s){qtn2Status=s;document.querySelectorAll('#qtn2-statusseg-top button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));schedulePreview();ribSync()}
 function composedCustomerAddress(){
   const base=richText($('customer_address'));
   const pobox=$('customer_pobox').value.trim(),city=$('customer_city').value.trim();
@@ -18763,7 +18950,7 @@ function showPreviewPages(n,draftId,fileRel){
 // matches the latest bump is ever allowed to touch the screen — any older
 // one is silently dropped, whatever order the responses actually arrive in.
 let previewTimer=null, previewSeq=0, previewInFlight=false, previewPending=false;
-function schedulePreview(){hideGenDone();clearTimeout(previewTimer);previewTimer=setTimeout(runPreview,450)}
+function schedulePreview(){hideGenDone();ribSync();clearTimeout(previewTimer);previewTimer=setTimeout(runPreview,450)}
 function fieldVal(el){return el.classList.contains('richbox')?richText(el):el.value}
 function setFieldVal(el,v){if(el.classList.contains('richbox'))el.innerHTML=v??'';else el.value=v??el.value}
 // Real bug, found live while verifying multi-document tabs: opening
@@ -18893,9 +19080,11 @@ function pvFieldText(el){
   return el.value||''}
 function pvCandidates(){
   const root=document.querySelector('#buildwrap .left');if(!root)return[];
-  return [...root.querySelectorAll('input,textarea,select,.richbox,[contenteditable=true]')].filter(el=>{
+  const pops=[...document.querySelectorAll('.ribpop')];
+  return [root,...pops].flatMap(r=>[...r.querySelectorAll('input,textarea,select,.richbox,[contenteditable=true]')]).filter(el=>{
     if(el.tagName==='INPUT'&&/^(checkbox|radio|file|hidden|color|range|button|submit)$/i.test(el.type))return false;
     if(el.closest('.hide'))return false;
+    if(el.closest('.ribpop'))return true;
     if(el.getClientRects().length)return true;
     return !!el.closest('.collapsed')})}  // inside a collapsed section — reopened on jump
 function pvFindField(hit){
@@ -18931,6 +19120,7 @@ function pvJumpToField(el,word){
     const again=(sel&&document.querySelector('#buildwrap .left '+sel))||pvCandidates()[idx];
     if(again){el=again;pvFocusField(again,word,true)}},ms))}
 function pvFocusField(el,word,quiet){
+  ribReveal(el);
   el.closest('.collapsed')&&el.closest('.collapsed').classList.remove('collapsed');
   if(!quiet)el.scrollIntoView({behavior:'smooth',block:'center'});
   try{el.focus({preventScroll:true})}catch(e){el.focus()}
@@ -19670,8 +19860,11 @@ function enterDocEditMode(label){
   EDIT_MODE=true;
   $('editmodaltitle').textContent=label;
   $('editwarnbanner').textContent=EDIT_BANNER_DEFAULT;
+  $('editmodalbody').appendChild($('ribbon'));
   $('editmodalbody').appendChild($('buildwrap'));
+  $('editmodalbody').classList.add('hasribbon');
   $('modebar').classList.add('hide');
+  ribClose();ribSync();
   $('editmodal').classList.remove('hide');
   // Snapshot AFTER the caller has finished populating every field, so the
   // diff shown before saving only reflects the user's own edits — not the
@@ -19689,6 +19882,9 @@ function exitEditMode(){
   // comment) — buildwrap's restored position is right after it, not
   // v-build's literal firstChild anymore.
   $('v-build').insertBefore($('buildwrap'),$('doctabstrip').nextSibling);
+  $('v-build').insertBefore($('ribbon'),$('doctabstrip'));
+  $('editmodalbody').classList.remove('hasribbon');
+  ribClose();
   $('modebar').classList.remove('hide');
   $('editmodal').classList.add('hide');
   setType('QTN2')}
@@ -22896,7 +23092,7 @@ function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'
 function bootApp(){
   // The first form and its preview wait for the profile, or they are made
   // in the default ARTEMIS format before the real profile is known.
-  Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
+  ribInit();ribInitLists();Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
   loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');

@@ -3182,3 +3182,35 @@ Datasheet. What was lost, and the fixes:
   Artemis's details (an unknown brand gets its name only and no bank). The INV/DO Excel templates hold
   the Artemis logo as a page-header picture (`&G`) for every brand, but
   openpyxl drops it on save, so generated Excel copies have no logo at all.
+## Universal ribbon (2026-12-19)
+
+Edy picked an Office-style ribbon (mockups in project files `po-slider/`,
+plan in `po-slider/universal/ribbon-plan.md`).
+- Document screens: `#ribbon` is the first child of `#v-build` (above the doc
+  tab strip, so ribbon + tabs stay pinned while `.left`/preview scroll).
+  Groups: **Format** first in amber (`#rib-fmt`: PO / Item List,
+  Tax Invoice / Proforma, else the doc name), File (New, Drafts, Print,
+  Import PDF for CAT), Status (QTN2/PO pill; click slides down the progress
+  track `#ribpop-status`, None as a small button), Details, Generate.
+  `ribSync()` (called from setType, applyPoModeUI, applyInvKindUI,
+  setQtn2Status, schedulePreview and any input in a pop-out) shows only the
+  buttons whose card applies to the current type.
+- Details pop-outs: `ribInit()` MOVES `discvat-card`, `inv-terms-wrap`,
+  `qtn2-terms-card`, `po-terms-card`, `notes-card`, `cat-sec-family` into
+  `.ribpop` containers once at start-up, so ids/handlers/restore code are
+  unchanged. `pvCandidates` includes pop-out fields and `pvFocusField`
+  opens the pop-out first (`ribReveal`). `.ribpop` is z-index 246 (above
+  `#editmodal`).
+- `#modebar`, `#qtn2-statusseg-top`, `#po-mode-card`, `#inv-kind-card` stay
+  in the DOM (their logic still runs) but are hidden by CSS. The bar's
+  Print button is hidden; Print is in the ribbon. The bottom Save as Draft /
+  Generate row is kept.
+- Edit mode: `enterDocEditMode` moves `#ribbon` into `#editmodalbody`
+  (`.hasribbon` makes it a flex column), `exitEditMode` puts it back before
+  `#doctabstrip`. New/Drafts hide in edit mode.
+- Tab strip: tabs hang from the ribbon, double line under the strip.
+- All Docs / Clients: `ribInitLists()` moves `#alldocstypeseg` + the filter
+  bar (and `#clientgroupseg` + the clients filter bar) into `.listribbon`
+  bars pinned under the title bar; `view()` shows the right one
+  (`ribShowList`). Samples, Statement, Sales Performance, Settings and the
+  Recycle Bin don't have a ribbon yet.
