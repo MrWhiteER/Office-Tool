@@ -5566,7 +5566,7 @@ def api_generate():
                 # res["xlsx"]: the PDF + sidecar stay the editable original.
                 list_xlsx = os.path.splitext(pdf_path)[0] + ".xlsx"
                 if (data.get("po_mode") or "") in ("list", "item_list"):
-                    html_engine.write_item_list_xlsx(data, list_xlsx)
+                    html_engine.write_item_list_xlsx(data, list_xlsx, brand=gen_brand)
                     extra_xlsx = list_xlsx
                 elif os.path.exists(list_xlsx):
                     os.remove(list_xlsx)
@@ -7149,6 +7149,8 @@ def api_preview_draft():
     lock = session.get("brand_lock") or []
     if brand not in engine.BRANDS or (lock and brand not in lock):
         brand = current_brand()
+    if dtype == "CAT":
+        brand = "SOLOLUCE"   # same as /api/generate: datasheets are always Sololuce's
     draft = _shrink_photos_for_preview(dict(data))
     draft["number"] = data.get("number") or "0000"
     draft["date"] = data.get("date") or datetime.date.today().isoformat()

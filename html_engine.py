@@ -90,6 +90,18 @@ COMPANY_INFO = {
         "tel": "+9714 452 8239",
         "trn": "100294715600003",
     },
+    # Edy (2026-12-19): Sololuce and Watt print their own name only. Their
+    # P.O. Box, phone, TRN and bank aren't known yet, so those lines stay
+    # hidden; never fall back to Artemis's details.
+    "SOLOLUCE": {
+        "name": "Sololuce Lightings",
+        "poBox": "", "city": "", "mobile": "", "tel": "", "trn": "",
+        "website": "www.sololucelightings.com",
+    },
+    "WATT": {
+        "name": "Watt Electricals L.L.C",
+        "poBox": "", "city": "", "mobile": "", "tel": "", "trn": "",
+    },
 }
 
 # Document colours per brand. Every HTML doc template reads its accent
@@ -138,11 +150,16 @@ def brand_doc_style(brand, shade=None):
     brand = (brand or "ARTEMIS").upper()
     if brand == "ADS":
         return {"theme": ads_theme(shade), "logo_src": _brand_logo_data_uri("ADS")}
-    return {"theme": dict(_ARTEMIS_THEME)}
+    # Every profile prints its own logo. Sololuce and Watt used to get no
+    # logo_src here, so render_pdf fell back to the Artemis logo.
+    return {"theme": dict(_ARTEMIS_THEME), "logo_src": doc_logo_data_uri(brand)}
 
 def company_info(brand):
     brand = (brand or "ARTEMIS").upper()
-    return COMPANY_INFO.get(brand, COMPANY_INFO["ARTEMIS"])
+    if brand in COMPANY_INFO:
+        return COMPANY_INFO[brand]
+    return {"name": engine.BRANDS.get(brand, brand), "poBox": "", "city": "",
+            "mobile": "", "tel": "", "trn": ""}
 
 # Bank details block on the Invoice — ported verbatim from the bundled
 # INV.xlsx templates (cells C23/C24), which use this exact same static
@@ -174,7 +191,8 @@ BANK_INFO = {
 
 def bank_info(brand):
     brand = (brand or "ARTEMIS").upper()
-    return BANK_INFO.get(brand, BANK_INFO["ARTEMIS"])
+    # No bank on file for a brand = no bank block (never another brand's).
+    return BANK_INFO.get(brand)
 
 # ----------------------------------------------------------------------------
 # Shared money math for the Discount & VAT card (percent / fixed / target-price
@@ -377,6 +395,20 @@ def _brand_logo_data_uri(brand):
     with open(path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode("ascii")
     return f"data:image/png;base64,{b64}"
+
+def doc_logo_path(brand):
+    """The logo file a brand's documents print. Artemis keeps the document
+    logo it always had (static/doc_html/artemis-logo.png); every other brand
+    uses its own static/logos/<brand>.png. Never another brand's logo: an
+    unknown brand gets no fallback to Artemis."""
+    brand = (brand or "ARTEMIS").upper()
+    if brand == "ARTEMIS":
+        return os.path.join(DOC_HTML_STATIC, "artemis-logo.png")
+    return os.path.join(STATIC_LOGOS, f"{brand.lower()}.png")
+
+def doc_logo_data_uri(brand):
+    brand = (brand or "ARTEMIS").upper()
+    return _logo_data_uri() if brand == "ARTEMIS" else _brand_logo_data_uri(brand)
 
 # ----------------------------------------------------------------------------
 # Sololuce Product Datasheet (CAT) — spec-badge icon library.
@@ -1901,7 +1933,10 @@ def render_datasheet_pdf(data, out_path, brand=None):
     not an automatic preview-vs-generate switch — see _photo_ctx's own
     comment. Same value renders in the live preview and the real generated
     PDF alike, true WYSIWYG like every other photo-adjust control here."""
-    brand = (brand or "SOLOLUCE").upper()
+    # A datasheet is always Sololuce's, whichever profile is open: the live
+    # preview used to pass the open profile, so on Artemis it printed the
+    # Artemis logo (Generate already forced SOLOLUCE).
+    brand = "SOLOLUCE"
 
     # cat_ordering_default_widths (the saved "standard" column widths, see
     # load_cfg()'s own comment on that config key) is a GLOBAL app setting,
@@ -2315,9 +2350,9 @@ def render_item_list_pdf(data, out_path, brand=None):
     }
     return render_pdf("item_list.html", context, out_path)
 
-def write_item_list_xlsx(data, xlsx_path):
+def write_item_list_xlsx(data, xlsx_path, brand=None):
     return engine.build_item_list_workbook(item_list_rows(data), item_list_meta(data), xlsx_path,
-                                           logo_path=os.path.join(DOC_HTML_STATIC, "artemis-logo.png"),
+                                           logo_path=doc_logo_path(brand),
                                            label_logo_path=SOLOLUCE_WORDMARK)
 
 def render_purchase_order_pdf(data, out_path, brand=None):

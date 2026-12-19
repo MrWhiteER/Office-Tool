@@ -3160,3 +3160,25 @@ Datasheet. What was lost, and the fixes:
   `system/do_layout_version.json`, same claim pattern as datasheets).
   Older DOs never stored a unit, so they keep their old look instead of a
   guessed PCS. Sample DOs keep their sample layout.
+
+## Every profile prints its own logo (2026-12-18)
+
+- Edy saw the Artemis Group logo on the Sololuce datasheet preview. Cause:
+  `/api/preview-draft` rendered a datasheet with the open profile's brand
+  (Generate already forced SOLOLUCE), so on Artemis the preview showed the
+  Artemis logo. Datasheet preview and `render_datasheet_pdf` now always use
+  SOLOLUCE.
+- Same root problem on business documents: `brand_doc_style` only set
+  `logo_src` for ADS, so Quotation, Tax Invoice, DO, Proforma, Receipt,
+  Credit Note, PO, Item List and Statement on the Sololuce and Watt profiles
+  fell back to `render_pdf`'s Artemis logo. Now `doc_logo_data_uri(brand)` /
+  `doc_logo_path(brand)` give each brand its own (Artemis keeps
+  `static/doc_html/artemis-logo.png`, others `static/logos/<brand>.png`,
+  never an Artemis fallback). The Item List Excel copy uses it too.
+- Company details (Edy, 2026-12-19): Sololuce and Watt print their own name
+  ("Sololuce Lightings" + website, "Watt Electricals L.L.C"); their P.O.
+  Box, phone, TRN and bank are not known yet, so those lines and the bank
+  block are hidden. `company_info` / `bank_info` never fall back to
+  Artemis's details (an unknown brand gets its name only and no bank). The INV/DO Excel templates hold
+  the Artemis logo as a page-header picture (`&G`) for every brand, but
+  openpyxl drops it on save, so generated Excel copies have no logo at all.

@@ -145,7 +145,7 @@
 
   <!-- ===== BANK INFO + SIGNATURE ===== -->
   <div style="display:flex;justify-content:space-between;gap:28px;margin-top:26px;align-items:flex-end;">
-    <div style="flex:1;">
+    <div style="flex:1;">{% if bank %}
       <div style="font-size:8px;font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#8a919b;margin-bottom:6px;">{{ bank.heading }}</div>
       <div style="border-left:3px solid {{ theme.edge }};background:#f8fafb;padding:10px 14px;font-size:10px;line-height:1.7;color:#3f454d;border-radius:0 5px 5px 0;">
         <div><strong style="color:#1f2328;">Account Name:</strong> {{ bank.account_name }}</div>
@@ -156,6 +156,7 @@
         {% if bank.branch %}<div><strong style="color:#1f2328;">Branch:</strong> {{ bank.branch }}</div>{% endif %}
         <div><strong style="color:#1f2328;">Swift Code:</strong> {{ bank.swift_code }}</div>
       </div>
+      {% endif %}
     </div>
     <div style="width:220px;flex-shrink:0;text-align:center;">
       <div style="border-bottom:1.5px solid #1f2328;height:38px;margin-bottom:6px;"></div>
