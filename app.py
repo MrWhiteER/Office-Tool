@@ -15,6 +15,7 @@ import update_checker
 import runtime_manager
 import accounts
 import activity
+import spell
 import audit
 import backup
 import pc_health
@@ -3915,6 +3916,28 @@ def api_match_datasheets():
     matches = engine.match_datasheets(desc, folder) if folder else []
     out = [{"name": m["name"], "rel": os.path.relpath(m["path"], folder).replace(os.sep, "/")} for m in matches]
     return jsonify({"datasheets": gen + out})
+
+# Spell check (spell.py): the page sends words it hasn't asked about yet and
+# gets back only the misspelled ones with up to 3 fixes each.
+@app.post("/api/spell-check")
+def api_spell_check():
+    body = request.get_json(silent=True) or {}
+    words = body.get("words") or []
+    if not isinstance(words, list):
+        words = []
+    return jsonify({"ok": True, "flagged": spell.check_words(words)})
+
+@app.post("/api/spell-dictionary")
+def api_spell_dictionary():
+    body = request.get_json(silent=True) or {}
+    try:
+        if body.get("add"):
+            spell.add_word(str(body["add"]))
+        if body.get("remove"):
+            spell.remove_word(str(body["remove"]))
+    except OSError as e:
+        return jsonify({"ok": False, "error": "Could not save the dictionary: " + str(e)}), 500
+    return jsonify({"ok": True, "words": sorted(spell.custom_words())})
 
 @app.get("/api/product-list")
 def api_product_list():
@@ -8864,6 +8887,41 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
 .scanpagetile{position:relative;width:64px;height:84px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#fff}
 .scanpagetile img{width:100%;height:100%;object-fit:cover}
 .scanpagetile span{position:absolute;bottom:2px;right:3px;background:rgba(0,0,0,.6);color:#fff;font-size:9px;padding:1px 4px;border-radius:3px}
+/* Spell check (spell.py + spScan below). Red wavy line under a mistake:
+   contenteditable boxes use the CSS Highlight API (no DOM change, so saved
+   HTML never picks up markup); <input>/<textarea> get a see-through mirror
+   div laid over them that only draws the underline. */
+::highlight(sp-bad){text-decoration:underline wavy #e0464f;text-decoration-thickness:1.5px;text-underline-offset:3px;text-decoration-skip-ink:none}
+::highlight(sp-on){background-color:rgba(224,70,79,.16)}
+.sp-mirror{position:absolute;pointer-events:none;color:transparent!important;background:none!important;border-style:solid;border-color:transparent!important;box-shadow:none!important;overflow:hidden;margin:0;z-index:1;box-sizing:border-box;overflow-wrap:break-word;word-wrap:break-word}
+.sp-mirror.sp-line{display:flex;align-items:center}
+.sp-mirror.sp-line>span.sp-in{white-space:pre;flex:none}
+.sp-mirror i{font-style:normal;text-decoration:underline wavy #e0464f;text-decoration-thickness:1.5px;text-underline-offset:3px;text-decoration-skip-ink:none;color:transparent}
+.sp-mirror i.on{background:rgba(224,70,79,.16);border-radius:2px}
+.sp-card{position:fixed;z-index:690;background:var(--card-bg,#fff);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(20,20,40,.18);font-family:inherit;width:290px;max-width:calc(100vw - 16px);padding:14px 16px;box-sizing:border-box;animation:ribpopIn .14s cubic-bezier(.23,1,.32,1)}
+.sp-kicker{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#e0464f;font-weight:700}
+.sp-strike{text-decoration:line-through;color:var(--muted)}
+.sp-fixes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.sp-fix{display:inline-flex;align-items:center;border:1px solid var(--line);background:var(--card-bg,#fff);color:var(--ink);font-weight:600;border-radius:8px;padding:6px 12px;font-size:13.5px;font-family:inherit;cursor:pointer}
+.sp-fix.sp-go{background:#1f9d55;border-color:#1f9d55;color:#fff;font-weight:700}
+.sp-fix:hover{filter:brightness(.96)}
+.sp-links{display:flex;gap:14px;margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.sp-link{border:0;background:none;color:var(--muted);font-size:12.5px;font-family:inherit;cursor:pointer;padding:4px 2px}
+.sp-link:hover{color:var(--ink)}
+.sp-panel{position:fixed;z-index:247;right:14px;top:150px;bottom:14px;width:360px;max-width:calc(100vw - 28px);background:var(--card-bg,#fff);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.18);display:flex;flex-direction:column;overflow:hidden;animation:ribpopIn .16s cubic-bezier(.23,1,.32,1)}
+.sp-phead{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.sp-pcount{width:30px;height:30px;border-radius:50%;background:#e0464f;color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px;flex:none}
+.sp-pcount.ok{background:#1f9d55}
+.sp-plist{flex:1;overflow:auto}
+.sp-pitem{padding:13px 16px;border-bottom:1px solid var(--line)}
+.sp-pctx{font-size:13px;margin:6px 0 10px;color:var(--muted);cursor:pointer;word-break:break-word}
+.sp-pctx:hover{color:var(--ink)}
+.sp-pctx i{font-style:normal;color:var(--ink);text-decoration:underline wavy #e0464f;text-decoration-thickness:1.5px;text-underline-offset:3px;text-decoration-skip-ink:none}
+.sp-pfoot{padding:10px 16px;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);display:flex;gap:10px;align-items:center}
+.sp-ribicon{position:relative;font-weight:700;font-size:13px;color:var(--muted);line-height:20px;height:20px;text-decoration:underline wavy #e0464f;text-decoration-thickness:1.2px;text-underline-offset:3px}
+.sp-ribn{position:absolute;top:-7px;right:-13px;min-width:17px;height:17px;border-radius:9px;background:#e0464f;color:#fff;font-size:10.5px;font-weight:800;line-height:17px;text-align:center;padding:0 4px;box-sizing:border-box;text-decoration:none;display:inline-block}
+.sp-ribn:empty{display:none}
+.sp-ribn.ok{background:#1f9d55}
 </style></head><body>
 <!-- Launch splash — the very first thing shown, above even the login
      overlay (see its own CSS comment for the z-index/aspect-ratio
@@ -9115,6 +9173,9 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <button type=button class=rb id=rib-notes onclick="ribToggle('notes-card',this)" title="Notes printed on the document"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><path d="M4 5h16M4 10h16M4 15h10"/></svg><span>Notes ▾</span></button>
       <button type=button class=rb id=rib-family onclick="ribToggle('cat-sec-family',this)" title="Product family"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 stroke-linecap=round stroke-linejoin=round><rect x=3 y=4 width=7 height=7 rx=1.5 /><rect x=14 y=4 width=7 height=7 rx=1.5 /><rect x=8.5 y=14 width=7 height=7 rx=1.5 /></svg><span>Family ▾</span></button>
     </div><div class=rl>Details</div></div>
+    <div class=rg id=rib-review-g><div class=ri>
+      <button type=button class=rb id=rib-spell onclick="spTogglePanel(this)" title="Spelling check: every mistake in this document, with fixes"><span class=sp-ribicon>abc<b class=sp-ribn id=rib-spell-n></b></span><span>Spelling</span></button>
+    </div><div class=rl>Review</div></div>
     <div class="rg rggen"><div class=ri><button type=button class=ribgen id=rib-gen onclick=onGenerateClick()>Generate PDF</button></div><div class=rl>&nbsp;</div></div>
    </div>
    <div class=doctabstrip id=doctabstrip></div>
@@ -24194,6 +24255,292 @@ checkLogin();
 // friction moment to always check).
 checkForAppUpdate();
 loadBrandTheme();
+// ===== Spell check (Grammarly-style) =====
+// Every visible text box is checked against spell.py's offline dictionary.
+// Mistakes get a red wavy line; click one for a card with fixes (Ignore /
+// Add to dictionary). The ribbon's Spelling button opens a panel listing
+// every mistake on screen, with Fix all. Words are asked about once and
+// cached (SP.cache); a word is flagged only when the server has a fix for it.
+const SP={cache:new Map(),pending:new Set(),ignored:new Set(),fields:new Map(),names:null,namesAt:0,
+  fetching:false,card:null,panel:null,timer:null,hiRange:null,off:localStorage.getItem('cs_spell_off')==='1'};
+function spEligible(el){
+  if(!el||!el.isConnected)return false;
+  if(el.closest('#loginoverlay,.sp-card,.sp-panel,[data-nospell]'))return false;
+  if(el.classList&&el.classList.contains('richbox'))return el.isContentEditable;
+  if(el.readOnly||el.disabled)return false;
+  if(el.tagName==='TEXTAREA')return true;
+  if(el.tagName==='INPUT'){
+    if((el.getAttribute('type')||'text').toLowerCase()!=='text')return false;
+    const k=(el.id||'')+' '+(el.className||'')+' '+(el.placeholder||'')+' '+(el.getAttribute('autocomplete')||'');
+    return !/search|filter|find|user|pass|mail|phone|mobile|landline|tel\b|trn|url|website|number|code|qty|price|amount|date|color|colour|hex/i.test(k)}
+  return false}
+function spText(el){
+  if(el.tagName==='TEXTAREA'||el.tagName==='INPUT')return {text:el.value,map:null};
+  const map=[];let text='';
+  const walk=n=>{for(const c of n.childNodes){
+    if(c.nodeType===3){map.push({node:c,start:text.length});text+=c.data}
+    else if(c.nodeType===1){
+      if(c.tagName==='BR'){text+='\n';continue}
+      const blk=/^(DIV|P|LI|UL|OL|TR|TD|H\d)$/.test(c.tagName);
+      if(blk&&text&&!text.endsWith('\n'))text+='\n';
+      walk(c);
+      if(blk&&!text.endsWith('\n'))text+='\n'}}};
+  walk(el);return {text,map}}
+function spTokens(text){
+  const out=[],chunkRe=/\S+/g;let m;
+  while((m=chunkRe.exec(text))){
+    const ch=m[0];
+    if(/\d|@|:\/\/|www\.|\\|_|\*\*/.test(ch))continue;
+    const wr=/\p{L}+(?:['’]\p{L}+)*/gu;let w;
+    while((w=wr.exec(ch))){
+      const word=w[0],s=m.index+w.index;
+      if(word.length<3)continue;
+      const up=word===word.toUpperCase();
+      if(!up&&/\p{Lu}/u.test(word.slice(1)))continue;   // camelCase / brand spelling
+      if(up&&word.length<5)continue;                     // short codes: PCS, LED, CCT
+      out.push({word,start:s,end:s+word.length})}}
+  return out}
+function spNames(){
+  if(SP.names&&Date.now()-SP.namesAt<60000)return SP.names;
+  const s=new Set(),add=a=>(a||[]).forEach(v=>String(v||'').replace(/<[^>]*>/g,' ').toLowerCase().split(/[^\p{L}'’]+/u).forEach(w=>{if(w.length>2)s.add(w)}));
+  try{add(typeof allCompanyNames==='function'?allCompanyNames():CLIENTS)}catch(e){}
+  try{add(typeof allAttns==='function'?allAttns():ATTNS)}catch(e){}
+  try{add(PROJECTS)}catch(e){}
+  try{add((PRODUCTS||[]).map(p=>p.name))}catch(e){}
+  SP.names=s;SP.namesAt=Date.now();return s}
+function spCaret(el,map){
+  if(el!==document.activeElement)return -1;
+  if(!map)return el.selectionStart===el.selectionEnd?el.selectionStart:-1;
+  const sel=getSelection();if(!sel.rangeCount||!sel.isCollapsed)return -1;
+  const n=sel.anchorNode,o=sel.anchorOffset,hit=map.find(x=>x.node===n);
+  return hit?hit.start+o:-1}
+function spRange(map,start,end){
+  const r=document.createRange();let a=null,b=null;
+  for(const x of map){
+    const e=x.start+x.node.data.length;
+    if(!a&&start>=x.start&&start<=e&&start<e)a=[x.node,start-x.start];
+    if(end>x.start&&end<=e){b=[x.node,end-x.start];break}}
+  if(!a||!b)return null;
+  r.setStart(a[0],a[1]);r.setEnd(b[0],b[1]);return r}
+// Recompute one field's mistakes from the cache (no server call) and redraw.
+function spCheckField(el){
+  const {text,map}=spText(el);
+  let f=SP.fields.get(el);
+  if(!f){f={issues:[],mirror:null};SP.fields.set(el,f)}
+  f.text=text;f.map=map;
+  if(el.spellcheck!==false)el.spellcheck=false;
+  const names=spNames(),caret=spCaret(el,map),issues=[];
+  for(const t of spTokens(text)){
+    const lw=t.word.toLowerCase();
+    if(SP.ignored.has(lw)||names.has(lw))continue;
+    if(!SP.cache.has(t.word)){SP.pending.add(t.word);continue}
+    const sugs=SP.cache.get(t.word);
+    if(!sugs.length)continue;
+    if(caret===t.end)continue;          // still typing this word
+    issues.push(Object.assign({sugs},t))}
+  f.issues=issues;
+  if(!map)spDrawMirror(el,f);
+  return f}
+function spDrawMirror(el,f){
+  let m=f.mirror;
+  if(!f.issues.length||SP.off){if(m){m.remove();f.mirror=null}return}
+  if(!m||!m.isConnected){m=document.createElement('div');m.className='sp-mirror';m.setAttribute('aria-hidden','true');el.after(m);f.mirror=m}
+  const cs=getComputedStyle(el),line=el.tagName==='INPUT';
+  for(const k of ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','wordSpacing','textAlign','textIndent','textTransform','tabSize',
+    'paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','borderRadius'])m.style[k]=cs[k];
+  m.classList.toggle('sp-line',line);
+  m.style.whiteSpace=line?'pre':'pre-wrap';
+  const bar=el.offsetWidth-el.clientWidth-parseFloat(cs.borderLeftWidth)-parseFloat(cs.borderRightWidth);
+  if(bar>0)m.style.paddingRight=(parseFloat(cs.paddingRight)+bar)+'px';
+  // a one-line input clips its text at the padding, so the scrolled-away underline must not show there
+  m.style.clipPath=line?'inset(0 '+(parseFloat(cs.paddingRight)+parseFloat(cs.borderRightWidth))+'px 0 '+(parseFloat(cs.paddingLeft)+parseFloat(cs.borderLeftWidth))+'px)':'';
+  let h='',p=0;const t=f.text;
+  f.issues.forEach((x,i)=>{h+=escHtml(t.slice(p,x.start))+'<i data-i='+i+'>'+escHtml(t.slice(x.start,x.end))+'</i>';p=x.end});
+  h+=escHtml(t.slice(p))+(line?'':'\u200b');
+  m.innerHTML=line?'<span class=sp-in>'+h+'</span>':h;
+  spPlace(el,m)}
+function spPlace(el,m){
+  m.style.display=el.getClientRects().length?'':'none';
+  m.style.left=el.offsetLeft+'px';m.style.top=el.offsetTop+'px';
+  m.style.width=el.offsetWidth+'px';m.style.height=el.offsetHeight+'px';
+  if(m.classList.contains('sp-line')){const s=m.firstChild;if(s)s.style.transform='translateX('+(-el.scrollLeft)+'px)'}
+  else m.scrollTop=el.scrollTop}
+function spDrawHighlights(){
+  if(!window.CSS||!CSS.highlights||typeof Highlight!=='function')return;
+  const rs=[];
+  if(!SP.off)SP.fields.forEach((f,el)=>{if(f.map&&el.isConnected)f.issues.forEach(x=>{const r=spRange(f.map,x.start,x.end);if(r){x.range=r;rs.push(r)}})});
+  CSS.highlights.set('sp-bad',new Highlight(...rs))}
+function spVisibleFields(){
+  return [...document.querySelectorAll('.richbox,textarea,input')].filter(el=>el.getClientRects().length&&spEligible(el))}
+// Full pass: every visible box, then ask the server about new words.
+function spScan(){
+  if(document.hidden)return;
+  SP.fields.forEach((f,el)=>{if(!el.isConnected){if(f.mirror)f.mirror.remove();SP.fields.delete(el)}});
+  if(SP.off){SP.fields.forEach(f=>{if(f.mirror){f.mirror.remove();f.mirror=null}});spDrawHighlights();spUpdateCount();return}
+  for(const el of spVisibleFields()){
+    const f=SP.fields.get(el),t=spText(el).text;
+    if(!f||f.text!==t||f.map)spCheckField(el);
+    else if(f.mirror)spPlace(el,f.mirror)}
+  spDrawHighlights();spUpdateCount();
+  if(SP.pending.size)spFetch()}
+async function spFetch(){
+  if(SP.fetching)return;
+  const words=[...SP.pending].slice(0,300);
+  SP.fetching=true;
+  try{
+    const r=await fetch('/api/spell-check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({words})}).then(r=>r.json());
+    const fl=(r&&r.flagged)||{};
+    words.forEach(w=>{SP.cache.set(w,fl[w]||[]);SP.pending.delete(w)});
+    SP.fields.forEach((f,el)=>{if(el.isConnected)spCheckField(el)});
+    spDrawHighlights();spUpdateCount();
+  }catch(e){}
+  SP.fetching=false;
+  if(SP.pending.size)setTimeout(spFetch,300)}
+function spAllIssues(){
+  const out=[];
+  SP.fields.forEach((f,el)=>{if(el.isConnected&&el.getClientRects().length)f.issues.forEach(x=>out.push({el,f,x}))});
+  out.sort((a,b)=>{const p=a.el.compareDocumentPosition(b.el);return a.el===b.el?a.x.start-b.x.start:(p&Node.DOCUMENT_POSITION_FOLLOWING?-1:1)});
+  return out}
+function spUpdateCount(){
+  const b=document.getElementById('rib-spell-n');
+  if(b){
+    const n=SP.off?0:spAllIssues().filter(i=>i.el.closest('#buildwrap,.ribpop')).length;
+    b.textContent=SP.off?'':(n?String(n):'✓');b.classList.toggle('ok',!n)}
+  if(SP.panel)spRenderPanel()}
+// Apply one replacement. When the box has focus use insertText (keeps Ctrl+Z);
+// otherwise edit the text directly and fire 'input' so the form's own
+// handlers (upd(), schedulePreview()) see the change.
+function spReplace(el,x,rep){
+  const {text,map}=spText(el);
+  if(text.slice(x.start,x.end)!==x.word)return false;
+  const focused=el===document.activeElement;
+  if(!map){
+    if(focused){el.setSelectionRange(x.start,x.end);if(document.execCommand('insertText',false,rep))return true}
+    el.setRangeText(rep,x.start,x.end,'end');
+  }else{
+    const r=spRange(map,x.start,x.end);if(!r)return false;
+    if(focused){const s=getSelection();s.removeAllRanges();s.addRange(r);if(document.execCommand('insertText',false,rep))return true}
+    r.deleteContents();r.insertNode(document.createTextNode(rep));el.normalize()}
+  el.dispatchEvent(new Event('input',{bubbles:true}));
+  if(!focused)el.dispatchEvent(new Event('change',{bubbles:true}));
+  return true}
+function spRefresh(el){if(el&&el.isConnected)spCheckField(el);spDrawHighlights();spUpdateCount()}
+// ---- Click a flagged word: the fix card ----
+function spCloseCard(){if(SP.card){SP.card.remove();SP.card=null}
+  if(window.CSS&&CSS.highlights)CSS.highlights.delete('sp-on');
+  document.querySelectorAll('.sp-mirror i.on').forEach(i=>i.classList.remove('on'))}
+function spWordRect(el,f,x){
+  if(f.map){const r=x.range||spRange(f.map,x.start,x.end);return r?r.getBoundingClientRect():null}
+  const i=f.mirror&&f.mirror.querySelector('i[data-i="'+f.issues.indexOf(x)+'"]');
+  return i?i.getBoundingClientRect():el.getBoundingClientRect()}
+function spOpenCard(el,x){
+  spCloseCard();
+  const f=SP.fields.get(el);if(!f)return;
+  const rect=spWordRect(el,f,x);if(!rect)return;
+  if(f.map){const r=x.range||spRange(f.map,x.start,x.end);if(r&&window.CSS&&CSS.highlights)CSS.highlights.set('sp-on',new Highlight(r))}
+  else{const i=f.mirror&&f.mirror.querySelector('i[data-i="'+f.issues.indexOf(x)+'"]');if(i)i.classList.add('on')}
+  const c=document.createElement('div');c.className='sp-card';
+  c.innerHTML='<div class=sp-kicker>Spelling</div>'+
+    '<div style="margin:6px 0 12px;font-size:13.5px"><span class=sp-strike>'+escHtml(x.word)+'</span></div>'+
+    '<div class=sp-fixes>'+x.sugs.map((s,i)=>'<button type=button class="sp-fix'+(i?'':' sp-go')+'" data-s="'+escHtml(s)+'">'+escHtml(s)+'</button>').join('')+'</div>'+
+    '<div class=sp-links><button type=button class=sp-link data-a=ignore>Ignore</button><button type=button class=sp-link data-a=add>Add to dictionary</button></div>';
+  c.addEventListener('mousedown',e=>e.preventDefault());
+  c.addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.s!==undefined){spReplace(el,x,b.dataset.s);spCloseCard();spRefresh(el)}
+    else if(b.dataset.a==='ignore'){SP.ignored.add(x.word.toLowerCase());spCloseCard();spRefreshAll()}
+    else if(b.dataset.a==='add')spAddWord(x.word)});
+  document.body.appendChild(c);
+  const w=c.offsetWidth,h=c.offsetHeight;
+  let left=Math.min(Math.max(8,rect.left-10),innerWidth-w-8),top=rect.bottom+8;
+  if(top+h>innerHeight-8)top=Math.max(8,rect.top-h-8);
+  c.style.left=left+'px';c.style.top=top+'px';SP.card=c}
+async function spAddWord(word){
+  spCloseCard();
+  SP.ignored.add(word.toLowerCase());spRefreshAll();
+  const r=await fetch('/api/spell-dictionary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({add:word})}).then(r=>r.json()).catch(()=>null);
+  if(r&&r.ok){[...SP.cache.keys()].forEach(k=>{if(k.toLowerCase()===word.toLowerCase())SP.cache.set(k,[])});toast('"'+word+'" added to the dictionary')}
+  else toast((r&&r.error)||'Could not save the dictionary')}
+function spRefreshAll(){SP.fields.forEach((f,el)=>{if(el.isConnected)spCheckField(el)});spDrawHighlights();spUpdateCount()}
+function spIssueAt(el,off){const f=SP.fields.get(el);return f?f.issues.find(x=>off>=x.start&&off<=x.end):null}
+document.addEventListener('mouseup',e=>{
+  if(SP.off||e.button!==0)return;
+  if(SP.card&&SP.card.contains(e.target))return;
+  const el=e.target.closest&&e.target.closest('.richbox,textarea,input');
+  if(!el||!SP.fields.has(el)){spCloseCard();return}
+  setTimeout(()=>{
+    const f=SP.fields.get(el);if(!f)return;
+    const {map}=spText(el);
+    let off=-1;
+    if(!map){if(el.selectionStart===el.selectionEnd)off=el.selectionStart}
+    else{const s=getSelection();if(s.rangeCount&&s.isCollapsed){const hit=map.find(m=>m.node===s.anchorNode);if(hit)off=hit.start+s.anchorOffset}}
+    const x=off<0?null:spIssueAt(el,off);
+    if(x)spOpenCard(el,x);else spCloseCard()},0)},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&SP.card)spCloseCard()},true);
+document.addEventListener('input',e=>{
+  const el=e.target;if(SP.off||!spEligible(el))return;
+  spCloseCard();spCheckField(el);spDrawHighlights();
+  clearTimeout(SP.timer);SP.timer=setTimeout(spScan,450)},true);
+document.addEventListener('focusout',e=>{if(SP.fields.has(e.target))setTimeout(()=>spRefresh(e.target),0)},true);
+document.addEventListener('scroll',e=>{
+  if(SP.card&&!SP.card.contains(e.target))spCloseCard();
+  const f=SP.fields.get(e.target);if(f&&f.mirror)spPlace(e.target,f.mirror)},true);
+addEventListener('resize',()=>{spCloseCard();SP.fields.forEach((f,el)=>{if(f.mirror&&el.isConnected)spPlace(el,f.mirror)})});
+// ---- Spelling panel (ribbon > Review > Spelling) ----
+function spTogglePanel(btn){
+  if(SP.panel){SP.panel.remove();SP.panel=null;if(btn)btn.classList.remove('open');return}
+  if(SP.off){SP.off=false;localStorage.removeItem('cs_spell_off')}
+  const p=document.createElement('div');p.className='sp-panel';p.id='sp-panel';
+  p.addEventListener('mousedown',e=>{if(e.target.closest('button,.sp-pctx'))e.preventDefault()});
+  p.addEventListener('click',spPanelClick);
+  document.body.appendChild(p);SP.panel=p;if(btn)btn.classList.add('open');
+  spScan();spRenderPanel()}
+function spPanelIssues(){return spAllIssues().filter(i=>i.el.closest('#buildwrap,.ribpop,#editmodal'))}
+function spFieldLabel(el){
+  const card=el.closest('.itemcard');
+  if(card)return 'Item '+((+card.dataset.i||0)+1)+(el.classList.contains('itcarddesc')?' description':'');
+  const f=el.closest('.f,.itcardfield,.g2>div');const l=f&&f.querySelector('label');
+  if(l&&l.textContent.trim())return l.textContent.trim().replace(/\s+/g,' ').slice(0,40);
+  const ch=el.closest('.card')&&el.closest('.card').querySelector('.ch');
+  return (el.getAttribute('data-placeholder')||el.placeholder||(ch?ch.textContent.trim():'')||'Text box').slice(0,40)}
+function spRenderPanel(){
+  const p=SP.panel;if(!p)return;
+  const list=spPanelIssues();SP.panelList=list;
+  const n=list.length,keep=p.querySelector('.sp-plist'),st=keep?keep.scrollTop:0;
+  const ctx=(t,x)=>{const a=Math.max(0,x.start-28),b=Math.min(t.length,x.end+28);
+    return (a>0?'…':'')+escHtml(t.slice(a,x.start).replace(/\s+/g,' '))+'<i>'+escHtml(x.word)+'</i>'+escHtml(t.slice(x.end,b).replace(/\s+/g,' '))+(b<t.length?'…':'')};
+  p.innerHTML='<div class=sp-phead><div class="sp-pcount'+(n?'':' ok')+'">'+(n||'✓')+'</div>'+
+    '<div style="flex:1;min-width:0"><div style="font-weight:800;font-size:15px">Spelling check</div><div style="font-size:12px;color:var(--muted)">'+
+    (n?n+' mistake'+(n>1?'s':'')+' in this document':'No spelling mistakes found')+'</div></div>'+
+    (n?'<button type=button class="sp-fix sp-go" data-a=fixall style="padding:6px 10px">Fix all</button>':'')+
+    '<button type=button class=sp-link data-a=close style="font-size:18px" title="Close">×</button></div>'+
+    '<div class=sp-plist>'+list.map((it,i)=>'<div class=sp-pitem>'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class=sp-kicker>Spelling</span><span style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+escHtml(spFieldLabel(it.el))+'</span></div>'+
+      '<div class=sp-pctx data-go='+i+' title="Show it in the form">'+ctx(it.f.text,it.x)+'</div>'+
+      '<div class=sp-fixes>'+it.x.sugs.map((s,j)=>'<button type=button class="sp-fix'+(j?'':' sp-go')+'" data-i='+i+' data-s="'+escHtml(s)+'">'+escHtml(s)+'</button>').join('')+
+      '<button type=button class=sp-link data-ign='+i+' style="margin-left:auto">Ignore</button></div></div>').join('')+'</div>'+
+    '<div class=sp-pfoot><span style="flex:1">Product names, codes and client names are never flagged.</span><button type=button class=sp-link data-a=off>Turn off</button></div>';
+  const nl=p.querySelector('.sp-plist');if(nl)nl.scrollTop=st}
+function spPanelClick(e){
+  const b=e.target.closest('button,.sp-pctx');if(!b)return;
+  const list=SP.panelList||[];
+  if(b.dataset.a==='close'){spTogglePanel(document.getElementById('rib-spell'));return}
+  if(b.dataset.a==='off'){SP.off=true;localStorage.setItem('cs_spell_off','1');spTogglePanel(document.getElementById('rib-spell'));spScan();toast('Spell check is off. Click Spelling in the ribbon to turn it back on.');return}
+  if(b.dataset.a==='fixall'){spFixAll(list);return}
+  if(b.dataset.ign!==undefined){const it=list[+b.dataset.ign];if(it){SP.ignored.add(it.x.word.toLowerCase());spRefreshAll()}return}
+  if(b.dataset.go!==undefined){const it=list[+b.dataset.go];if(it)spGoTo(it);return}
+  if(b.dataset.s!==undefined){const it=list[+b.dataset.i];if(it){spReplace(it.el,it.x,b.dataset.s);spRefresh(it.el)}}}
+function spFixAll(list){
+  const by=new Map();
+  list.forEach(it=>{if(!by.has(it.el))by.set(it.el,[]);by.get(it.el).push(it.x)});
+  let n=0;
+  by.forEach((xs,el)=>{xs.sort((a,b)=>b.start-a.start).forEach(x=>{if(spReplace(el,x,x.sugs[0]))n++})});
+  by.forEach((xs,el)=>spRefresh(el));
+  spScan();toast('Fixed '+n+' mistake'+(n===1?'':'s'))}
+function spGoTo(it){
+  it.el.scrollIntoView({block:'center'});
+  setTimeout(()=>{const f=SP.fields.get(it.el);const x=f&&f.issues.find(y=>y.start===it.x.start&&y.word===it.x.word);if(x)spOpenCard(it.el,x)},60)}
+setInterval(spScan,1500);
 </script></body></html>"""
 
 # Best-effort sync of accounts.json from R2 — see accounts.py's own

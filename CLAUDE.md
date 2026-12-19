@@ -3224,3 +3224,33 @@ plan in `po-slider/universal/ribbon-plan.md`).
   bars pinned under the title bar; `view()` shows the right one
   (`ribShowList`). Samples, Statement, Sales Performance, Settings and the
   Recycle Bin don't have a ribbon yet.
+
+## Spell check, Grammarly-style (2026-12-19)
+
+Edy picked mockups A + B (`/mnt/project-files/spell-check/`).
+- `spell.py`: offline. Word list = pyspellchecker's English frequency
+  dictionary vendored as `static/spell/en.json.gz` (MIT, licence beside it),
+  plus `TRADE_WORDS` (lighting/UAE/trade words, ranked high so "dimable" ->
+  "dimmable"), British spellings derived from American ones (`_british_ok`),
+  and this PC's "Add to dictionary" words (`DATA_BASE/spell_dictionary.json`).
+  A word is reported only when unknown AND it has a close fix; Capitalised /
+  ALL-CAPS words only for one-letter slips (keeps names like Rashid quiet).
+  `POST /api/spell-check {words}` -> `{flagged:{word:[fixes]}}`,
+  `POST /api/spell-dictionary {add|remove}`.
+- Front end (`SP`, `spScan` ... at the end of the page script): every visible
+  richbox / textarea / text input (`spEligible` skips search, numbers, codes,
+  phone, email...) is checked every 1.5s and on input; words are asked about
+  once (`SP.cache`). Words with digits, short ALL-CAPS codes, camelCase, and
+  words found in client/attn/project/product names are skipped.
+- Underlines: richboxes use the CSS Highlight API (`::highlight(sp-bad)`), so
+  their saved HTML never gets markup. Inputs/textareas get a see-through
+  `.sp-mirror` div inserted right after them (absolute, same containing block,
+  copies font/padding, follows scroll) that only draws the wavy line.
+- Click a flagged word -> `.sp-card` with fixes / Ignore (this session) /
+  Add to dictionary. Ribbon Review > Spelling (count badge) opens `.sp-panel`
+  with every mistake in the Build form, Fix all, Turn off
+  (`localStorage cs_spell_off`). A fix in the focused box uses
+  `execCommand('insertText')` so Ctrl+Z works; otherwise it edits the text and
+  fires `input` so `upd()`/`schedulePreview()` see it.
+- Don't name a class `.main` (the app's layout uses it): the green fix button
+  is `.sp-go`.
