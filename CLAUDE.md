@@ -3261,3 +3261,18 @@ Edy picked mockups A + B (`/mnt/project-files/spell-check/`).
   spellings normalise to it (`_norm_label_key`, `_norm_spec_label`, JS
   `normSpecLabel`), so presets, lm/W suffix, history and the Lumen
   calculation keep working.
+
+## Live preview updates in place (2026-12-19)
+
+Edy: every preview update dimmed the pages for a moment, rebuilt them "like
+a web page" and threw a zoomed/scrolled view back to the top. Now
+`runPreviewNow` no longer dims (`.pv-loading` CSS removed), and
+`showPreviewPages` calls `pvSmoothRender` whenever pages are already on
+screen: it loads every new page into off-screen `Image` objects first
+(`/draft-preview` is no-store, so the loaded Image objects themselves are
+put into the page by `pvPutPreloaded`, never re-fetched), then rebuilds the
+pages in one step and restores `#previewbox` scrollTop/scrollLeft. A newer
+update cancels an older one (`pvSwapToken`); if the tool changed meanwhile
+the panel is flagged `needsRender`. `.pvpage` has
+`aspect-ratio:auto 210/297` so a page never collapses to 0 height while
+loading. Zoom, Single/Double and Fit still render directly.

@@ -8192,7 +8192,6 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 @media (prefers-reduced-motion:reduce){.gendone,.gendone .gdin{transition:none}.gendone .gdring polyline{animation:none;stroke-dashoffset:0}}
 .pvpages{display:flex;flex-direction:column;gap:14px;align-items:center;transition:opacity .15s ease}
 .pvpages.hide{display:none}
-.pvpages.pv-loading{opacity:.45}
 .pvpagewrap{position:relative;flex-shrink:0;min-width:0;line-height:0}
 .pvhl{position:absolute;pointer-events:none;box-sizing:border-box;border:1.5px solid var(--amber,#e0a030);background:rgba(224,160,48,.12);border-radius:3px}
 .pv-jump{animation:pvJump 1.6s ease}
@@ -8214,7 +8213,7 @@ table.soatbl tbody tr:hover td{background:var(--tint)}
 table.soatbl tr.sel td{background:var(--tint)}
 table.soatbl .r,table.soatbl th.r{text-align:right;font-variant-numeric:tabular-nums}
 #soa-card{scroll-margin-top:70px}
-.pvpage{box-shadow:0 6px 18px rgba(0,0,0,.28);background:#fff;display:block;border-radius:2px;-webkit-user-drag:none;user-select:none;flex-shrink:0;min-width:0}
+.pvpage{box-shadow:0 6px 18px rgba(0,0,0,.28);background:#fff;display:block;aspect-ratio:auto 210/297;height:auto;border-radius:2px;-webkit-user-drag:none;user-select:none;flex-shrink:0;min-width:0}
 .pvtool.hide{display:none}
 .previewpane img.pvimg{max-width:100%;height:auto;box-shadow:0 8px 24px rgba(0,0,0,.35);background:#fff;margin:0 auto;display:block;-webkit-user-drag:none;user-select:none}
 .previewpane.pan-ready{cursor:grab}
@@ -18891,8 +18890,15 @@ function updatePvButtons(){
 // eventually let extra pages squeeze onto a row regardless of the
 // Single/Double selection. Grouping in markup instead means row membership
 // is structural, not a width coincidence, so it holds at any zoom level.
-function renderPreviewPages(){
+// pre (optional): {page number: already-loaded Image}. The new pages are
+// put in as those finished images in the same step as the old ones come
+// out, so nothing blank is ever painted, and the pane's scroll position
+// is put back straight after (Edy, 2026-12-19: every update flashed and
+// jumped back to the top of the document).
+function renderPreviewPages(pre){
   const wrap=pvPagesEl();if(!wrap)return;
+  const box=$('previewbox'),keepTop=box?box.scrollTop:0,keepLeft=box?box.scrollLeft:0;
+  const src=p=>pre?'':' src="'+previewPageUrl(p)+'"';
   wrap.classList.remove('single','double');
   if(!previewPages){wrap.innerHTML='';updatePvButtons();return}
   if(previewFitMode){
@@ -18902,7 +18908,9 @@ function renderPreviewPages(){
     wrap.classList.add('single');
     previewFitIndex=Math.max(1,Math.min(previewPages,previewFitIndex));
     const fw=computeFitPageWidth();
-    wrap.innerHTML='<div class=pvrow><div class=pvpagewrap><img class=pvpage data-p="'+previewFitIndex+'" style="width:'+fw+'px" src="'+previewPageUrl(previewFitIndex)+'"></div></div>';
+    wrap.innerHTML='<div class=pvrow><div class=pvpagewrap><img class=pvpage data-p="'+previewFitIndex+'" style="width:'+fw+'px"'+src(previewFitIndex)+'></div></div>';
+    pvPutPreloaded(wrap,pre);
+    if(pre&&box){box.scrollTop=keepTop;box.scrollLeft=keepLeft}
     updatePvButtons();
     return}
   wrap.classList.add(effectivePreviewMode());
@@ -18911,10 +18919,34 @@ function renderPreviewPages(){
   let html='';
   for(let i=1;i<=previewPages;i+=perRow){
     html+='<div class=pvrow>';
-    for(let p=i;p<Math.min(i+perRow,previewPages+1);p++)html+='<div class=pvpagewrap><img class=pvpage data-p="'+p+'" style="width:'+w+'px" src="'+previewPageUrl(p)+'"></div>';
+    for(let p=i;p<Math.min(i+perRow,previewPages+1);p++)html+='<div class=pvpagewrap><img class=pvpage data-p="'+p+'" style="width:'+w+'px"'+src(p)+'></div>';
     html+='</div>'}
   wrap.innerHTML=html;
+  pvPutPreloaded(wrap,pre);
+  if(pre&&box){box.scrollTop=keepTop;box.scrollLeft=keepLeft}
   updatePvButtons()}
+function pvPutPreloaded(wrap,pre){
+  if(!pre)return;
+  wrap.querySelectorAll('img.pvpage').forEach(im=>{
+    const p=im.dataset.p,n=pre[p];
+    if(!n){im.src=previewPageUrl(+p);return}
+    n.className=im.className;n.dataset.p=p;n.style.width=im.style.width;n.draggable=false;
+    im.replaceWith(n)})}
+// Load every page of the new render off screen first (the server sends
+// them no-store, so the loaded Image objects themselves go into the page),
+// and only then swap them in. The old pages stay fully visible meanwhile:
+// no dimming, no blank pages, no jump to the top.
+let pvSwapToken=0;
+function pvSmoothRender(){
+  const t=TYPE,token=++pvSwapToken;
+  const want=previewFitMode?[previewFitIndex]:Array.from({length:previewPages},(_,i)=>i+1);
+  const pre={};
+  Promise.all(want.map(p=>{
+    const im=new Image();im.src=previewPageUrl(p);pre[p]=im;
+    return im.decode().catch(()=>{})})).then(()=>{
+    if(token!==pvSwapToken)return;  // a newer update is on its way
+    if(TYPE!==t){if(PV_STATE[t])PV_STATE[t].needsRender=true;return}
+    renderPreviewPages(pre)})}
 // Both explicitly drop out of Fit mode — asking for a zoom percentage or
 // a Single/Double layout is asking for the old zoom+scroll behavior back,
 // not "keep fitting AND change this too".
@@ -19000,9 +19032,10 @@ function showPreviewPages(n,draftId,fileRel){
   previewClickMap=null;pvHideHover();
   if(previewFitIndex>n)previewFitIndex=Math.max(1,n);
   if(previewModeAuto)previewMode=n>1?'double':'single';
+  const showing=!pages.classList.contains('hide')&&pages.querySelector('img.pvpage');
   empty.classList.add('hide');
   pages.classList.remove('hide');
-  renderPreviewPages()}
+  if(showing)pvSmoothRender();else{pvSwapToken++;renderPreviewPages()}}
 
 // Switching tools (or resuming a draft) mid-render used to be able to show
 // the WRONG tool's preview, or "freeze" on a stale one: runPreview() reads
@@ -19079,23 +19112,18 @@ async function runPreviewNow(){
   // it from cache, no render.
   const hit=pvCacheGet(t,sig);
   if(hit){showPreviewPages(hit.pages,hit.draft_id);previewClickMap=hit.click_map;previewSig=sig;return}
-  // Dim (not clear) whatever's already on screen while the new one renders —
-  // clearing it would flash an empty pane on every keystroke.
-  const pages=pvPagesEl(t);
-  const wasShowingPages=pages&&!pages.classList.contains('hide');
-  if(wasShowingPages)pages.classList.add('pv-loading');
+  // The pages already on screen stay exactly as they are while the new
+  // one renders (no dimming); pvSmoothRender swaps them in when ready.
   let r;
   try{
     const send=()=>fetch('/api/preview-draft',{method:'POST',headers:{'Content-Type':'application/json','X-Preview-Slot':PV_CLIENT+':'+t,'X-Preview-Seq':String(mySeq)},body}).then(r=>r.json());
     await pvPhotosReady(photoIds);
-    if(mySeq!==PV_SEQ[t]){if(pages)pages.classList.remove('pv-loading');return}
+    if(mySeq!==PV_SEQ[t])return;
     r=await send();
     if(r.missing_photos){pvForgetPhotos(r.missing_photos);await pvPhotosReady(photoIds);r=await send()}
   }catch(e){
-    if(mySeq===PV_SEQ[t]&&pages)pages.classList.remove('pv-loading');
     return}
   if(mySeq!==PV_SEQ[t])return;  // superseded by a newer request for this tool
-  if(pages)pages.classList.remove('pv-loading');
   if(r.superseded)return;
   // The profile changed while this rendered (e.g. at startup): it is in the
   // old profile's format, so never show or keep it. Draw it again instead.
