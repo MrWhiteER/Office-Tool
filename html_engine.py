@@ -1778,7 +1778,9 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
             "row_min_height_pt": row_min_height_pt, "merged": merged}
 
 def _norm_spec_label(label):
-    return re.sub(r"\s+", "", (label or "").strip().lower())
+    k = re.sub(r"\s+", "", (label or "").strip().lower())
+    # "Luminare" was a typo (2026-12-19); both spellings share the old key.
+    return "luminareefficacy" if k == "luminaireefficacy" else k
 
 def _compact_multivalue_spec_line(value):
     """Collapse a '\\n'-joined multi-value spec (e.g. Luminare Efficacy's
@@ -1832,6 +1834,7 @@ def tidy_power_specs(specs):
 # Acsessories / Acessories / Accesories / Accessory... and keeps the case
 # the word was typed in.
 _ACCESSORY_RE = re.compile(r"\bac[cs]*e+s+or(ies|y)\b", re.I)
+_LUMINAIRE_RE = re.compile(r"\bluminare(s?)\b", re.I)   # "Luminare Efficacy" -> "Luminaire"
 
 
 def _fix_case(found, right):
@@ -1845,7 +1848,8 @@ def _fix_case(found, right):
 def fix_typos_text(v):
     if not isinstance(v, str) or not v or v.startswith("data:") or len(v) > 20000:
         return v
-    return _ACCESSORY_RE.sub(lambda m: _fix_case(m.group(0), "accessor" + m.group(1).lower()), v)
+    v = _ACCESSORY_RE.sub(lambda m: _fix_case(m.group(0), "accessor" + m.group(1).lower()), v)
+    return _LUMINAIRE_RE.sub(lambda m: _fix_case(m.group(0), "luminaire" + m.group(1).lower()), v)
 
 
 def fix_typos(obj):

@@ -39,6 +39,32 @@ deira barsha jumeirah karama bur emirates emirati uae
 sololuce artemis watt ads
 colour colours coloured grey greys centre centres metre metres litre litres catalogue
 catalogues programme programmes licence licences favour behaviour labour neighbour
+lm lm/w lux kelvin candela candelas cd lumen-maintenance lifespan lifetime
+luminous illuminance luminance photometric photometry goniophotometer ies ldt eulumdat
+cri ra r9 tm-30 sdcm macadam binning bin ugr lor dlor ulor efficacy wattage
+cct ccts tunable tunable-white dim-to-warm warm-white cool-white daylight neutral-white
+chromaticity colorimetry spectral spd blue-light flicker flicker-free stroboscopic svm pst
+ip20 ip44 ip54 ip65 ip66 ip67 ip68 ik07 ik08 ik09 ik10 ingress
+led leds smd cob csp pcb mcpcb heatsink heat-sink heatsinks thermal
+driver drivers constant-current constant-voltage cc cv psu transformer transformers
+ballast ballasts dimmer dimmers dimming dimmable non-dimmable dali dali-2 dmx dmx512
+rdm triac phase-cut leading-edge trailing-edge casambi zigbee bluetooth knx 0-10v 1-10v
+emergency em self-test maintained non-maintained inverter
+luminaire luminaires downlight downlights downlighter uplight uplights uplighter
+spotlight spotlights tracklight tracklights floodlight floodlights wallwasher wallwashers
+wallwash wall-washer grazer grazers inground in-ground bollard bollards pendant pendants
+highbay high-bay lowbay low-bay streetlight streetlights linear profile profiles
+strip strips neon flex led-strip cove coves batten battens troffer troffers panel panels
+recessed surface-mounted semi-recessed trimless trimmed trim gimbal gimballed
+adjustable rotatable tiltable swivel anti-glare antiglare glare snoot snoots
+diffuser diffusers opal frosted microprismatic prismatic lens lenses optic optics
+reflector reflectors louvre louvres louver louvers honeycomb baffle baffles cowl cowls
+cutout cut-out spigot spigots canopy canopies end-cap endcap endcaps
+anodised anodized powder-coated powdercoated die-cast diecast extruded extrusion
+extrusions polycarbonate pmma acrylic aluminium aluminum stainless galvanised galvanized
+ral matt satin brushed chrome champagne
+beam beams narrow medium wide flood spot asymmetric symmetric elliptical batwing
+ugr<19 cutoff cut-off rgb rgbw rgbww rgbcct pixel addressable
 """.split()
 
 _lock = threading.Lock()

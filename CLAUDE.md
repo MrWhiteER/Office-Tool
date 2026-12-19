@@ -3254,3 +3254,10 @@ Edy picked mockups A + B (`/mnt/project-files/spell-check/`).
   fires `input` so `upd()`/`schedulePreview()` see it.
 - Don't name a class `.main` (the app's layout uses it): the green fix button
   is `.sp-go`.
+- "Luminare Efficacy" was a typo in the datasheet spec label (found by the
+  spell check). Default label is now "Luminaire Efficacy"; `fix_typos` also
+  corrects Luminare -> Luminaire (CAT_LAYOUT_VERSION 18 re-renders and
+  rewrites every datasheet). The spec KEY stays `luminareefficacy`: both
+  spellings normalise to it (`_norm_label_key`, `_norm_spec_label`, JS
+  `normSpecLabel`), so presets, lm/W suffix, history and the Lumen
+  calculation keep working.

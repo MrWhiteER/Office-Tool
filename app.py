@@ -700,9 +700,12 @@ def load_cfg():
     # /api/cat-spec-labels-add), same "remember what was typed" pattern as
     # the Unit dropdown's own custom-entry list above.
     c.setdefault("cat_spec_labels", [
-        "Power", "Lifespan", "Light Source", "Luminare Efficacy", "Power Factor",
+        "Power", "Lifespan", "Light Source", "Luminaire Efficacy", "Power Factor",
         "Ambient Temperature", "Body Material", "Diffuser", "Mounting Type", "IP Rating", "Driver",
     ])
+    # Typo fix (2026-12-19): the label is "Luminaire Efficacy".
+    c["cat_spec_labels"] = list(dict.fromkeys("Luminaire Efficacy" if l == "Luminare Efficacy" else l
+                                              for l in c["cat_spec_labels"]))
     # "Wattage" was the original label; renamed to "Power" per user request.
     # Existing config.json already has the old label persisted, so rename it
     # in place (idempotent — only touches an exact "Wattage" entry, leaves
@@ -1177,7 +1180,9 @@ def _log_change(cfg, action, list_key, list_label, value):
 # Mirrors the frontend's normSpecLabel(): case/whitespace-insensitive key so
 # "Light Source" and "light source" share the same remembered-value bucket.
 def _norm_label_key(label):
-    return re.sub(r"\s+", "", (label or "").strip().lower())
+    k = re.sub(r"\s+", "", (label or "").strip().lower())
+    # "Luminare" was a typo (2026-12-19); both spellings share the old key.
+    return "luminareefficacy" if k == "luminaireefficacy" else k
 
 # The 1-40W baseline never counts toward the custom-wattage cap (see
 # api_cat_power_options_add) — normalized so a non-breaking-space-glued
@@ -13404,7 +13409,7 @@ function resetGenericDocForm(t){
 // only power the autocomplete suggestions, so a one-off custom spec on one
 // product doesn't creep into becoming part of every future product's
 // default template).
-const CAT_DEFAULT_SPEC_LABELS=['Power','Lifespan','Light Source','Luminare Efficacy','Power Factor','Ambient Temperature','Body Material','Diffuser','Mounting Type','IP Rating','Driver'];
+const CAT_DEFAULT_SPEC_LABELS=['Power','Lifespan','Light Source','Luminaire Efficacy','Power Factor','Ambient Temperature','Body Material','Diffuser','Mounting Type','IP Rating','Driver'];
 const CAT_DEFAULT_NOTE='**Note: Sololuce products only employ standard drivers, although other driver options are available by request.';
 // The Ordering/Variant Table's standard columns — every brand-new datasheet
 // starts with these already in place (matching the real catalogue's own
@@ -14448,7 +14453,7 @@ function pickCatCustomBadgeImage(){
 // free text, but a handful have a known unit/format the user shouldn't have
 // to retype every time — matched by label with spaces/case ignored so
 // "Life Span" and "Lifespan" are the same key regardless of exact spelling.
-function normSpecLabel(label){return (label||'').trim().toLowerCase().replace(/\s+/g,'')}
+function normSpecLabel(label){const k=(label||'').trim().toLowerCase().replace(/\s+/g,'');return k==='luminaireefficacy'?'luminareefficacy':k}  // both spellings, one key
 const CAT_SPEC_SUFFIX={power:'W',lifespan:'Hrs',luminareefficacy:'lm/W'};
 // No space before the W of a wattage (Edy, 2026-12-14): "2*9 W" -> "2*9W",
 // matching the seeded "9W" presets. Mirrors html_engine.tidy_watt.
@@ -16411,7 +16416,7 @@ function recomputeCatSpecialOrdColumns(){
   const lum=CAT_ORD_COLS.find(c=>(c.label||'').trim()==='Lumen');
   if(lum){
     const pow=CAT_ORD_COLS.find(c=>(c.label||'').trim()==='Power');
-    const spec=CAT_SPECS.find(s=>(s.label||'').trim().toLowerCase()==='luminare efficacy');
+    const spec=CAT_SPECS.find(s=>normSpecLabel(s.label)==='luminareefficacy');
     // A fitting can have more than one efficacy figure (different quality/
     // driver grades of the same fixture, not tied to any particular
     // wattage tier), so every row's OWN Power gets multiplied against
@@ -26982,7 +26987,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 17  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19)
+CAT_LAYOUT_VERSION = 18  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
