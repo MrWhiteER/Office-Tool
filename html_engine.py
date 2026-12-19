@@ -1827,6 +1827,37 @@ def tidy_power_specs(specs):
             for s in specs or []]
 
 
+# Common misspellings typed into datasheets, fixed wherever they appear
+# (Edy, 2026-12-19: "Acsessories" was printed on many datasheets). Matches
+# Acsessories / Acessories / Accesories / Accessory... and keeps the case
+# the word was typed in.
+_ACCESSORY_RE = re.compile(r"\bac[cs]*e+s+or(ies|y)\b", re.I)
+
+
+def _fix_case(found, right):
+    if found.isupper():
+        return right.upper()
+    if found[:1].isupper():
+        return right[:1].upper() + right[1:]
+    return right
+
+
+def fix_typos_text(v):
+    if not isinstance(v, str) or not v or v.startswith("data:") or len(v) > 20000:
+        return v
+    return _ACCESSORY_RE.sub(lambda m: _fix_case(m.group(0), "accessor" + m.group(1).lower()), v)
+
+
+def fix_typos(obj):
+    """A copy of a datasheet's data with known misspellings corrected in every
+    text field (photos and other data: URIs are left alone)."""
+    if isinstance(obj, dict):
+        return {k: fix_typos(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [fix_typos(v) for v in obj]
+    return fix_typos_text(obj)
+
+
 _MULTI_POWER_RE = re.compile(r"^([\d.]+)\s*[x\u00d7*]\s*([\d.]+)\s*([a-z]*)$", re.I)
 
 
@@ -1937,6 +1968,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # preview used to pass the open profile, so on Artemis it printed the
     # Artemis logo (Generate already forced SOLOLUCE).
     brand = "SOLOLUCE"
+    data = fix_typos(data)
 
     # cat_ordering_default_widths (the saved "standard" column widths, see
     # load_cfg()'s own comment on that config key) is a GLOBAL app setting,

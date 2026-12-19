@@ -2735,6 +2735,16 @@ saved file, keeping returned quantities by item position.
   (`appendCatSpecSuffix` glues W with no space). CAT_LAYOUT_VERSION 16 so
   every existing datasheet re-renders on the next release.
 
+## "Acsessories" auto-corrected on datasheets (2026-12-19, layout v17)
+- Edy: "Optional Acsessories" was typed as a photo caption on 7 datasheets
+  (SANZIO-RT/-TL/-S-T/-S-TL, ORMA-TRIM/-TRIMLESS, VIANA). `html_engine.fix_typos`
+  (regex `_ACCESSORY_RE`, keeps the typed case) corrects Acsessories /
+  Acessories / Accesories / Accessory variants in every text field of a
+  datasheet's data, skipping data: URIs. Applied in `render_datasheet_pdf`
+  (preview + PDF), on CAT Generate before the sidecar is saved, and in
+  `rerender_all_datasheets`, which also rewrites a sidecar it corrected, so
+  Edit and the history suggestions show the right word. CAT_LAYOUT_VERSION 17.
+
 ## Notes box on Quotations and Delivery Orders (2026-12-17)
 
 QTN2 and DO forms have a "Notes" card (`#notes-card`, `#doc-notes`, shown
