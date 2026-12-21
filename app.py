@@ -955,6 +955,11 @@ def load_cfg():
     c["cat_spec_values"].setdefault("iprating", ["IP20", "IP44", "IP54", "IP65", "IP66", "IP67", "IP68"])
     c["cat_spec_values"].setdefault("bodymaterial", ["Die Cast", "Aluminium", "GRP", "Polycarbonate", "Stainless Steel"])
     c["cat_spec_values"].setdefault("diffuser", ["Polycarbonate", "Tempered Glass", "Acrylic", "Aluminium", "PMMA Opal"])
+    # Lamp (Edy, 2026-12-21): replaces Power on fittings that are only a
+    # frame holding a GU10/MR16 lamp.
+    c["cat_spec_values"].setdefault("lamp", ["GU10", "MR16", "GU5.3", "AR111", "E27", "E14", "G9"])
+    if "Lamp" not in c["cat_spec_labels"]:
+        c["cat_spec_labels"].append("Lamp")
     c["cat_spec_values"].setdefault("mountingtype", ["Surface Mounted", "Recessed", "Suspended", "Wall Mounted", "Track Mounted", "Pole Mounted", "Ground Recessed", "Pendant"])
     c["cat_spec_values"].setdefault("ambienttemperature", ["± 5 °C", "± 10 °C", "± 20 °C", "± 25 °C"])
     c["cat_spec_values"].setdefault("luminareefficacy", ["100 lm/W", "110 lm/W", "120 lm/W", "130 lm/W", "150 lm/W"])
@@ -4037,10 +4042,11 @@ def generated_product_options(pdf_path):
     """The crafting table for one app-made datasheet: everything the
     Product Builder needs, straight from the sidecar (no PDF parsing)."""
     data = engine.read_sidecar(pdf_path)
-    cols = html_engine.tidy_power_columns(
+    cols = html_engine.tidy_power_columns(html_engine.apply_spec_rules(
         [{"label": (c.get("label") or "").strip(),
           "values": [str(v or "") for v in (c.get("values") or [])]}
-         for c in (data.get("ordering_columns") or []) if (c.get("label") or "").strip()])
+         for c in (data.get("ordering_columns") or []) if (c.get("label") or "").strip()],
+        data.get("specs")))
     return {
         "generated": True,
         "name": (data.get("product_name") or "").strip(),
@@ -13434,7 +13440,7 @@ function resetCatForm(){
   $('cat-note').value=CAT_DEFAULT_NOTE;
   CAT_BADGES=CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
   CAT_SPECS=CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
-  CAT_FINISH=[];CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=false;
+  CAT_FINISH=[];CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=false;CAT_ORD_PARKED={};
   CAT_INPUT_HISTORY={};CAT_FAMILY_HISTORY={};CAT_FAMILY_HIST_TOKEN++;
   CAT_ORD_COLS=CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   // catImgDefaultForSlot: Dimension Diagram gets its own default zoom/pan
@@ -13926,6 +13932,7 @@ const CAT_SPEC_HIST_SEEDS={
   iprating:['IP20','IP44','IP54','IP65','IP66','IP67','IP68'],
   bodymaterial:['Die Cast','Aluminium','GRP','Polycarbonate','Stainless Steel'],
   diffuser:['Polycarbonate','Tempered Glass','Acrylic','Aluminium','PMMA Opal'],
+  lamp:['GU10','MR16','GU5.3','AR111','E27','E14','G9'],
   mountingtype:['Surface Mounted','Recessed','Suspended','Wall Mounted','Track Mounted','Pole Mounted','Ground Recessed','Pendant'],
   ambienttemperature:['± 5 °C','± 10 °C','± 20 °C','± 25 °C'],
   luminareefficacy:['100 lm/W','110 lm/W','120 lm/W','130 lm/W','150 lm/W'],
@@ -14506,7 +14513,7 @@ async function rememberCatSpecValue(label,value){
 // only the builder-side data model and UI.
 let CAT_SPEC_VALUE_CUSTOM=new Set();
 function catSpecValueCellHtml(i,vi,s){
-  const key=normSpecLabel(s.label);
+  const key=isCatOrdLampColumn(s.label)?'lamp':normSpecLabel(s.label);
   if(key==='power')return catSpecPowerCellHtml(i,vi,s);
   const known=catSpecHistView(key,CAT_SPEC_VALUES[key]||[]);
   const v=s.values[vi]||'';
@@ -14699,10 +14706,31 @@ function renderCatSpecs(){
   catHistCollect();
   $('cat-specs-rows').innerHTML=CAT_SPECS.map((s,i)=>
     '<div style="display:flex;gap:6px;align-items:flex-start;margin-bottom:6px">'+
-      '<input style="flex:1" list=catspeclabels placeholder="Label, e.g. Power" value="'+escHtml(s.label||'')+'" oninput="CAT_SPECS['+i+'].label=this.value;recomputeCatAutoBadges();renderCatBadges();schedulePreview()" onblur="rememberCatSpecLabel(this.value);renderCatSpecs();schedulePreview()">'+
+      ((normSpecLabel(s.label)==='power'||isCatOrdLampColumn(s.label))?catSpecLampSwitchHtml(i,s):'')+
+      '<input style="flex:1" list=catspeclabels placeholder="Label, e.g. Power" value="'+escHtml(s.label||'')+'" oninput="CAT_SPECS['+i+'].label=this.value;recomputeCatAutoBadges();renderCatBadges();schedulePreview()" onblur="rememberCatSpecLabel(this.value);renderCatSpecs();renderCatOrdTable();schedulePreview()">'+
       renderCatSpecValueStack(i,s)+
       (CAT_SPECS.length>1?'<button type=button class=rm onclick="removeCatSpec('+i+')" title="Remove row">×</button>':'')+
     '</div>').join('')}
+// Power ⇄ Lamp switch on the Power row (Edy, 2026-12-21): a frame that
+// holds a GU10/MR16 lamp has no wattage of its own. Each side keeps its
+// own values, so switching back brings the wattages back.
+function catSpecLampSwitchHtml(i,s){
+  const lamp=isCatOrdLampColumn(s.label);
+  const b=(on,txt,title)=>'<button type=button title="'+title+'" onclick="setCatSpecLamp('+i+','+on+')" style="border:none;padding:6px 9px;font-size:11px;font-weight:600;cursor:pointer;'+
+    (on===lamp?'background:var(--ink,#1f2937);color:#fff':'background:transparent;color:var(--muted)')+'">'+txt+'</button>';
+  return '<div style="display:flex;flex:0 0 auto;border:1px solid var(--line);border-radius:7px;overflow:hidden">'+
+    b(false,'Power','The fitting has its own LEDs: wattage, lumen per row')+
+    b(true,'Lamp','A frame holding a replaceable lamp (GU10, MR16...): no wattage or lumen')+'</div>'}
+function setCatSpecLamp(i,on){
+  const s=CAT_SPECS[i];
+  if(!s||isCatOrdLampColumn(s.label)===on)return;
+  const keep=s.values.slice();
+  const back=CAT_ORD_PARKED[on?'lampSpec':'powerSpec'];
+  delete CAT_ORD_PARKED[on?'lampSpec':'powerSpec'];
+  CAT_ORD_PARKED[on?'powerSpec':'lampSpec']=keep;
+  s.label=on?'Lamp':'Power';
+  s.values=(back&&back.length)?back.slice():[''];
+  renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
 function addCatSpec(){CAT_SPECS.push({label:'',values:['']});renderCatSpecs();schedulePreview()}
 function removeCatSpec(i){CAT_SPECS.splice(i,1);if(!CAT_SPECS.length)CAT_SPECS.push({label:'',values:['']});renderCatSpecs();schedulePreview()}
 
@@ -16016,7 +16044,54 @@ const CAT_ORD_SPECIAL_LABELS=['Finish Options','Lumen'];
 // (Edy, 2026-11-19). Their values array is just that list, independent of
 // the row count, the same way Finish Options already is.
 function isCatOrdSharedColumn(label){
-  return isCatOrdCctColumn(label)||isCatOrdBeamAngleColumn(label)||isCatOrdVoltageColumn(label)||isCatOrdControlsColumn(label)||isCatOrdOptionsColumn(label)}
+  return isCatOrdLampColumn(label)||isCatOrdCctColumn(label)||isCatOrdBeamAngleColumn(label)||isCatOrdVoltageColumn(label)||isCatOrdControlsColumn(label)||isCatOrdOptionsColumn(label)}
+// Lamp (Edy, 2026-12-21): a fitting that is only a frame holding a GU10/MR16
+// lamp has no wattage, so its Power spec switches to "Lamp". The Ordering
+// Table's Power column then becomes a shared "Lamp" column (one merged cell,
+// like CCT) holding the Lamp spec's values, and the Lumen column goes. A
+// surface-mounted fitting (every Mounting Type value is surface) has no
+// cut-out, so its Cut Out column goes. Taken-out columns (and the wattages
+// the Power column held) are parked in CAT_ORD_PARKED, saved with the
+// datasheet, so switching back restores them. Mirrors
+// html_engine.apply_spec_rules, which applies the same rules at print time.
+function isCatOrdLampColumn(label){return /^(lamp|bulb)/.test(normSpecLabel(label))}
+let CAT_ORD_PARKED={};
+function catSpecLampSpec(){return CAT_SPECS.find(s=>isCatOrdLampColumn(s.label))}
+function catSpecLampValues(){
+  const s=catSpecLampSpec();
+  return s?(s.values||[]).map(v=>(v||'').trim()).filter(Boolean):null}
+function catSpecSurfaceOnly(){
+  const s=CAT_SPECS.find(s=>normSpecLabel(s.label)==='mountingtype');
+  const v=(s&&s.values||[]).flatMap(x=>String(x||'').split(/[,\/]/)).map(x=>x.trim()).filter(Boolean);
+  return v.length>0&&v.every(x=>/surface/i.test(x))}
+function catOrdParkCol(key,hide,match){
+  const i=CAT_ORD_COLS.findIndex(c=>match(c.label));
+  if(hide&&i>=0){
+    const c=CAT_ORD_COLS[i];
+    CAT_ORD_PARKED[key]={label:c.label,values:c.values.slice(),width:c.width||null,at:i};
+    CAT_ORD_COLS.splice(i,1);return true}
+  if(!hide&&i<0&&CAT_ORD_PARKED[key]){
+    const p=CAT_ORD_PARKED[key];delete CAT_ORD_PARKED[key];
+    CAT_ORD_COLS.splice(Math.min(p.at,CAT_ORD_COLS.length),0,{key:'col'+(CAT_COL_SEQ++),label:p.label,values:(p.values&&p.values.length)?p.values:[''],width:p.width});
+    return true}
+  return false}
+function syncCatSpecRules(){
+  const lamp=catSpecLampValues();
+  let changed=false;
+  const pc=CAT_ORD_COLS.find(c=>isCatOrdPowerColumn(c.label)||isCatOrdLampColumn(c.label));
+  if(pc){
+    if(lamp&&isCatOrdPowerColumn(pc.label)){
+      CAT_ORD_PARKED.power={values:pc.values.slice()};changed=true}
+    if(lamp){const want=(catSpecLampSpec().label||'').trim()||'Lamp';if(pc.label!==want){pc.label=want;changed=true}}
+    else if(!lamp&&isCatOrdLampColumn(pc.label)){
+      pc.label='Power';pc.values=(CAT_ORD_PARKED.power&&CAT_ORD_PARKED.power.values.length)?CAT_ORD_PARKED.power.values.slice():[''];
+      delete CAT_ORD_PARKED.power;changed=true}
+    if(lamp){
+      const nv=lamp.length?lamp:[''];
+      if(JSON.stringify(nv)!==JSON.stringify(pc.values)){pc.values=nv.slice();changed=true}}}
+  if(catOrdParkCol('lumen',!!lamp,l=>(l||'').trim()==='Lumen'))changed=true;
+  if(catOrdParkCol('cutout',catSpecSurfaceOnly(),isCatOrdCutOutColumn))changed=true;
+  return changed}
 function catOrdLockstepCols(){
   return CAT_ORD_COLS.filter(c=>!CAT_ORD_SPECIAL_LABELS.includes((c.label||'').trim())&&!isCatOrdSharedColumn(c.label))}
 // A shared list keeps no blank gaps (left over from when these were
@@ -17523,6 +17598,7 @@ function catOrdFieldIconKey(c){
 // (that's one control per Variant card instead, see
 // moveCatOrdVariant/removeCatOrdVariant).
 function renderCatOrdTable(){
+  syncCatSpecRules();
   normalizeCatOrdLockstep();
   catHistCollect();
   recomputeCatSpecialOrdColumns();
@@ -17599,7 +17675,10 @@ function renderCatOrdTable(){
       sharedCols.map(({c,ci})=>{
         const isFinish=(c.label||'').trim()==='Finish Options';
         const vals=c.values.length?c.values:[''];
-        const list=isFinish
+        const list=isCatOrdLampColumn(c.label)
+          ?'<div style="display:flex;flex-wrap:wrap;gap:4px">'+(vals.some(v=>(v||'').trim())?vals.map(v=>'<span class=dspill style="cursor:default">'+escHtml(v)+'</span>').join(''):'<span class=muted style="font-size:11px">No lamp picked yet</span>')+'</div>'+
+            '<div class=muted style="font-size:11px;margin-top:4px">Set in Technical Specifications → Lamp</div>'
+          :isFinish
           ?'<div style="display:flex;flex-wrap:wrap;gap:4px">'+(CAT_FINISH.length?vals.map(v=>catOrdValueInput(ci,0,v,true,false,c.label,1)).join(''):'<span class=muted style="font-size:11px">No finish colors picked yet</span>')+'</div>'+
             '<button type=button class=btn style="font-size:11px;padding:4px 9px;margin-top:4px" onclick="openCatFinishMenu(event)">Edit Finish Colors ▾</button>'
           :'<div style="display:flex;flex-direction:column;gap:4px">'+
@@ -17856,6 +17935,7 @@ function setCatPhotoRows(split,bottom){
   $('cat-photo-rows-bottom').value=String(split?100-split:(bottom||70));
   onCatPhotoRowsChange(true)}
 function collectCatData(){
+  syncCatSpecRules();
   // Recomputed here (not just on blur) so Generate/the live preview always
   // reflects the current Power/Luminare Efficacy/Finish Colors even if the
   // user is still mid-edit in a field and never blurred it.
@@ -17904,6 +17984,7 @@ function collectCatData(){
     finish_colors:CAT_FINISH,
     ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined})),
     ordering_align_rows:!!CAT_ORD_ALIGN_ROWS,
+    ordering_parked:CAT_ORD_PARKED,
     fit_one_page:!!($('cat-fit-one-page')&&$('cat-fit-one-page').checked),
     photo_rows_split:catPhotoRowsSplit(),
     photo_rows_bottom:parseInt($('cat-photo-rows-bottom').value,10)||70,
@@ -19697,6 +19778,7 @@ function populateCatForm(data){
   CAT_FINISH=data.finish_colors||[];
   CAT_INPUT_HISTORY=(data.input_history&&typeof data.input_history==='object')?JSON.parse(JSON.stringify(data.input_history)):{};
   CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=!!data.ordering_align_rows;
+  CAT_ORD_PARKED=(data.ordering_parked&&typeof data.ordering_parked==='object')?JSON.parse(JSON.stringify(data.ordering_parked)):{};
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
     ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?(isCatOrdPowerColumn(c.label)?c.values.map(catTidyWatt):c.values):[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
@@ -20345,8 +20427,8 @@ function insertProductBuilderDescription(){
 // Angle, Controls, Finish Options, Options) apply to every row, so each gets
 // its own pick. The CODE: line follows the datasheet's own Ordering Code rules
 // (catOrdCodeOn/catOrdCodeSegment), so it reads like the code printed on the sheet.
-const GPB_MERGED=['cct','beamangle','inputvoltage','controls','finishoptions','options'];
-function gpbIsMerged(label){return GPB_MERGED.includes(normSpecLabel(label))}
+const GPB_MERGED=['cct','beamangle','inputvoltage','controls','finishoptions','options','lamp'];
+function gpbIsMerged(label){return GPB_MERGED.includes(normSpecLabel(label))||isCatOrdLampColumn(label)}
 function gpbText(v){const p=String(v||'').split('\n').map(s=>s.trim()).filter(Boolean);return p.length>1?p.slice(1).join(' '):(p[0]||'')}
 function gpbRowCount(o){return Math.max(0,...o.columns.filter(c=>!gpbIsMerged(c.label)).map(c=>c.values.length))}
 // A per-row cell left blank inherits the nearest filled one above it — the
@@ -27015,7 +27097,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 18  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19)
+CAT_LAYOUT_VERSION = 19  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

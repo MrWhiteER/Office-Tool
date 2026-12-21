@@ -3276,3 +3276,21 @@ update cancels an older one (`pvSwapToken`); if the tool changed meanwhile
 the panel is flagged `needsRender`. `.pvpage` has
 `aspect-ratio:auto 210/297` so a page never collapses to 0 height while
 loading. Zoom, Single/Double and Fit still render directly.
+
+## Datasheet: Power ⇄ Lamp switch, surface mounted drops Cut Out (2026-12-21)
+
+- Some fittings are only a frame holding a replaceable GU10/MR16 lamp, so
+  they have no wattage. The Power row in Technical Specifications has a
+  **Power | Lamp** switch (`catSpecLampSwitchHtml`/`setCatSpecLamp`); each
+  side keeps its own values. Any spec label starting with "Lamp" or "Bulb"
+  counts (`isCatOrdLampColumn`, `html_engine.is_lamp_label`).
+- With a Lamp spec, `syncCatSpecRules()` renames the Ordering Table's Power
+  column to the spec's label and fills it from the spec values; it becomes a
+  shared merged column like CCT (read-only in "Same for every row"), and the
+  Lumen column is taken out. When every Mounting Type value is surface
+  mounted, the Cut Out column is taken out. Taken-out columns and the Power
+  wattages are kept in `CAT_ORD_PARKED` (saved as `ordering_parked`), so
+  switching back restores them.
+- `html_engine.apply_spec_rules` applies the same rules at print time (and in
+  the line-item Product Builder), so older sidecars re-render correctly.
+  `CAT_LAYOUT_VERSION` 19.

@@ -1509,7 +1509,7 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
     # ones that might happen to repeat the same value on every row too)
     # keeps printing one-per-row exactly as before, per explicit scope.
     merge_col_idxs = {i for i, lbl in enumerate(labels)
-                      if _norm_spec_label(lbl) in ("cct", "beamangle", "inputvoltage", "controls", "finishoptions", "options")}
+                      if _norm_spec_label(lbl) in ("cct", "beamangle", "inputvoltage", "controls", "finishoptions", "options") or is_lamp_label(lbl)}
     # Cut Out is a plain dimension spec, not a code+description pair like
     # CCT/Controls/Size/Finish Options — bolding its one and only line never
     # had anything to visually contrast against, so it's excluded here
@@ -1815,6 +1815,60 @@ def tidy_watt(v):
     return _WATT_SPACE_RE.sub(lambda m: m.group(1) + "W", str(v or ""))
 
 
+def is_lamp_label(label):
+    """Lamp / Lamp Holder / Lamp Base / Bulb: the word that replaces Power."""
+    return re.match(r"(lamp|bulb)", _norm_spec_label(label)) is not None
+
+
+def spec_lamp_values(specs):
+    """(label, values) of a "Lamp" Technical Specification (Edy, 2026-12-21): a
+    fitting that is only a frame holding a replaceable GU10/MR16 lamp has no
+    wattage of its own, so its Power spec is switched to Lamp. None when the
+    datasheet has no Lamp spec."""
+    for s in specs or []:
+        if is_lamp_label(s.get("label")):
+            raw = s.get("value") if "value" in s else "\n".join(s.get("values") or [])
+            vals = [v.strip() for v in re.split(r"[\n,]", str(raw or "")) if v.strip()]
+            return (s.get("label") or "Lamp").strip(), vals
+    return None
+
+
+def spec_surface_only(specs):
+    """True when every Mounting Type value is surface mounted: such a fitting
+    has no cut-out, so the Ordering Table drops its Cut Out column."""
+    for s in specs or []:
+        if _norm_spec_label(s.get("label")) == "mountingtype":
+            raw = s.get("value") if "value" in s else "\n".join(s.get("values") or [])
+            vals = [v.strip() for v in re.split(r"[\n,/]", str(raw or "")) if v.strip()]
+            return bool(vals) and all("surface" in v.lower() for v in vals)
+    return False
+
+
+def apply_spec_rules(ord_cols, specs):
+    """Ordering Table columns as the Technical Specifications want them
+    printed (Edy, 2026-12-21). With a Lamp spec the Power column becomes a
+    shared "Lamp" column (one merged cell, like CCT) holding the lamp types,
+    and the Lumen column goes (no lamp, no lumen figure). A surface-mounted
+    fitting loses its Cut Out column. The editor applies the same rules, so
+    this is a no-op for datasheets saved by it; it covers older sidecars."""
+    lamp = spec_lamp_values(specs)
+    lamp_label, lamp = lamp if lamp else ("Lamp", None)
+    surface = spec_surface_only(specs)
+    if lamp is None and not surface:
+        return ord_cols
+    out = []
+    for c in ord_cols or []:
+        key = _norm_spec_label(c.get("label"))
+        if lamp is not None and key == "lumen":
+            continue
+        if surface and key == "cutout":
+            continue
+        if lamp is not None and (key == "power" or is_lamp_label(key)):
+            c = dict(c, label=lamp_label, values=lamp or [""])
+        out.append(c)
+    return out
+
+
 def tidy_power_columns(ord_cols):
     """Ordering Table columns with the Power column's wattages tidied."""
     return [dict(c, values=[tidy_watt(v) for v in (c.get("values") or [])])
@@ -1982,7 +2036,8 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # sidecar JSON (which would freeze a stale copy of a setting that's
     # meant to keep reflecting whatever the CURRENT standard is).
     ord_cols, ord_code = _shorten_voltage_codes(
-        tidy_power_columns(data.get("ordering_columns") or []), data.get("ordering_code_example", ""))
+        tidy_power_columns(apply_spec_rules(data.get("ordering_columns") or [], data.get("specs"))),
+        data.get("ordering_code_example", ""))
     ordering_table = build_ordering_table(
         ord_cols,
         default_weights=data.get("cat_ordering_default_widths"),
@@ -1998,7 +2053,8 @@ def render_datasheet_pdf(data, out_path, brand=None):
         "specs": [{
             "label": s.get("label", ""),
             "value": _compact_multivalue_spec_line(s.get("value", ""))
-                if _norm_spec_label(s.get("label", "")) == "luminareefficacy" else s.get("value", ""),
+                if _norm_spec_label(s.get("label", "")) == "luminareefficacy" or is_lamp_label(s.get("label"))
+                else s.get("value", ""),
         } for s in spec_power_totals(tidy_power_specs(data.get("specs") or []), ord_cols)],
         "note": _bold_by_request(data.get("note", "")),
         "finish_colors": [dict({"hex": c.get("hex", "#ffffff"), "label": c.get("label", "")},
