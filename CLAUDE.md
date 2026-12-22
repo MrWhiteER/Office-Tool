@@ -3381,3 +3381,10 @@ loading. Zoom, Single/Double and Fit still render directly.
   `rerender_all_datasheets` uploads 4 datasheets at once beside the PDF work
   instead of one after the other. Files waiting for their upload are marked
   busy so the sync leaves them alone; `_client()` is locked for threads.
+
+## Ambient Temperature: From – to (2026-12-22)
+
+The value dropdown has "From – to…" next to "Custom…": two boxes, printed as
+"-20°C to +50°C" with no ± (`catAmbRange` / `catAmbText` / `catAmbParts` in
+app.py). A range typed into the ± box prints the same way. Old values such as
+"±-20˚C ~ +50°C" open in the two boxes and stay as saved until edited.

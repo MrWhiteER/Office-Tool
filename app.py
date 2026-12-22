@@ -14198,10 +14198,11 @@ const CAT_PIN_REMEMBER={cct:v=>rememberCatCctOption(v.replace(/\s*K$/i,'').trim(
 async function toggleCatPin(kind,btn){
   let value=btn.getAttribute('data-v'),on=!btn.classList.contains('on');
   const a=document.activeElement,typing=a&&/^(TEXTAREA|INPUT)$/.test(a.tagName)&&a.closest('#v-build');
-  const box=btn.parentElement.querySelector('textarea,input');
+  const amb=btn.parentElement.querySelector('.catamb');   // two boxes, one value
+  const box=amb?{value:catAmbRead(amb)}:btn.parentElement.querySelector('textarea,input');
   // A box showing text: its own text is the value (with its full unit).
-  let full=box?catPinTypedFull(kind,box.value):'';
-  if(typing&&a===box){
+  let full=amb?(catAmbRange(box.value)?box.value:''):box?catPinTypedFull(kind,box.value):'';
+  if(typing&&(a===box||amb&&amb.contains(a))){
     value=kind.startsWith('spec:')?full:catHistNormOpt(kind,full);
     on=!(CAT_PINNED[kind]||[]).includes(value)}
   if(typing)a.blur();   // saves what was typed there
@@ -14668,7 +14669,46 @@ function appendCatSpecSuffix(v,suffix){
   const re=new RegExp('\\s*'+suffix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','i');
   return catTidyUnits(v.replace(re,'').trim()+suffix)}
 function stripAmbientTemp(v){const m=(v||'').match(/^±\s*(.*?)\s*°\s*C\s*$/);return m?m[1]:(v||'')}
-function formatAmbientTemp(core){core=(core||'').trim();return core?catTidyUnits('±'+core+'°C'):''}
+// A range ("-20 to +55") prints as -20°C to +55°C, never with ± in front.
+function formatAmbientTemp(core){
+  core=(core||'').trim();if(!core)return '';
+  const r=catAmbRange(core);
+  return r?catAmbText(r[0],r[1]):catTidyUnits('±'+core+'°C')}
+// Ambient Temperature "From – to" (Edy, 2026-12-22). Reads every way a range
+// was typed so far ("±-20˚C ~ +50°C", "-20 +40", "-35˚C -50˚ °C"); null when
+// it is one value ("±45°C"). A minus that would put "to" below "from" was
+// meant as the dash between them.
+function catAmbNum(v){const m=String(v||'').replace(/[−–]/g,'-').match(/[+-]?\s*\d+(?:\.\d+)?/);return m?parseFloat(m[0].replace(/\s+/g,'')):null}
+function catAmbRange(v){
+  const m=String(v||'').replace(/−/g,'-').trim().match(/^±?\s*([+-]?\d+(?:\.\d+)?)(\s*(?:[°˚º]\s*C?|C)?\s*)(to|~|–|—|-(?=\s))?\s*([+-]?)(\d+(?:\.\d+)?)[°˚º\sC]*$/i);
+  if(!m||!(m[3]||m[4]))return null;
+  const from=parseFloat(m[1]);
+  let to=parseFloat(m[5]);
+  if(m[4]==='-'&&(m[3]||m[2])&&-to>=from)to=-to;
+  return [from,to]}
+function catAmbText(from,to){
+  const t=n=>(n>0?'+':'')+n+'°C';
+  return from==null?(to==null?'':'to '+t(to)):to==null?t(from):t(from)+' to '+t(to)}
+// [from, to] of a value the two boxes should show, null for a ± value.
+function catAmbParts(v){
+  v=String(v||'').trim();
+  const r=catAmbRange(v);if(r)return r;
+  if(/^to\s/i.test(v))return [null,catAmbNum(v)];
+  return /^[+-]?\d+(\.\d+)?°C$/.test(v)?[catAmbNum(v),null]:null}
+function catAmbRead(box){
+  const [a,b]=[...box.querySelectorAll('input')].map(x=>x.value);
+  const r=catAmbRange(a);   // the whole range typed in the first box
+  return r&&!b.trim()?catAmbText(r[0],r[1]):catAmbText(catAmbNum(a),catAmbNum(b))}
+let CAT_SPEC_AMB_RANGE=new Set();   // empty rows showing the two boxes
+function onCatAmbInput(i,vi,el){CAT_SPECS[i].values[vi]=catAmbRead(el.closest('.catamb'));schedulePreview()}
+function onCatAmbBlur(i,vi,el,e){
+  const box=el.closest('.catamb');
+  if(e.relatedTarget&&box.contains(e.relatedTarget))return;   // on to the other box
+  if(catIsNA(el.value)){setCatSpecNA(i,true);return}
+  const v=catAmbRead(box);
+  CAT_SPECS[i].values[vi]=v;
+  if(v&&!catAmbRange(v)){schedulePreview();return}   // one side still empty: wait for it
+  onCatSpecCustomBlur(i,vi,{value:v})}
 function stripIpRatingValue(v){const m=(v||'').match(/^IP\s*(.*)$/i);return m?m[1]:(v||'')}
 function formatIpRatingValue(core){core=(core||'').trim();return core?('IP'+core):''}
 // Every Technical Spec label remembers whatever values were typed for it —
@@ -14719,7 +14759,7 @@ function setCatSpecNA(i,on){
   else{
     const back=CAT_ORD_PARKED[k];delete CAT_ORD_PARKED[k];
     s.values=(back&&back.length)?back.slice():['']}
-  [CAT_SPEC_VALUE_CUSTOM,CAT_SPEC_POWER_CUSTOM].forEach(set=>[...set].forEach(x=>{if(x.startsWith(i+':'))set.delete(x)}));
+  [CAT_SPEC_VALUE_CUSTOM,CAT_SPEC_POWER_CUSTOM,CAT_SPEC_AMB_RANGE].forEach(set=>[...set].forEach(x=>{if(x.startsWith(i+':'))set.delete(x)}));
   renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
 let CAT_SPEC_VALUE_CUSTOM=new Set();
 function catSpecValueCellHtml(i,vi,s){
@@ -14728,10 +14768,11 @@ function catSpecValueCellHtml(i,vi,s){
   const known=catSpecHistView(key,CAT_SPEC_VALUES[key]||[]);
   const v=s.values[vi]||'';
   const ckey=i+':'+vi;
-  const customMode=!known.length||CAT_SPEC_VALUE_CUSTOM.has(ckey)||(v&&!known.includes(v));
+  const customMode=(!known.length&&key!=='ambienttemperature')||CAT_SPEC_VALUE_CUSTOM.has(ckey)||(v&&!known.includes(v));
   if(!customMode){
     const opts='<option value="">— Select —</option>'+
       catPinnedOptionsHtml('spec:'+key,known,o=>o,o=>o===v)+
+      (key==='ambienttemperature'?'<option value="__range__">From – to…</option>':'')+
       '<option value="__custom__">Custom…</option>';
     return '<select style="flex:1" onchange="onCatSpecValueChange('+i+','+vi+',this)">'+opts+'</select>'}
   return catSpecCustomInputHtml(i,vi,s,key)}
@@ -14808,8 +14849,13 @@ async function onCatSpecPowerCustomBlur(i,vi,el){
 function onCatSpecValueChange(i,vi,sel){
   const ckey=i+':'+vi;
   if(sel.value==='__custom__'){
-    CAT_SPEC_VALUE_CUSTOM.add(ckey);
+    CAT_SPEC_VALUE_CUSTOM.add(ckey);CAT_SPEC_AMB_RANGE.delete(ckey);
     CAT_SPECS[i].values[vi]='';
+    renderCatSpecs();
+    return}
+  if(sel.value==='__range__'){   // Ambient Temperature: keeps a range already there, to edit it
+    CAT_SPEC_VALUE_CUSTOM.add(ckey);CAT_SPEC_AMB_RANGE.add(ckey);
+    if(!catAmbRange(CAT_SPECS[i].values[vi]))CAT_SPECS[i].values[vi]='';
     renderCatSpecs();
     return}
   CAT_SPEC_VALUE_CUSTOM.delete(ckey);
@@ -14847,6 +14893,12 @@ async function onCatSpecCustomBlur(i,vi,el){
 // line) instead of just row now that a row can hold several lines.
 function catSpecCustomInputHtml(i,vi,s,key){
   const v=s.values[vi]||'';
+  const amb=key==='ambienttemperature'?(catAmbParts(v)||(!v&&CAT_SPEC_AMB_RANGE.has(i+':'+vi)?[null,null]:null)):null;
+  if(amb){
+    const unit='<span style="font-size:11px;color:#767b82">°C</span>';
+    const inp=(n,ph,lbl)=>'<input style="flex:1;min-width:0" aria-label="'+lbl+'" placeholder="'+ph+'" value="'+(n==null?'':(n>0?'+':'')+n)+'" oninput="onCatAmbInput('+i+','+vi+',this)" onblur="onCatAmbBlur('+i+','+vi+',this,event)">';
+    return '<div class=catamb style="display:flex;align-items:center;gap:5px;flex:1;min-width:0">'+inp(amb[0],'-20','From')+unit+
+      '<span style="font-size:11px;color:#767b82">to</span>'+inp(amb[1],'+50','To')+unit+'</div>'}
   if(key==='ambienttemperature')
     return '<div style="display:flex;align-items:center;gap:5px;flex:1">'+
       '<span style="font-size:11px;color:#767b82">±</span>'+
