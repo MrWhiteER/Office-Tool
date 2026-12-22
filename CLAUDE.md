@@ -3388,3 +3388,8 @@ The value dropdown has "From – to…" next to "Custom…": two boxes, printed 
 "-20°C to +50°C" with no ± (`catAmbRange` / `catAmbText` / `catAmbParts` in
 app.py). A range typed into the ± box prints the same way. Old values such as
 "±-20˚C ~ +50°C" open in the two boxes and stay as saved until edited.
+
+## Starting up: the picture first (Edy, 2026-12-22)
+- Nothing that waits (cloud, network, big files) may run at import time in app.py: it delays the loading screen. Put cloud pulls in `_startup_pulls()`; the server starts only once `STARTUP_READY` is set, so the loading screen covers them.
+- Order: the .exe shows `static/splash/boot.png` (`--splash` in build.bat) -> `loading.html` window -> main window. If loading.html changes, take a new 342x342 screenshot of it as boot.png.
+- The Recycle Bin list (can be 30 MB) loads in the background and only when its MD5 differs from the cloud ETag. `load_trash()` waits for the first pull (`_TRASH_READY`), so an old list is never saved over a newer one.

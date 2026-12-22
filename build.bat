@@ -33,6 +33,7 @@ rmdir /s /q build 2>nul
 rmdir /s /q dist 2>nul
 pyinstaller --name OfficeTool --noconfirm --clean --windowed ^
   --icon "icon.ico" ^
+  --splash "static\splash\boot.png" ^
   --add-data "templates_html;templates_html" ^
   --add-data "templates;templates" ^
   --add-data "static;static" ^

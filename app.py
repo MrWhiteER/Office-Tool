@@ -4,7 +4,7 @@ Run:  python app.py   then open the browser link it prints.
 Because it runs on your own PC it can read your documents folder and save
 Excel + PDF files there. The on-screen preview is the generated PDF.
 """
-import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, colorsys, random, threading, queue, time, subprocess, concurrent.futures
+import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, hashlib, colorsys, random, threading, queue, time, subprocess, concurrent.futures
 from flask import Flask, request, jsonify, send_file, Response, session
 from openpyxl import load_workbook
 import engine
@@ -1487,7 +1487,13 @@ TRASH_RETENTION_MIN_DAYS = 1
 TRASH_RETENTION_MAX_DAYS = 365
 TRASH_RETENTION_DEFAULT_DAYS = 30
 
+# Set once the first cloud pull after a start is over (it runs in the
+# background, see the end of this file). Nobody may read, and then save, the
+# list from last time before that: it would drop what other PCs added since.
+_TRASH_READY = threading.Event()
+
 def load_trash():
+    _TRASH_READY.wait()
     try:
         with open(TRASH_CACHE_FILE, encoding="utf-8") as f:
             t = json.load(f)
@@ -1503,8 +1509,8 @@ def save_trash(trash):
     # Same unique-tmp-path write-then-rename as save_drafts() — see that
     # function's own comment for the exact corruption this avoids.
     tmp_path = TRASH_CACHE_FILE + f".{os.getpid()}.{uuid.uuid4().hex}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        f.write(payload)
+    with open(tmp_path, "wb") as f:   # same bytes as the cloud copy, see _sync_trash_from_cloud
+        f.write(payload.encode("utf-8"))
     os.replace(tmp_path, TRASH_CACHE_FILE)
     try:
         photo_store.put_bytes(TRASH_KEY, payload.encode("utf-8"), "application/json", allow_bundled_write=True)
@@ -1514,17 +1520,26 @@ def save_trash(trash):
 def _sync_trash_from_cloud():
     """Best-effort pull of the shared manifest from R2 into the local cache
     — same shape as _sync_clients_from_cloud(), called at startup and on a
-    background timer (see the loop near the bottom of this file)."""
+    background timer (see the loop near the bottom of this file). The list
+    can be 30 MB (deleted drafts keep their pictures), so it is only
+    downloaded when it differs from the copy already here."""
     try:
+        try:
+            with open(TRASH_CACHE_FILE, "rb") as f:
+                here = hashlib.md5(f.read()).hexdigest()
+        except OSError:
+            here = ""
+        if here and photo_store.etag(TRASH_KEY) == here:
+            return
         data_bytes, _ct = photo_store.get_bytes(TRASH_KEY)
-        trash = json.loads(data_bytes.decode("utf-8"))
+        json.loads(data_bytes.decode("utf-8"))
+        os.makedirs(TRASH_DIR, exist_ok=True)
+        tmp_path = TRASH_CACHE_FILE + f".{os.getpid()}.{uuid.uuid4().hex}.tmp"
+        with open(tmp_path, "wb") as f:
+            f.write(data_bytes)
+        os.replace(tmp_path, TRASH_CACHE_FILE)
     except Exception:
         return
-    trash.setdefault("retention_days", TRASH_RETENTION_DEFAULT_DAYS)
-    trash.setdefault("items", [])
-    os.makedirs(TRASH_DIR, exist_ok=True)
-    with open(TRASH_CACHE_FILE, "w", encoding="utf-8") as f:
-        json.dump(trash, f, indent=2, ensure_ascii=False)
 
 def _new_trash_id():
     return f"t_{int(datetime.datetime.now().timestamp() * 1000)}_{uuid.uuid4().hex[:8]}"
@@ -24999,8 +25014,7 @@ setInterval(spScan,1500);
 # raises NameError before the module even finishes importing. Never
 # blocks/crashes startup if R2 isn't configured yet or the machine is
 # offline; login still works off the last cached copy (or the hardcoded
-# single-admin default).
-accounts.refresh_from_cloud()
+# single-admin default). Runs in _startup_pulls() below.
 
 # A successful launch IS the confirmation that whatever update brought us
 # to this version actually worked — this is where a cached installer for
@@ -27705,8 +27719,23 @@ threading.Thread(target=_pending_cloud_uploads_loop, daemon=True).start()
 # ever run this), THEN migrate — so the migration's "already in the shared
 # list" de-dupe check is comparing against the actual latest cloud state,
 # not a stale/empty local cache.
-_sync_clients_from_cloud()
-_migrate_clients_to_cloud()
+#
+# These downloads used to run right here, before the loading screen could
+# open: 51 seconds of nothing on 2026-12-22. They now run beside it, and
+# __main__ starts the server only once STARTUP_READY is set, so nobody can
+# sign in or edit clients on last time's copy.
+STARTUP_READY = threading.Event()
+
+def _startup_pulls():
+    try:
+        for step in (accounts.refresh_from_cloud, _sync_clients_from_cloud, _migrate_clients_to_cloud):
+            try:
+                step()
+            except Exception:
+                traceback.print_exc()
+    finally:
+        STARTUP_READY.set()
+threading.Thread(target=_startup_pulls, daemon=True).start()
 
 def _clients_sync_loop():
     while True:
@@ -27719,15 +27748,14 @@ threading.Thread(target=_clients_sync_loop, daemon=True).start()
 
 # Recycle Bin — same pull-then-poll shape as clients above, so every
 # install's bin view converges on the same shared manifest.
-_sync_trash_from_cloud()
-
 def _trash_sync_loop():
     while True:
-        time.sleep(30)
         try:
             _sync_trash_from_cloud()
         except Exception:
             pass
+        _TRASH_READY.set()
+        time.sleep(30)
 threading.Thread(target=_trash_sync_loop, daemon=True).start()
 
 # Permanently purges anything past its retention window. Hourly (not on
@@ -27769,6 +27797,16 @@ threading.Thread(target=_trash_sweep_loop, daemon=True).start()
 # module entirely) still gracefully tear the icon down before this
 # process exits. See _stop_tray_icon()'s own comment for why this exists.
 _TRAY_ICON = None
+
+def _close_boot_splash():
+    """The picture the .exe itself shows the moment it is clicked, before any
+    Python runs (--splash in build.bat, static/splash/boot.png: a screenshot
+    of loading.html, so it looks the same as the loading window that follows)."""
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass   # not packaged, or already closed
 
 def _stop_tray_icon():
     """
@@ -27881,6 +27919,7 @@ if __name__ == "__main__":
         import webview
 
         def _run_server():
+            STARTUP_READY.wait()
             app.run(port=port, debug=False, use_reloader=False)
         threading.Thread(target=_run_server, daemon=True).start()
 
@@ -27950,6 +27989,7 @@ if __name__ == "__main__":
                 except Exception:
                     pass
             loading_window.events.loaded += _set_loading_theme
+            loading_window.events.loaded += _close_boot_splash
 
         # Per explicit request: "the software will always launch in the
         # middle of the screen and the main window will also be in the
@@ -27972,8 +28012,20 @@ if __name__ == "__main__":
             _main_y = _screen.y + (_screen.height - _main_height) // 2
         except Exception:
             pass
-        window = webview.create_window("Office Tool", url, width=_main_width, height=_main_height,
+        # Behind the loading square it starts empty: a hidden window that opens
+        # `url` before the server answers gets an error page, and then stalls
+        # until the 15 s safety net below. _wait_for_server_then_load() opens it.
+        if not loading_window:
+            STARTUP_READY.wait()
+        window = webview.create_window("Office Tool", None if loading_window else url, width=_main_width, height=_main_height,
                                         x=_main_x, y=_main_y, min_size=(1000, 650), hidden=bool(loading_window))
+
+        if not loading_window:
+            window.events.loaded += _close_boot_splash
+        # Never leave the picture on top if a `loaded` event goes missing.
+        _splash_guard = threading.Timer(20, _close_boot_splash)
+        _splash_guard.daemon = True
+        _splash_guard.start()
 
         if loading_window:
             # LOADING_MIN_SECONDS is a floor on how long the loading square
@@ -28268,5 +28320,7 @@ if __name__ == "__main__":
         import webbrowser
         print("\n  Office Tool running at " + url + "\n  (Press Ctrl+C to stop)\n"
               "\n  Tip: run `pip install pywebview` for a native app window instead of a browser tab.\n")
+        _close_boot_splash()
+        STARTUP_READY.wait()
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
         app.run(port=port, debug=False)

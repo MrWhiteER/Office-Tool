@@ -312,6 +312,12 @@ def get_bytes(key):
     return resp["Body"].read(), resp.get("ContentType") or "application/octet-stream"
 
 
+def etag(key):
+    """The stored object's fingerprint, without downloading it. For anything
+    put_bytes() wrote it is the MD5 of the content. Raises like get_bytes()."""
+    return _client().head_object(Bucket=_bucket(), Key=key)["ETag"].strip('"')
+
+
 def put_bytes(key, data, content_type="application/octet-stream", allow_bundled_write=False):
     """Generic write, bypassing the 10GB photo-library check (upload_photo
     enforces that for actual photos; accounts.json is a few KB and isn't
