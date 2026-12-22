@@ -4078,6 +4078,38 @@ def _gen_ds_summary(pdf_path):
     _GEN_DS_CACHE[pdf_path] = (mtime, summary)
     return summary
 
+_GEN_DS_CODES_CACHE = {}
+
+@app.get("/api/cat-modelno-used")
+def api_cat_modelno_used():
+    """Model No. codes of every saved datasheet, so the editor can say when
+    one is already used on another product (Edy, 2026-12-22). Read from the
+    sidecars, cached by file time: they carry the photos, so they are big."""
+    folder = _gen_ds_folder()
+    out = []
+    for root, dirs, files in os.walk(folder or ""):
+        dirs[:] = [d for d in dirs if not d.startswith("_")]
+        for fn in sorted(files):
+            if not fn.lower().endswith(".pdf"):
+                continue
+            pdf_path = os.path.join(root, fn)
+            try:
+                mtime = os.path.getmtime(engine.sidecar_path(pdf_path))
+            except OSError:
+                continue
+            hit = _GEN_DS_CODES_CACHE.get(pdf_path)
+            if not hit or hit[0] != mtime:
+                data = engine.read_sidecar(pdf_path) or {}
+                codes = []
+                for c in data.get("ordering_columns") or []:
+                    if _norm_label_key(c.get("label")).rstrip(".") == "modelno":
+                        codes += [str(v).strip() for v in (c.get("values") or []) if str(v or "").strip()]
+                name = (data.get("product_name") or data.get("company") or "").strip() or os.path.splitext(fn)[0]
+                hit = _GEN_DS_CODES_CACHE[pdf_path] = (mtime, name, list(dict.fromkeys(codes)))
+            if hit[2]:
+                out.append({"file": fn, "name": hit[1], "codes": hit[2]})
+    return jsonify({"datasheets": out})
+
 def list_generated_datasheets():
     folder = _gen_ds_folder()
     out = []
@@ -4110,7 +4142,8 @@ def generated_product_options(pdf_path):
         "series": (data.get("series") or "").strip(),
         "description": (data.get("description") or "").strip(),
         "specs": [{"label": (s.get("label") or "").strip(), "value": str(s.get("value") or "").strip()}
-                  for s in (data.get("specs") or []) if (s.get("label") or "").strip() and str(s.get("value") or "").strip()],
+                  for s in (data.get("specs") or []) if (s.get("label") or "").strip() and str(s.get("value") or "").strip()
+                  and not html_engine.is_na(s.get("value"))],
         "columns": cols,
         "ordering_code_example": data.get("ordering_code_example", ""),
         "photo": _shrink_data_url(data.get("main_photo") or ""),
@@ -7998,6 +8031,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .alrow:last-child{border-bottom:none}
 .altime{color:var(--muted);flex:0 0 auto;white-space:nowrap;font-variant-numeric:tabular-nums}
 .catpin{border:none;background:none;cursor:pointer;color:var(--muted);opacity:.55;padding:5px;border-radius:6px;align-self:center;display:inline-flex;transition:opacity .15s,background .15s,color .15s}.catpin:hover{opacity:1;background:var(--tint);color:var(--amber2)}.catpin.on{opacity:1;color:var(--amber2);background:var(--tint)}
+.catna{border:1px solid var(--line);background:none;color:var(--muted);font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;cursor:pointer;flex:0 0 auto;transition:background .15s,color .15s}.catna:hover{background:var(--tint);color:var(--amber2)}.catna.on{background:var(--ink,#1f2937);border-color:var(--ink,#1f2937);color:#fff}
 .ordmovebtn{border:none;background:var(--surface-2);color:var(--muted);font-size:8px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:3px;transition:background .15s}.ordmovebtn:hover{background:var(--tint);color:var(--amber2)}.ordmovebtn:disabled{opacity:.3;cursor:default;background:var(--surface-2);color:var(--muted)}.ordmovebtn+.ordmovebtn{margin-top:1px}
 .catordfieldicon{border:none;background:none;color:var(--ink);cursor:pointer;padding:3px;border-radius:5px;display:flex;transition:background .12s}.catordfieldicon:hover{background:var(--tint)}.catordfieldicon svg{width:16px;height:16px}
 /* Ordering Table variant tabs — small, symmetric, numbered boxes (per
@@ -11160,6 +11194,18 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
      await, and the consequence (permanently overwriting a real generated
      PDF, no undo) is significant enough to spell out in full rather than
      a bare native "OK/Cancel" ever could. -->
+<div class="clientmodal hide" id=catmodelnomodal>
+  <div class=clientmodalbox style="max-width:400px">
+    <div class=clientmodalbar><b>Model No. Already Used</b></div>
+    <div class=clientmodalbody>
+      <div id=catmodelno-list style="font-size:13px;line-height:1.55;margin:0 0 16px"></div>
+      <div style="display:flex;gap:8px">
+        <button type=button class=btn style="flex:1" id=catmodelno-go-btn>Generate Anyway</button>
+        <button type=button class="btn dark" style="flex:1" id=catmodelno-back-btn>Go Back and Change</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="clientmodal hide" id=catreplacemodal>
   <div class=clientmodalbox style="max-width:380px">
     <div class=clientmodalbar><b>Replace Existing Datasheet?</b></div>
@@ -13499,6 +13545,7 @@ function resetCatForm(){
   CAT_SPECS=CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
   CAT_FINISH=[];CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=false;CAT_ORD_PARKED={};
   CAT_INPUT_HISTORY={};CAT_FAMILY_HISTORY={};CAT_FAMILY_HIST_TOKEN++;
+  CAT_MODELNO_OK=new Set();loadCatModelNoUsed();
   CAT_ORD_COLS=CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   // catImgDefaultForSlot: Dimension Diagram gets its own default zoom/pan
   // here (see that function's own comment) — every other slot the plain
@@ -14027,7 +14074,7 @@ function catHistAddTo(target,kind,norm){
   const a=target[kind]||(target[kind]=[]);
   if(!a.includes(norm))a.push(norm)}
 function catHistCollectInto(target,cols,specs,skip){
-  const ok=v=>!(skip&&String(v||'').trim()===skip);
+  const ok=v=>!(skip&&String(v||'').trim()===skip)&&!catIsNA(v);
   (cols||[]).forEach(c=>{
     const k=catHistKindOfCol(c);if(!k)return;
     (c.values||[]).forEach(v=>{if(ok(v))catHistAddTo(target,k,catHistNormVal(k,v))})});
@@ -14360,6 +14407,39 @@ async function checkCatProductNameDuplicate(){
 // `await` it inline like any other step. #catreplacemodal's buttons are
 // wired here (not inline onclick=) so this can be called repeatedly
 // without ever double-binding a stale handler from a previous call.
+// Model No. already used on another datasheet (Edy, 2026-12-22): a line
+// under the Model No. box names the datasheet, and Generate asks once more.
+// Other files of the same product (its revisions) never count.
+let CAT_MODELNO_USED=[],CAT_MODELNO_OK=new Set(),CAT_MODELNO_TOKEN=0;
+function catCodeNorm(v){return String(v||'').replace(/\s+/g,'').toUpperCase()}
+async function loadCatModelNoUsed(){
+  const token=++CAT_MODELNO_TOKEN;
+  const r=await fetch('/api/cat-modelno-used').then(r=>r.json()).catch(()=>({}));
+  if(token!==CAT_MODELNO_TOKEN||!r.datasheets)return;
+  CAT_MODELNO_USED=r.datasheets;
+  if(TYPE==='CAT'&&!catIsTyping())renderCatOrdTable()}
+function catModelNoUsedOn(code){
+  const n=catCodeNorm(code);if(!n||n==='—'||catIsNA(n))return [];
+  const own=new Set([catCodeNorm($('cat-productname').value)]);
+  const file=EDITING?String(EDITING).split(/[\\/]/).pop():'';
+  CAT_MODELNO_USED.forEach(d=>{if(file&&d.file===file)own.add(catCodeNorm(d.name))});
+  return [...new Set(CAT_MODELNO_USED.filter(d=>!own.has(catCodeNorm(d.name))&&d.codes.some(c=>catCodeNorm(c)===n)).map(d=>d.name))]}
+function catModelNoRepeats(){
+  const c=CAT_ORD_COLS.find(c=>isCatOrdModelNoColumn(c.label)),out=[];
+  [...new Set((c&&c.values||[]).map(v=>String(v||'').trim()).filter(Boolean))].forEach(code=>{
+    const on=catModelNoUsedOn(code);if(on.length)out.push({code,on})});
+  return out}
+function catNamesText(a){return a.length>3?a.slice(0,3).join(', ')+' and '+(a.length-3)+' more':a.join(', ')}
+function catModelNoWarnHtml(code){
+  const on=catModelNoUsedOn(code);
+  return on.length?'<div class=catcodewarn role=alert style="color:#b42318;font-size:11px;margin-top:4px;line-height:1.4">Already used on '+escHtml(catNamesText(on))+'</div>':''}
+function askCatModelNoConfirm(list){
+  return new Promise(resolve=>{
+    $('catmodelno-list').innerHTML=list.map(x=>'<div><b>'+escHtml(x.code)+'</b> is already used on '+escHtml(catNamesText(x.on))+'.</div>').join('');
+    $('catmodelnomodal').classList.remove('hide');
+    const done=v=>{$('catmodelnomodal').classList.add('hide');resolve(v)};
+    $('catmodelno-back-btn').onclick=()=>done(false);
+    $('catmodelno-go-btn').onclick=()=>done(true)})}
 function askCatReplaceConfirm(name){
   return new Promise(resolve=>{
     $('catreplace-name').textContent=name;
@@ -14610,6 +14690,24 @@ async function rememberCatSpecValue(label,value){
 // with \n between lines — templates_html/sololuce_datasheet.html's spec
 // value already has white-space:pre-line, so no template change was needed,
 // only the builder-side data model and UI.
+// N/A (Edy, 2026-12-22): some products are only a frame, so Power, Lifespan,
+// Light Source, Efficacy or Power Factor do not apply. The row's N/A button
+// makes "N/A" its one value; what it held is kept in CAT_ORD_PARKED (saved
+// with the datasheet) and comes back when N/A is switched off.
+function catIsNA(v){return /^(n\s*[\/.]\s*a\.?|na)$/i.test(String(v||'').trim())}
+function catSpecIsNA(s){const v=(s&&s.values||[]).filter(x=>String(x||'').trim());return v.length>0&&v.every(catIsNA)}
+function setCatSpecNA(i,on){
+  const s=CAT_SPECS[i];if(!s)return;
+  const k='na:'+catSpecKey(s.label);
+  if(on){
+    const keep=s.values.filter(v=>String(v||'').trim()&&!catIsNA(v));
+    if(keep.length)CAT_ORD_PARKED[k]=keep;
+    s.values=['N/A']}
+  else{
+    const back=CAT_ORD_PARKED[k];delete CAT_ORD_PARKED[k];
+    s.values=(back&&back.length)?back.slice():['']}
+  [CAT_SPEC_VALUE_CUSTOM,CAT_SPEC_POWER_CUSTOM].forEach(set=>[...set].forEach(x=>{if(x.startsWith(i+':'))set.delete(x)}));
+  renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
 let CAT_SPEC_VALUE_CUSTOM=new Set();
 function catSpecValueCellHtml(i,vi,s){
   const key=catSpecKey(s.label);
@@ -14683,6 +14781,7 @@ function onCatSpecPowerChange(i,vi,sel){
   syncOrderingPowerFromSpec(CAT_SPECS[i].values);
   schedulePreview()}
 async function onCatSpecPowerCustomBlur(i,vi,el){
+  if(catIsNA(el.value)){setCatSpecNA(i,true);return}
   const formatted=appendCatSpecSuffix(el.value,'W');
   CAT_SPECS[i].values[vi]=formatted;
   if(!formatted){CAT_SPEC_POWER_CUSTOM.delete(i+':'+vi);renderCatSpecs();syncOrderingPowerFromSpec(CAT_SPECS[i].values);schedulePreview();return}
@@ -14711,6 +14810,7 @@ function onCatSpecValueChange(i,vi,sel){
 // otherwise clicking Custom… was a one-way door with no way back to the
 // dropdown short of reloading the page.
 async function onCatSpecCustomBlur(i,vi,el){
+  if(catIsNA(el.value)){setCatSpecNA(i,true);return}
   const label=CAT_SPECS[i].label;
   const key=normSpecLabel(label);
   let formatted;
@@ -14755,6 +14855,8 @@ function catSpecCustomInputHtml(i,vi,s,key){
 // one real-world value (Power, IP Rating, or anything else) gets its own
 // line per value instead of being crammed onto one.
 function renderCatSpecValueStack(i,s){
+  if(catSpecIsNA(s))
+    return '<div style="flex:1.5;min-width:0;display:flex;align-items:center;gap:8px;padding:5px 6px 5px 10px;border:1px dashed var(--line);border-radius:7px;color:var(--muted);font-size:13px"><span style="flex:1">Not applicable</span>'+catSpecNABtnHtml(i,s)+'</div>';
   const total=s.values.length;
   const lines=s.values.map((v,vi)=>{
     const cell=catSpecValueCellHtml(i,vi,s);
@@ -14768,8 +14870,8 @@ function renderCatSpecValueStack(i,s){
     const sk=catSpecKey(s.label);
     const pin=!sk?'':sk==='power'?catPinBtnHtml('specpower',catHistNormOpt('power',s.values[vi])):catPinBtnHtml('spec:'+sk,String(s.values[vi]||'').trim());
     return '<div class=dragrow draggable="'+(total>1)+'" ondragstart="dragRowStart(event,{i:'+i+',vi:'+vi+'})" ondragover="dragRowOver(event)" ondragleave="dragRowLeave(event)" ondrop="specValueDrop(event,'+i+','+vi+')" ondragend="dragRowEnd(event)" style="display:flex;gap:3px;align-items:flex-start;margin-bottom:3px">'+handle+moves+cell+pin+rm+'</div>'}).join('');
-  return '<div style="flex:1;min-width:0">'+lines+
-    '<button type=button class="dspill" onclick="addCatSpecValue('+i+')">+ Add Value</button>'+
+  return '<div style="flex:1.5;min-width:0">'+lines+
+    '<button type=button class="dspill" onclick="addCatSpecValue('+i+')">+ Add Value</button> '+catSpecNABtnHtml(i,s)+
   '</div>'}
 function addCatSpecValue(i){
   CAT_SPECS[i].values.push('');
@@ -14811,6 +14913,9 @@ function renderCatSpecs(){
       renderCatSpecValueStack(i,s)+
       (CAT_SPECS.length>1?'<button type=button class=rm onclick="removeCatSpec('+i+')" title="Remove row">×</button>':'')+
     '</div>').join('')}
+function catSpecNABtnHtml(i,s){
+  const on=catSpecIsNA(s);
+  return '<button type=button class="catna'+(on?' on':'')+'" aria-pressed="'+on+'" onclick="setCatSpecNA('+i+','+!on+')" title="'+(on?'Marked N/A. Click to fill it in again.':'Not applicable to this product, e.g. a frame without its own light')+'">N/A</button>'}
 // Power ⇄ Lamp switch on the Power row (Edy, 2026-12-21): a frame that
 // holds a GU10/MR16 lamp has no wattage of its own. Each side keeps its
 // own values, so switching back brings the wattages back.
@@ -16168,16 +16273,24 @@ function catOrdParkCol(key,hide,match){
   const i=CAT_ORD_COLS.findIndex(c=>match(c.label));
   if(hide&&i>=0){
     const c=CAT_ORD_COLS[i];
-    CAT_ORD_PARKED[key]={label:c.label,values:c.values.slice(),width:c.width||null,at:i};
+    CAT_ORD_PARKED[key]={label:c.label,values:c.values.slice(),width:c.width||null,at:i,before:CAT_ORD_COLS.slice(0,i).map(x=>x.label)};
     CAT_ORD_COLS.splice(i,1);return true}
   if(!hide&&i<0&&CAT_ORD_PARKED[key]){
     const p=CAT_ORD_PARKED[key];delete CAT_ORD_PARKED[key];
-    CAT_ORD_COLS.splice(Math.min(p.at,CAT_ORD_COLS.length),0,{key:'col'+(CAT_COL_SEQ++),label:p.label,values:(p.values&&p.values.length)?p.values:[''],width:p.width});
+    // Back behind the nearest column it used to follow: other columns may
+    // have been taken out or put back since, so its old position can be off.
+    let at=Math.min(p.at,CAT_ORD_COLS.length);
+    for(const l of (p.before||[]).slice().reverse()){const j=CAT_ORD_COLS.findIndex(c=>c.label===l);if(j>=0){at=j+1;break}}
+    CAT_ORD_COLS.splice(at,0,{key:'col'+(CAT_COL_SEQ++),label:p.label,values:(p.values&&p.values.length)?p.values:[''],width:p.width});
     return true}
   return false}
 function syncCatSpecRules(){
   const lamp=catSpecLampValues();
   let changed=false;
+  // Power (or Lamp) N/A: no Power column and no Lumen; Efficacy N/A: no Lumen.
+  const naPower=catSpecIsNA(CAT_SPECS.find(s=>normSpecLabel(s.label)==='power'||isCatOrdLampColumn(s.label)));
+  const naLumen=naPower||catSpecIsNA(CAT_SPECS.find(s=>normSpecLabel(s.label)==='luminareefficacy'));
+  if(catOrdParkCol('powercol',naPower,l=>isCatOrdPowerColumn(l)||isCatOrdLampColumn(l)))changed=true;
   const pc=CAT_ORD_COLS.find(c=>isCatOrdPowerColumn(c.label)||isCatOrdLampColumn(c.label));
   if(pc){
     if(lamp&&isCatOrdPowerColumn(pc.label)){
@@ -16189,7 +16302,7 @@ function syncCatSpecRules(){
     if(lamp){
       const nv=lamp.length?lamp:[''];
       if(JSON.stringify(nv)!==JSON.stringify(pc.values)){pc.values=nv.slice();changed=true}}}
-  if(catOrdParkCol('lumen',!!lamp,l=>(l||'').trim()==='Lumen'))changed=true;
+  if(catOrdParkCol('lumen',!!lamp||naLumen,l=>(l||'').trim()==='Lumen'))changed=true;
   if(catOrdParkCol('cutout',catSpecSurfaceOnly(),isCatOrdCutOutColumn))changed=true;
   return changed}
 function catOrdLockstepCols(){
@@ -17795,7 +17908,7 @@ function renderCatOrdTable(){
     const isSpecial=CAT_ORD_SPECIAL_LABELS.includes((c.label||'').trim());
     return '<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)">'+
       '<div style="flex:0 0 120px;font-size:11px;color:var(--muted);padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(catOrdHeaderOf(c)||'(untitled)')+'</div>'+
-      '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+'</div>'+
+      '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+(isCatOrdModelNoColumn(c.label)?catModelNoWarnHtml(c.values[vi]):'')+'</div>'+
     '</div>'}).join('');
   $('cat-ord-table').innerHTML=fieldsHtml+sharedHtml+navHtml+rowsHtml+
     '<div style="margin-top:10px">'+
@@ -19586,6 +19699,15 @@ async function generate(){
       const ok=await askCatReplaceConfirm(data.company);
       if(!ok)return null;
       data.replace=existingRel}}
+  if(TYPE==='CAT'){
+    await loadCatModelNoUsed();   // fresh: another PC may have just added one
+    // Codes this datasheet was already saved with were asked about then.
+    const file=EDITING?String(EDITING).split(/[\\/]/).pop():'';
+    const saved=(CAT_MODELNO_USED.find(d=>file&&d.file===file)||{codes:[]}).codes.map(catCodeNorm);
+    const rep=catModelNoRepeats().filter(x=>!CAT_MODELNO_OK.has(catCodeNorm(x.code))&&!saved.includes(catCodeNorm(x.code)));
+    if(rep.length){
+      if(!await askCatModelNoConfirm(rep))return null;
+      rep.forEach(x=>CAT_MODELNO_OK.add(catCodeNorm(x.code)))}}
   toast('Generating…');
   const restoreGenBtn=startBtnLoading('genbtn','Generating…');
   GENERATING=true;
@@ -19878,6 +20000,7 @@ function populateCatForm(data){
   CAT_FINISH=data.finish_colors||[];
   CAT_INPUT_HISTORY=(data.input_history&&typeof data.input_history==='object')?JSON.parse(JSON.stringify(data.input_history)):{};
   CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=!!data.ordering_align_rows;
+  CAT_MODELNO_OK=new Set();loadCatModelNoUsed();
   CAT_ORD_PARKED=(data.ordering_parked&&typeof data.ordering_parked==='object')?JSON.parse(JSON.stringify(data.ordering_parked)):{};
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
     ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?(isCatOrdPowerColumn(c.label)?c.values.map(catTidyWatt):c.values):[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
@@ -27197,7 +27320,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 19  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21)
+CAT_LAYOUT_VERSION = 20  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

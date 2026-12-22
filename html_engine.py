@@ -1833,6 +1833,24 @@ def spec_lamp_values(specs):
     return None
 
 
+_NA_RE = re.compile(r"n\s*[/.]\s*a\.?|na", re.I)
+
+
+def is_na(v):
+    """N/A as a Technical Specification value (Edy, 2026-12-22)."""
+    return _NA_RE.fullmatch(str(v or "").strip()) is not None
+
+
+def spec_is_na(specs, match):
+    """True when the spec whose normalized label passes `match` is N/A."""
+    for s in specs or []:
+        if match(_norm_spec_label(s.get("label"))):
+            raw = s.get("value") if "value" in s else "\n".join(s.get("values") or [])
+            vals = [v for v in str(raw or "").split("\n") if v.strip()]
+            return bool(vals) and all(is_na(v) for v in vals)
+    return False
+
+
 def spec_surface_only(specs):
     """True when every Mounting Type value is surface mounted: such a fitting
     has no cut-out, so the Ordering Table drops its Cut Out column."""
@@ -1849,17 +1867,23 @@ def apply_spec_rules(ord_cols, specs):
     printed (Edy, 2026-12-21). With a Lamp spec the Power column becomes a
     shared "Lamp" column (one merged cell, like CCT) holding the lamp types,
     and the Lumen column goes (no lamp, no lumen figure). A surface-mounted
-    fitting loses its Cut Out column. The editor applies the same rules, so
+    fitting loses its Cut Out column. Power (or Lamp) marked N/A takes out
+    that column and Lumen; Luminaire Efficacy N/A takes out Lumen (Edy,
+    2026-12-22: a frame has neither). The editor applies the same rules, so
     this is a no-op for datasheets saved by it; it covers older sidecars."""
     lamp = spec_lamp_values(specs)
     lamp_label, lamp = lamp if lamp else ("Lamp", None)
     surface = spec_surface_only(specs)
-    if lamp is None and not surface:
+    na_power = spec_is_na(specs, lambda k: k == "power" or is_lamp_label(k))
+    na_lumen = na_power or spec_is_na(specs, lambda k: k == "luminareefficacy")
+    if lamp is None and not surface and not na_lumen:
         return ord_cols
     out = []
     for c in ord_cols or []:
         key = _norm_spec_label(c.get("label"))
-        if lamp is not None and key == "lumen":
+        if (lamp is not None or na_lumen) and key == "lumen":
+            continue
+        if na_power and (key == "power" or is_lamp_label(key)):
             continue
         if surface and key == "cutout":
             continue
@@ -2054,7 +2078,8 @@ def render_datasheet_pdf(data, out_path, brand=None):
             "label": s.get("label", ""),
             "value": _compact_multivalue_spec_line(s.get("value", ""))
                 if _norm_spec_label(s.get("label", "")) == "luminareefficacy" or is_lamp_label(s.get("label"))
-                else s.get("value", ""),
+                else ("N/A" if is_na(s.get("value")) else s.get("value", "")),
+            "na": is_na(s.get("value")),
         } for s in spec_power_totals(tidy_power_specs(data.get("specs") or []), ord_cols)],
         "note": _bold_by_request(data.get("note", "")),
         "finish_colors": [dict({"hex": c.get("hex", "#ffffff"), "label": c.get("label", "")},

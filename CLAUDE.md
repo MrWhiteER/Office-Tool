@@ -3313,3 +3313,24 @@ loading. Zoom, Single/Double and Fit still render directly.
 - Technical Specifications show the pin on every value, built-in ones too;
   pinned values lead the dropdown under "Pinned". `catSpecKey(label)` is the
   list key (all Lamp/Bulb labels share `lamp`). Pins are per install.
+
+## Datasheet: N/A specifications (2026-12-22, layout v20)
+
+- Some products are only a frame. Each Technical Specifications row has an
+  **N/A** button (`setCatSpecNA`): "N/A" becomes its one value and the old
+  values wait in `CAT_ORD_PARKED['na:<key>']`, so switching off restores them.
+  Typing "n/a" does the same (`catIsNA`, `html_engine.is_na`).
+- N/A rows print faded grey (Edy picked it over plain N/A and hiding the row).
+- Power (or Lamp) N/A takes the Power and Lumen columns out of the Ordering
+  Table, Efficacy N/A takes out Lumen: `syncCatSpecRules` in the editor,
+  `apply_spec_rules` at print time. The Product Builder skips N/A specs.
+
+## Datasheet: repeated Model No. warning (2026-12-22)
+
+- `/api/cat-modelno-used` lists the Model No. codes of every saved datasheet
+  (from the sidecars, cached by file time). `catModelNoUsedOn(code)` compares
+  without case or spaces; files of the same product name, and the file being
+  edited, never count.
+- Edy picked both warnings: a red line under the Model No. box naming the
+  other datasheet, and `#catmodelnomodal` on Generate (Go Back / Generate
+  Anyway). It does not ask again for codes the open file was saved with.
