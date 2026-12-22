@@ -84,7 +84,27 @@ def _latest_tag(timeout):
     return ""
 
 
+# The page and the tray both ask once a minute (Edy, 2026-12-22: "very light
+# ... every minute"). They share one answer, so that is one tiny request a
+# minute. The API is asked once per new version, or again after API_RETRY_SECS
+# if it refused.
+CHECK_SHARE_SECS = 50
+API_RETRY_SECS = 30 * 60
+_CHECK_LOCK = threading.Lock()
+_CHECK = {"at": None, "result": None, "tag": None, "api_at": None, "details": None}
+
+
 def check_for_update(timeout=6):
+    """Is there a newer version? See _ask_github() for what comes back."""
+    with _CHECK_LOCK:
+        now = time.monotonic()
+        if _CHECK["at"] is None or now - _CHECK["at"] >= CHECK_SHARE_SECS:
+            _CHECK["result"] = _ask_github(timeout)
+            _CHECK["at"] = time.monotonic()
+        return dict(_CHECK["result"])
+
+
+def _ask_github(timeout):
     """
     Hits GitHub's latest-release endpoint once. Returns a JSON-safe dict:
       {available, current, latest, download_url, notes, page_url}
@@ -116,11 +136,24 @@ def check_for_update(timeout=6):
     tag = _latest_tag(timeout)
     if tag and _parse_version(tag) <= _parse_version(APP_VERSION):
         return {"available": False, "current": APP_VERSION, "latest": tag.lstrip("vV")}
+    now = time.monotonic()
+    if _CHECK["tag"] == tag and _CHECK["api_at"] is not None and (
+            (tag and _CHECK["details"].get("page_url", "").endswith("/" + tag) and _CHECK["details"].get("notes"))
+            or now - _CHECK["api_at"] < API_RETRY_SECS):
+        return _CHECK["details"]
+    _CHECK.update(tag=tag, api_at=now, details=_ask_api(tag, timeout))
+    return _CHECK["details"]
+
+
+def _ask_api(tag, timeout):
+    """The newest release's notes and download link, from GitHub's API."""
     try:
         req = urllib.request.Request(_API_URL, headers=_HEADERS)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         latest_tag = data.get("tag_name", "") or ""
+        if tag and latest_tag != tag:
+            raise ValueError("API is still on " + latest_tag)   # just published
         latest = _parse_version(latest_tag)
         current = _parse_version(APP_VERSION)
         # download_url now names the PAYLOAD zip, not Setup.exe — per

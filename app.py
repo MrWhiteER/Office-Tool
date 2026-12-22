@@ -11560,6 +11560,10 @@ async function updateAskNow(btn){
 async function checkForAppUpdate(manual){
   try{
     const r=await fetch('/api/check-update').then(r=>r.json());
+    // Nothing new since the last automatic check: leave the screen alone, so
+    // a button waiting for its second click is not reset every minute.
+    const k=x=>x?[x.available,x.latest,x.error||'',x.notes||''].join('|'):null;
+    if(manual||k(r)!==k(UPDATE_INFO)){
     UPDATE_INFO=r;
     $('n-update').classList.toggle('hide',!r.available);
     renderUpdateCenter();
@@ -11570,11 +11574,12 @@ async function checkForAppUpdate(manual){
     if(chip){
       chip.classList.toggle('hide',!r.available);
       if(r.available)$('login-update-chip-text').textContent='Update to v'+r.latest+' available'}
+    }
     // Per explicit request (2026-12-08): auto-update never restarts the
     // app on its own any more — the user may be mid-work and not have
     // saved. It asks first (askBeforeUpdate) and only starts on "Update
     // now"; "Later" snoozes the question for an hour.
-    if(r.available&&UPDATE_PREFS.auto_update&&!manual&&Date.now()>=UPDATE_SNOOZE_UNTIL)
+    if(r.available&&UPDATE_PREFS.auto_update&&!manual&&Date.now()>=UPDATE_SNOOZE_UNTIL&&$('updateaskmodal').classList.contains('hide'))
       askBeforeUpdate({download_url:r.download_url,latest:r.latest})
   }catch(e){/* offline or GitHub unreachable — silently skip, try again later */}}
 function openUpdateMenu(){
@@ -11778,25 +11783,10 @@ async function initUpdateChecking(){
   UPDATE_PREFS=await fetch('/api/update-prefs').then(r=>r.json()).catch(()=>UPDATE_PREFS);
   if(!UPDATE_PREFS.check_on_start)return;
   checkForAppUpdate();
-  // Per explicit request: an update should show up while the app is
-  // ALREADY running, not just at the next launch. The literal ask was
-  // "each 8 seconds" (matching the cadence already used elsewhere for
-  // this app's OWN Cloudflare-backed sync loops) — but GitHub's release
-  // API is a different kind of dependency: unauthenticated requests are
-  // capped at 60/HOUR, PER IP — shared across every Office Tool install
-  // on the same office network, not per-install. Confirmed directly (a
-  // live rate_limit check before/after several real calls, including
-  // trying a conditional If-None-Match request first) that even a
-  // genuine 304 Not Modified response still costs 1 unit here — there's
-  // no free/cheap way to poll this specific endpoint faster.
-  // 5 minutes matches the existing tray-icon checker (app.py's own
-  // _tray_update_checker_loop, been running at this exact interval all
-  // session with no rate-limit issues) rather than inventing a second,
-  // independent interval that would double the total request volume for
-  // no benefit — this is the fastest interval already proven safe here,
-  // just now also driving the main window's own Update button/rail dot
-  // instead of only the tray menu.
-  setInterval(checkForAppUpdate,5*60*1000)}
+  // Every minute (Edy, 2026-12-22). Light: update_checker.py answers the page
+  // and the tray from one small request, and it no longer counts against
+  // GitHub's 60 API calls an hour per office.
+  setInterval(checkForAppUpdate,60*1000)}
 
 // ---- Update Center (top bar, everyone) ----
 async function openUpdateCenter(){
@@ -28170,8 +28160,8 @@ if __name__ == "__main__":
             # those callables run SYNCHRONOUSLY right as the user right-
             # clicks the tray icon — a real network call there would make
             # the context menu visibly lag open every time. Checked every
-            # 5 minutes in the background, independent of the page's own
-            # checkForAppUpdate() (4h interval, JS-side) — the tray needs
+            # minute in the background (sharing the answer with the page's own
+            # checkForAppUpdate(), see update_checker.py) — the tray needs
             # this state even before the page has ever loaded once (e.g.
             # the first few seconds of startup, while still showing the
             # loading square, or before the window has ever been shown).
@@ -28186,7 +28176,7 @@ if __name__ == "__main__":
                         _tray_update_state["latest"] = info.get("latest")
                     except Exception:
                         pass
-                    time.sleep(5 * 60)
+                    time.sleep(60)
             threading.Thread(target=_tray_update_checker_loop, daemon=True).start()
 
             def _update_label(item=None):
