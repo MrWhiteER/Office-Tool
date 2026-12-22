@@ -1893,6 +1893,15 @@ def apply_spec_rules(ord_cols, specs):
     return out
 
 
+def drop_empty_layout(ord_cols):
+    """Ordering Table columns without an LED Layout column nobody filled in
+    (Edy, 2026-12-22). "LED" can also be Eye, Head or Module, see
+    CAT_LAYOUT_WORDS in app.py."""
+    return [c for c in ord_cols or []
+            if not re.fullmatch(r"(led|eye|head|module)s?layout", _norm_spec_label(c.get("label", "")))
+            or any(str(v or "").strip() for v in c.get("values") or [])]
+
+
 def tidy_power_columns(ord_cols):
     """Ordering Table columns with the Power column's wattages tidied."""
     return [dict(c, values=[tidy_watt(v) for v in (c.get("values") or [])])
@@ -2060,7 +2069,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # sidecar JSON (which would freeze a stale copy of a setting that's
     # meant to keep reflecting whatever the CURRENT standard is).
     ord_cols, ord_code = _shorten_voltage_codes(
-        tidy_power_columns(apply_spec_rules(data.get("ordering_columns") or [], data.get("specs"))),
+        tidy_power_columns(apply_spec_rules(drop_empty_layout(data.get("ordering_columns")), data.get("specs"))),
         data.get("ordering_code_example", ""))
     ordering_table = build_ordering_table(
         ord_cols,

@@ -3334,3 +3334,20 @@ loading. Zoom, Single/Double and Fit still render directly.
 - Edy picked both warnings: a red line under the Model No. box naming the
   other datasheet, and `#catmodelnomodal` on Generate (Go Back / Generate
   Anyway). It does not ask again for codes the open file was saved with.
+
+## Datasheet: LED Layout column, rows × per row (2026-12-22)
+
+- Edy: the crafting table should say how many LEDs ("eyes") each wattage/size
+  has and in which form, for any product, with no drawings. Edy picked
+  "rows × columns" over a worded LED Qty column and a line under the size.
+- Optional Ordering Table column (+ Add Field > LED Layout, placed after
+  Power). Two boxes per row, saved as `"2×2\n4 LEDs"`; the count is computed.
+  Rows left empty (round or loose shapes) saves only `"12 LEDs"`.
+- What is counted is the header's word: LED / Eye / Head / Module
+  (`CAT_LAYOUT_WORDS`, "Head Layout" → "4 Heads"). `syncCatOrdLayoutCols`
+  rewrites every row when it changes. `html_engine.drop_empty_layout` repeats
+  the word list and leaves out a column nobody filled in.
+- Off in the Ordering Code by default. The Product Builder adds the count to
+  the details line; a blank row does not inherit the row above.
+- Datasheets without the column render the same, so no `CAT_LAYOUT_VERSION`
+  bump.

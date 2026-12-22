@@ -889,6 +889,8 @@ def load_cfg():
     ])
     if "Cut Out" not in c["cat_ordering_categories"]:
         c["cat_ordering_categories"].append("Cut Out")
+    if "LED Layout" not in c["cat_ordering_categories"]:
+        c["cat_ordering_categories"].append("LED Layout")
     # Standard CCT (color temperature) presets for the Ordering Table's CCT
     # column dropdown — any custom value the user types gets appended here
     # too (see /api/cat-cct-options-add), same "remember what was typed"
@@ -16217,7 +16219,10 @@ function ordColPaste(){
 // every other field instead of becoming the one ragged column.
 function addCatOrdField(label){
   const key='col'+(CAT_COL_SEQ++);
-  CAT_ORD_COLS.push({key,label,values:Array(catOrdVariantCount()).fill('')});
+  const col={key,label,values:Array(catOrdVariantCount()).fill('')};
+  // LED Layout reads next to the wattage it belongs to, not at the far end.
+  const pi=isCatOrdLayoutColumn(label)?CAT_ORD_COLS.findIndex(c=>isCatOrdPowerColumn(c.label)):-1;
+  if(pi>=0)CAT_ORD_COLS.splice(pi+1,0,col);else CAT_ORD_COLS.push(col);
   renderCatOrdTable();schedulePreview()}
 async function rememberCatOrdCategory(label){
   label=(label||'').trim();
@@ -17448,6 +17453,48 @@ async function rememberCatCutOutOption(value){
   const r=await fetch('/api/cat-cutout-options-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
   if(r.options)CAT_ORD_CUTOUT_OPTIONS=r.options}
 let CAT_ORD_CUTOUT_CUSTOM=new Set();
+// LED Layout (Edy, 2026-12-22): how many LEDs ("eyes") a row has and their
+// form, as rows × per row: "2×2" with "4 LEDs" under it. The word in the
+// header is what is counted, so the same column works for any product. A
+// round or loose shape has no rows: only the count prints ("12 LEDs").
+const CAT_LAYOUT_WORDS=['LED','Eye','Head','Module'];
+function catOrdLayoutWord(label){return CAT_LAYOUT_WORDS.find(w=>new RegExp('^'+w+'s?layout$','i').test(normSpecLabel(label)))}
+function isCatOrdLayoutColumn(label){return !!catOrdLayoutWord(label)}
+function catOrdLayoutParse(v){
+  const t=String(v||'').trim();
+  let m=/^(\d+)\s*[×xX*]\s*(\d+)/.exec(t);
+  if(m)return{rows:+m[1],per:+m[2]};
+  m=/^\d+/.exec(t);
+  return m?{rows:0,per:+m[0]}:{rows:0,per:0}}
+function catOrdLayoutValue(rows,per,label){
+  if(!rows&&!per)return '';
+  if(rows&&!per)per=1;
+  const n=(rows||1)*per,count=n+' '+catOrdLayoutWord(label)+(n===1?'':'s');
+  return rows?rows+'×'+per+'\n'+count:count}
+// Renaming the column (LED → Head) rewrites the word in every row.
+function syncCatOrdLayoutCols(){
+  CAT_ORD_COLS.filter(c=>isCatOrdLayoutColumn(c.label)).forEach(c=>{
+    c.values=c.values.map(v=>{const p=catOrdLayoutParse(v);return catOrdLayoutValue(p.rows,p.per,c.label)||v})})}
+function catOrdLayoutCellHtml(ci,vi,val,canRemove,total){
+  const label=CAT_ORD_COLS[ci].label,word=catOrdLayoutWord(label),p=catOrdLayoutParse(val);
+  const box=(cls,v,ph)=>'<input class="'+cls+'" inputmode=numeric maxlength=4 style="width:58px;font-size:11px" placeholder="'+ph+'" aria-label="'+ph+'" value="'+(v||'')+'" oninput="onCatOrdLayoutInput('+ci+','+vi+',this)">';
+  return catOrdValueRowWrap(ci,vi,total,
+    '<div class=catordlayout><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11px">'+
+      box('lay-rows',p.rows,'Rows')+'<span>×</span>'+box('lay-per',p.per,'Per row')+
+      '<select style="width:auto;font-size:11px" title="What is counted. Applies to every row." onchange="setCatOrdLayoutWord('+ci+',this.value)">'+
+        CAT_LAYOUT_WORDS.map(w=>'<option value="'+w+'"'+(w===word?' selected':'')+'>'+w+'s</option>').join('')+'</select></div>'+
+      '<div class="muted lay-out" style="font-size:11px;margin-top:4px">'+escHtml(catOrdLayoutHint(val))+'</div></div>',
+    canRemove)}
+function catOrdLayoutHint(v){return v?'Prints as '+String(v).replace('\n',', '):'Round or other shape: leave Rows empty'}
+function onCatOrdLayoutInput(ci,vi,el){
+  el.value=el.value.replace(/\D/g,'');
+  const w=el.closest('.catordlayout');
+  const v=catOrdLayoutValue(+w.querySelector('.lay-rows').value,+w.querySelector('.lay-per').value,CAT_ORD_COLS[ci].label);
+  w.querySelector('.lay-out').textContent=catOrdLayoutHint(v);
+  onCatOrdValueInput(ci,vi,v)}
+function setCatOrdLayoutWord(ci,word){
+  CAT_ORD_COLS[ci].label=word+' Layout';
+  renderCatOrdTable();schedulePreview()}
 function isCatOrdCutOutColumn(label){return normSpecLabel(label)==='cutout'}
 function catOrdCutOutNorm(s){return (s||'').replace(/\s+/g,'')}
 function catOrdCutOutCellHtml(ci,vi,val,canRemove,total){
@@ -17742,6 +17789,7 @@ function catOrdValueInput(ci,vi,val,readonly,canRemove,label,total){
   if(isCatOrdVoltageColumn(label))return catOrdVoltageCellHtml(ci,vi,val,canRemove,total);
   if(isCatOrdPowerColumn(label))return catOrdPowerCellHtml(ci,vi,val,canRemove,total);
   if(isCatOrdBeamAngleColumn(label))return catOrdBeamAngleCellHtml(ci,vi,val,canRemove,total);
+  if(isCatOrdLayoutColumn(label))return catOrdLayoutCellHtml(ci,vi,val,canRemove,total);
   if(isCatOrdCutOutColumn(label))return catOrdCutOutCellHtml(ci,vi,val,canRemove,total);
   if(isCatOrdOptionsColumn(label))return catOrdOptionsCellHtml(ci,vi,val,canRemove,total);
   return catOrdValueRowWrap(ci,vi,total,
@@ -17766,6 +17814,7 @@ const CAT_ORD_FIELD_ICON={
   size:'<path d="M3 17 17 3"/><path d="M3 8V3h5"/><path d="M16 21h5v-5"/>',
   finish:'<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-.5-1.5-.5-2.5S14 12 15.5 12 18 10.5 18 9a9 9 0 0 0-6-6Z"/>',
   lumen:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  layout:'<circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/>',
   generic:'<path d="M4 4h16v16H4z"/><path d="M4 9h16"/>',
 };
 const CAT_ORD_FIELD_DESC={
@@ -17780,6 +17829,7 @@ const CAT_ORD_FIELD_DESC={
   size:'Physical dimensions of the fixture',
   finish:'Computed list of finish colors',
   lumen:'Computed lumen output per wattage',
+  layout:'How many LEDs and their form: rows × per row',
   generic:'Custom field you named yourself',
 };
 function catOrdFieldIconKey(c){
@@ -17794,6 +17844,7 @@ function catOrdFieldIconKey(c){
   if(isCatOrdModelNoColumn(label))return 'modelno';
   if(isCatOrdOptionsColumn(label))return 'options';
   if(isCatOrdCutOutColumn(label))return 'cutout';
+  if(isCatOrdLayoutColumn(label))return 'layout';
   if(isCatOrdSizeColumn(label))return 'size';
   return 'generic'}
 // Row-major: a "field" chips strip up top for managing which fields exist
@@ -17813,6 +17864,7 @@ function catOrdFieldIconKey(c){
 function renderCatOrdTable(){
   syncCatSpecRules();
   normalizeCatOrdLockstep();
+  syncCatOrdLayoutCols();
   catHistCollect();
   recomputeCatSpecialOrdColumns();
   autoFillModelNoDown();
@@ -20656,7 +20708,7 @@ function gpbText(v){const p=String(v||'').split('\n').map(s=>s.trim()).filter(Bo
 function gpbRowCount(o){return Math.max(0,...o.columns.filter(c=>!gpbIsMerged(c.label)).map(c=>c.values.length))}
 // A per-row cell left blank inherits the nearest filled one above it — the
 // datasheet's own Model No. copy-down convention.
-function gpbRowValue(c,row){for(let r=Math.min(row,c.values.length-1);r>=0;r--){if((c.values[r]||'').trim())return c.values[r]}return''}
+function gpbRowValue(c,row){if(isCatOrdLayoutColumn(c.label))return c.values[row]||'';for(let r=Math.min(row,c.values.length-1);r>=0;r--){if((c.values[r]||'').trim())return c.values[r]}return''}
 function gpbRowLabel(o,row){
   const pick=o.columns.filter(c=>!gpbIsMerged(c.label)&&!['modelno.','modelno','cutout','lumen'].includes(normSpecLabel(c.label)));
   return pick.map(c=>gpbText(gpbRowValue(c,row))).filter(Boolean).join(' · ')||('Variant '+(row+1))}
