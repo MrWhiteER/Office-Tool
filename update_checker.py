@@ -62,6 +62,28 @@ def _parse_version(v):
     return tuple(nums)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def _latest_tag(timeout):
+    """The newest release's tag ("v1.2.3"), read from where github.com's
+    /releases/latest page redirects to. "" when that can't be read. Unlike
+    the API, that page is not part of the 60 checks an hour the whole
+    office shares."""
+    req = urllib.request.Request("https://github.com/{}/releases/latest".format(GITHUB_REPO),
+                                 headers={"User-Agent": _HEADERS["User-Agent"]}, method="HEAD")
+    try:
+        urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout).close()
+    except urllib.error.HTTPError as e:
+        m = re.search(r"/releases/tag/(v?\d+(?:\.\d+)+)$", e.headers.get("Location") or "", re.I)
+        return m.group(1) if m else ""
+    except Exception:
+        pass
+    return ""
+
+
 def check_for_update(timeout=6):
     """
     Hits GitHub's latest-release endpoint once. Returns a JSON-safe dict:
@@ -84,9 +106,16 @@ def check_for_update(timeout=6):
     initUpdateChecking() in the page script for the interval actually
     used while running, and its own comment for the real numbers this
     was based on.
+
+    2026-12-22: the office did run out (v1.1.129 was online, no PC saw it),
+    so the API is now only asked when _latest_tag() says there is something
+    newer, and an update is still offered, without notes, if the API refuses.
     """
     if "YOUR_GITHUB_USERNAME" in GITHUB_REPO:
         return {"available": False, "current": APP_VERSION, "error": "GITHUB_REPO not configured yet"}
+    tag = _latest_tag(timeout)
+    if tag and _parse_version(tag) <= _parse_version(APP_VERSION):
+        return {"available": False, "current": APP_VERSION, "latest": tag.lstrip("vV")}
     try:
         req = urllib.request.Request(_API_URL, headers=_HEADERS)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -119,6 +148,11 @@ def check_for_update(timeout=6):
             "page_url": data.get("html_url", ""),
         }
     except Exception as e:
+        if tag:   # newer for sure, only its details are missing
+            page = "https://github.com/{}/releases/".format(GITHUB_REPO)
+            return {"available": True, "current": APP_VERSION, "latest": tag.lstrip("vV"), "notes": "",
+                    "download_url": page + "download/" + tag + "/OfficeTool-Payload.zip",
+                    "page_url": page + "tag/" + tag}
         return {"available": False, "current": APP_VERSION, "error": str(e)}
 
 
