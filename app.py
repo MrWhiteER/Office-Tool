@@ -889,6 +889,8 @@ def load_cfg():
     ])
     if "Cut Out" not in c["cat_ordering_categories"]:
         c["cat_ordering_categories"].append("Cut Out")
+    if "LED Layout" not in c["cat_ordering_categories"]:
+        c["cat_ordering_categories"].append("LED Layout")
     # Standard CCT (color temperature) presets for the Ordering Table's CCT
     # column dropdown — any custom value the user types gets appended here
     # too (see /api/cat-cct-options-add), same "remember what was typed"
@@ -8033,8 +8035,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .catpin{border:none;background:none;cursor:pointer;color:var(--muted);opacity:.55;padding:5px;border-radius:6px;align-self:center;display:inline-flex;transition:opacity .15s,background .15s,color .15s}.catpin:hover{opacity:1;background:var(--tint);color:var(--amber2)}.catpin.on{opacity:1;color:var(--amber2);background:var(--tint)}
 .catna{border:1px solid var(--line);background:none;color:var(--muted);font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;cursor:pointer;flex:0 0 auto;transition:background .15s,color .15s}.catna:hover{background:var(--tint);color:var(--amber2)}.catna.on{background:var(--ink,#1f2937);border-color:var(--ink,#1f2937);color:#fff}
 .ordmovebtn{border:none;background:var(--surface-2);color:var(--muted);font-size:8px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:3px;transition:background .15s}.ordmovebtn:hover{background:var(--tint);color:var(--amber2)}.ordmovebtn:disabled{opacity:.3;cursor:default;background:var(--surface-2);color:var(--muted)}.ordmovebtn+.ordmovebtn{margin-top:1px}
-.catordfieldicon{border:none;background:none;color:var(--ink);cursor:pointer;padding:3px;border-radius:5px;display:flex;transition:background .12s}.catordfieldicon:hover{background:var(--tint)}.catordfieldicon svg,.catordlayoff svg{width:16px;height:16px}
-.catordlayoff{display:flex;align-items:center;gap:5px;background:none;border:1px dashed var(--border);border-radius:8px;padding:4px 8px;font-size:10px;color:var(--muted);cursor:pointer;transition:background .12s,color .12s}.catordlayoff:hover{background:var(--tint);color:var(--ink)}
+.catordfieldicon{border:none;background:none;color:var(--ink);cursor:pointer;padding:3px;border-radius:5px;display:flex;transition:background .12s}.catordfieldicon:hover{background:var(--tint)}.catordfieldicon svg{width:16px;height:16px}
 /* Ordering Table variant tabs — small, symmetric, numbered boxes (per
    explicit request: "this can be also like tablet boxes... named as the
    table quantity from 1 to how many rows there is") replacing the old
@@ -16217,9 +16218,6 @@ function ordColPaste(){
 // EXISTING variant (not just one), so it starts already lockstepped with
 // every other field instead of becoming the one ragged column.
 function addCatOrdField(label){
-  // LED Layout has its own on/off chip; adding it by name just turns it on.
-  if(isCatOrdLayoutColumn(label)&&(CAT_ORD_PARKED.ledlayout||CAT_ORD_COLS.some(c=>isCatOrdLayoutColumn(c.label)))){
-    setCatOrdLayoutOn(true);return}
   const key='col'+(CAT_COL_SEQ++);
   const col={key,label,values:Array(catOrdVariantCount()).fill('')};
   // LED Layout reads next to the wattage it belongs to, not at the far end.
@@ -16232,7 +16230,6 @@ async function rememberCatOrdCategory(label){
   const r=await fetch('/api/cat-ordering-categories-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label})}).then(r=>r.json());
   if(r.categories)CAT_ORD_CATEGORIES=r.categories}
 function removeCatOrdCol(i){
-  if(isCatOrdLayoutColumn(CAT_ORD_COLS[i].label)){setCatOrdLayoutOn(false);return}
   CAT_ORD_COLS.splice(i,1);
   renderCatOrdTable();schedulePreview()}
 // Swaps two whole fields (label + entire values array) — repositions a
@@ -17474,37 +17471,6 @@ function catOrdLayoutValue(rows,per,label){
   if(rows&&!per)per=1;
   const n=(rows||1)*per,count=n+' '+catOrdLayoutWord(label)+(n===1?'':'s');
   return rows?rows+'×'+per+'\n'+count:count}
-// On/off chip in the crafting table's field strip (Edy, 2026-12-22), off by
-// default. Off takes the column out and parks its values; rows can be added,
-// removed or sorted meanwhile, so each value is parked with the row it
-// belongs to (Model No. + Power + Size) and goes back to that same row.
-// The size's own D1/D2 code is left out: it renumbers with the row order.
-function catOrdLayoutRowKeys(){
-  const cols=CAT_ORD_COLS.filter(c=>isCatOrdModelNoColumn(c.label)||isCatOrdPowerColumn(c.label)||isCatOrdSizeColumn(c.label));
-  return Array.from({length:catOrdVariantCount()},(_,i)=>cols.map(c=>(c.values[i]||'').replace(/^\s*D\d+\s*\n/i,'').replace(/\s+/g,'').toLowerCase()).join('|'))}
-function setCatOrdLayoutOn(on){
-  const col=CAT_ORD_COLS.find(c=>isCatOrdLayoutColumn(c.label));
-  if(on===!!col)return;
-  const keys=catOrdLayoutRowKeys();
-  if(!on){
-    catOrdParkCol('ledlayout',true,isCatOrdLayoutColumn);
-    Object.assign(CAT_ORD_PARKED.ledlayout,{rows:keys,codeOn:col.codeOn})
-  }else{
-    const p=CAT_ORD_PARKED.ledlayout;
-    if(!p){addCatOrdField('LED Layout');return}
-    catOrdParkCol('ledlayout',false,isCatOrdLayoutColumn);
-    const c=CAT_ORD_COLS.find(c=>isCatOrdLayoutColumn(c.label)),old=p.rows||[],used=new Set();
-    if(p.codeOn!==undefined)c.codeOn=p.codeOn;
-    const at=keys.map((k,i)=>{
-      const j=old[i]===k&&!used.has(i)?i:old.findIndex((o,j)=>o===k&&!used.has(j));
-      if(j>=0)used.add(j);
-      return j});
-    // A row whose wattage or size was retyped meanwhile keeps its place.
-    c.values=at.map((j,i)=>j>=0?p.values[j]||'':(old.length===keys.length&&!used.has(i)?p.values[i]||'':''))}
-  renderCatOrdTable();schedulePreview()}
-function catOrdLayoutOffChipHtml(){
-  return '<button type=button class=catordlayoff onclick="setCatOrdLayoutOn(true)" aria-pressed=false title="LED Layout is off. Click to turn it on: rows × LEDs per row for each wattage and size">'+
-    '<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round>'+CAT_ORD_FIELD_ICON.layout+'</svg><span>—</span></button>'}
 // Renaming the column (LED → Head) rewrites the word in every row.
 function syncCatOrdLayoutCols(){
   CAT_ORD_COLS.filter(c=>isCatOrdLayoutColumn(c.label)).forEach(c=>{
@@ -17912,18 +17878,10 @@ function renderCatOrdTable(){
   // Variant count can shrink out from under the pointer (remove, Import-
   // from-PDF replacing the whole table) — always land on a real variant.
   if(CAT_ORD_CURRENT_VARIANT>=n)CAT_ORD_CURRENT_VARIANT=Math.max(0,n-1);
-  // LED Layout is always offered here: a faded chip while it's off, sitting
-  // where the column goes (after Power). Its ✓ turns it on and off; whether
-  // it's in the Ordering Code stays in the chip's own popover.
-  const layoutOff=!CAT_ORD_COLS.some(c=>isCatOrdLayoutColumn(c.label));
-  const powerAt=CAT_ORD_COLS.findIndex(c=>isCatOrdPowerColumn(c.label));
-  const layoutOffAt=powerAt>=0?powerAt:CAT_ORD_COLS.length-1;
   const fieldsHtml='<div id="cat-ord-fields" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px">'+
     CAT_ORD_COLS.map((c,ci)=>{
       const codeOn=catOrdCodeOn(c);
-      const codeBtn=isCatOrdLayoutColumn(c.label)
-        ?'<button type=button class=catordlayon onclick="setCatOrdLayoutOn(false)" aria-pressed=true title="LED Layout is on. Click to turn it off (its numbers are kept)" style="border:none;background:none;cursor:pointer;padding:2px;font-size:10px;line-height:1;color:var(--info)">✓</button>'
-        :'<button type=button onclick="toggleCatOrdCodeOn('+ci+')" title="'+(codeOn?'Included':'Not included')+' in the Ordering Code Example" style="border:none;background:none;cursor:pointer;padding:2px;font-size:10px;line-height:1;color:'+(codeOn?'var(--info)':'var(--muted)')+'">'+(codeOn?'✓':'—')+'</button>';
+      const codeBtn='<button type=button onclick="toggleCatOrdCodeOn('+ci+')" title="'+(codeOn?'Included':'Not included')+' in the Ordering Code Example" style="border:none;background:none;cursor:pointer;padding:2px;font-size:10px;line-height:1;color:'+(codeOn?'var(--info)':'var(--muted)')+'">'+(codeOn?'✓':'—')+'</button>';
       const fieldDraggable=CAT_ORD_COLS.length>1;
       const iconKey=catOrdFieldIconKey(c);
       // Icon-only pill (drag handle + icon + the frequent ✓/— code-example
@@ -17937,7 +17895,7 @@ function renderCatOrdTable(){
         '<button type=button class=catordfieldicon onclick="openCatOrdFieldPopover(event,'+ci+')" title="'+escHtml(c.label||'(untitled field)')+'">'+
           '<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round>'+CAT_ORD_FIELD_ICON[iconKey]+'</svg></button>'+
         codeBtn+
-      '</div>'+(layoutOff&&ci===layoutOffAt?catOrdLayoutOffChipHtml():'')}).join('')+
+      '</div>'}).join('')+
     '<button type=button class=btn style="font-size:11px;padding:6px 10px" onclick="openCatOrdColMenu(event)">+ Add Field</button>'+
   '</div>';
   // One variant shown at a time below (Technical Specifications' own

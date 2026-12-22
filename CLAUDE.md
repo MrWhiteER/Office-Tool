@@ -3340,12 +3340,8 @@ loading. Zoom, Single/Double and Fit still render directly.
 - Edy: the crafting table should say how many LEDs ("eyes") each wattage/size
   has and in which form, for any product, with no drawings. Edy picked
   "rows × columns" over a worded LED Qty column and a line under the size.
-- On/off chip in the crafting table's field strip, off by default (Edy:
-  "it should be an option here"). Faded chip = off; its ✓ turns it off again
-  (unlike the other chips, where ✓ means "in the Ordering Code"). Off parks
-  the values in `CAT_ORD_PARKED.ledlayout` with each row's Model No. + Power +
-  Size, so they return to the right row even if rows moved meanwhile
-  (`setCatOrdLayoutOn`). The column goes after Power. Two boxes per row, saved as `"2×2\n4 LEDs"`; the count is computed.
+- Optional Ordering Table column (+ Add Field > LED Layout, placed after
+  Power). Two boxes per row, saved as `"2×2\n4 LEDs"`; the count is computed.
   Rows left empty (round or loose shapes) saves only `"12 LEDs"`.
 - What is counted is the header's word: LED / Eye / Head / Module
   (`CAT_LAYOUT_WORDS`, "Head Layout" → "4 Heads"). `syncCatOrdLayoutCols`
