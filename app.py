@@ -4,7 +4,7 @@ Run:  python app.py   then open the browser link it prints.
 Because it runs on your own PC it can read your documents folder and save
 Excel + PDF files there. The on-screen preview is the generated PDF.
 """
-import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, hashlib, colorsys, random, threading, queue, time, subprocess, concurrent.futures
+import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, hashlib, colorsys, random, functools, threading, queue, time, subprocess, concurrent.futures
 from flask import Flask, request, jsonify, send_file, Response, session
 from openpyxl import load_workbook
 import engine
@@ -4343,6 +4343,15 @@ def api_delete_client():
 # current user's own drafts. Drafts saved before this change have no owner
 # — they stay visible to everyone (so nothing silently disappears) and the
 # first user who saves one again (autosave included) claims it.
+_DRAFTS_LOCK = threading.RLock()   # read-change-write of drafts/<brand>.json, one request at a time
+
+def _drafts_locked(fn):
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with _DRAFTS_LOCK:
+            return fn(*a, **k)
+    return run
+
 _GRADUATED_DRAFT_IDS = set()   # draft ids Generate already turned into documents (this run)
 
 def _draft_owner():
@@ -4370,6 +4379,7 @@ def api_drafts():
     return jsonify({"drafts": _visible_drafts(current_brand())})
 
 @app.post("/api/drafts")
+@_drafts_locked
 def api_save_draft():
     body = request.json or {}
     doc_type = (body.get("doc_type") or "").upper()
@@ -4455,6 +4465,7 @@ def _trash_purge_draft(item):
     pass  # nothing to clean up — the payload simply drops with the manifest entry
 
 @app.post("/api/drafts-delete")
+@_drafts_locked
 def api_delete_draft():
     body = request.json or {}
     did = body.get("id", "")
@@ -4567,6 +4578,7 @@ def api_drafts_finished():
                                   "doc": os.path.basename(doc)} for d, doc in found]})
 
 @app.post("/api/drafts-clear-finished")
+@_drafts_locked
 def api_drafts_clear_finished():
     """Move every finished draft (see above) to the Recycle Bin."""
     brand = current_brand()
@@ -11243,7 +11255,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
 </div>
 <script>
 let FROM_QTN=null;
-let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, CLEAN_SIG=null, GENERATING=false, GEN_SEQ=0, hoverTimer=null, hoverToken=0, BRAND='ARTEMIS', BRAND_LIST=[], brandMenuOpen=false, CLIPBOARD=null, CTXROW=null, UNITS=['PCS','MTR','PAIRS','ROLLS'];
+let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, CLEAN_SIG=null, GENERATING=false, GEN_SEQ=0, FORM_SEQ=0, hoverTimer=null, hoverToken=0, BRAND='ARTEMIS', BRAND_LIST=[], brandMenuOpen=false, CLIPBOARD=null, CTXROW=null, UNITS=['PCS','MTR','PAIRS','ROLLS'];
 // Multi-document Build tabs — per explicit request ("multiple tabs so the
 // user can work on multiple documents at once... like in windows...by the
 // design"), scoped per document type (Quotation has its own up to 10,
@@ -13497,7 +13509,7 @@ function setType(t,silent){hideGenDone();TYPE=t;pvActivate(t);
     ?'Saves a PDF into your folder, named by the company convention. Preview on the right is the same PDF.'
     :'Saves both files into your folder, named by the company convention. Preview on the right is the PDF.';
   applyInvKindUI();
-  if(!silent){EDITING=null;EDITING_DRAFT=null;CLEAN_SIG=null;resetGenericDocForm(t);
+  if(!silent){FORM_SEQ++;EDITING=null;EDITING_DRAFT=null;CLEAN_SIG=null;resetGenericDocForm(t);
     // Switching tools is a discrete, deliberate action, not a keystroke —
     // skip the normal 700ms typing-debounce and render right away, so the
     // preview pane doesn't sit on the PREVIOUS tool's page for another
@@ -19831,6 +19843,7 @@ async function generate(){
   toast('Generating…');
   const restoreGenBtn=startBtnLoading('genbtn','Generating…');
   GENERATING=true;
+  const form=FORM_SEQ,draftId=EDITING_DRAFT,genTab=EDIT_MODE?null:(DOC_TABS[TYPE]||[])[ACTIVE_TAB[TYPE]];
   let r;
   try{r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}).then(r=>r.json())}
   finally{GENERATING=false}
@@ -19838,6 +19851,17 @@ async function generate(){
   if(r.needs_approval||r.numbering_locked){showApprovalNeeded(r,data);return r}
   if(r.error){alert(r.error);return r}
   if(data.notes)rememberUsedNotes(data.notes);
+  const backOnTab=genTab&&!EDIT_MODE&&(DOC_TABS[TYPE]||[])[ACTIVE_TAB[TYPE]]===genTab;
+  if(form!==FORM_SEQ&&!backOnTab){
+    // Another document is on screen by now: record the result on the tab it
+    // came from, never on the one showing.
+    if(genTab){
+      const saved=r.new_revision?{...formData,rev:String(r.rev)}:formData;
+      Object.assign(genTab,{data:saved,editing:r.xlsx||r.rel||null,editingDraft:null,cleanSig:docSig(saved)})}
+    if(draftId)deleteDraft(draftId,true);
+    toast('Saved '+(r.xlsx?r.xlsx+' + PDF':r.pdf));
+    loadClients();renderDocTabs();
+    return {...r,data,moved:true}}
   // A Proforma is PDF-only (no xlsx): keep its PDF as the open file, so
   // "Continue on this file" updates it instead of making a second PI with
   // the same number.
@@ -19870,6 +19894,13 @@ async function generate(){
 
 // ---------------------------------------------------------------- drafts (save in-progress work on ANY doc type before Generate)
 let DRAFTS=[];
+// Suraj's QTN 0013 came back with another client's name (2026-12-22). A save
+// that was still on its way when the user changed tab wrote the old tab's
+// document and draft id into the tab now showing. FORM_SEQ goes up whenever
+// the form starts showing a different document, so a late answer can tell.
+// Draft ids are made here, before the first save, so two saves of one
+// document can never become two drafts.
+function newDraftId(){return 'd_'+Date.now()+'_'+Math.random().toString(36).slice(2,8)}
 // Edy (2026-12-04): finished documents kept showing up as drafts. After
 // Generate deleted the draft, the 5s autosave saw a form with a company
 // name and no draft id and saved the whole document again as a brand-new
@@ -19878,15 +19909,19 @@ let DRAFTS=[];
 // still matches it. GENERATING pauses autosave during Generate, and GEN_SEQ
 // catches an autosave that was already on its way when Generate finished.
 // (CLEAN_SIG/GENERATING/GEN_SEQ are declared with the other globals at the top of the script)
-function docSig(data){const d=Object.assign({},data);delete d.replace;return JSON.stringify(pvRefPhotos(d))}
+// `datasheets` and `suggestedPhoto` are looked up by themselves after a document is opened, so they are not a change
+function docSig(data){const d=Object.assign({},data);delete d.replace;
+  if(Array.isArray(d.items))d.items=d.items.map(it=>{const c=Object.assign({},it);delete c.datasheets;delete c.suggestedPhoto;return c});
+  return JSON.stringify(pvRefPhotos(d))}
 function formIsClean(data){return !!CLEAN_SIG&&docSig(data)===CLEAN_SIG}
 async function saveDraftFromForm(){
   const data=collectDocData();
   if(!data.company){alert('Enter the company name first.');return}
-  const body={id:EDITING_DRAFT||'',doc_type:TYPE,data};
+  if(!EDITING_DRAFT)EDITING_DRAFT=newDraftId();
+  const body={id:EDITING_DRAFT,doc_type:TYPE,data},form=FORM_SEQ;
   const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
   if(r.error){alert(r.error);return}
-  EDITING_DRAFT=r.draft.id;
+  if(r.draft&&form===FORM_SEQ)EDITING_DRAFT=r.draft.id;
   closeDraftsPicker();
   toast('Draft saved — reopen it anytime from the Drafts button')}
 async function openDraftsPicker(ev){
@@ -19968,17 +20003,18 @@ async function autosaveDraft(){
   if(!data.company||formIsClean(data))return;
   const photoIds=new Set();
   const refd=pvRefPhotos(data,photoIds);
-  const sig=TYPE+'|'+(EDITING_DRAFT||'')+'|'+JSON.stringify(refd);
-  if(EDITING_DRAFT&&sig===LAST_AUTOSAVE_SIG)return;
-  const body={id:EDITING_DRAFT||'',doc_type:TYPE,data:refd};
-  const seq=GEN_SEQ;
+  if(!EDITING_DRAFT)EDITING_DRAFT=newDraftId();
+  const id=EDITING_DRAFT,type=TYPE,form=FORM_SEQ,seq=GEN_SEQ;
+  const sig=type+'|'+id+'|'+JSON.stringify(refd);
+  if(sig===LAST_AUTOSAVE_SIG)return;
+  const body={id,doc_type:type,data:refd};
   await pvPhotosReady(photoIds);
   const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
   if(r.missing_photos){pvForgetPhotos(r.missing_photos);return}  // re-uploaded on the next tick
-  if(r.draft)LAST_AUTOSAVE_SIG=TYPE+'|'+r.draft.id+'|'+JSON.stringify(refd);
-  // Generate finished while this save was in flight: what it saved is now
-  // a real document, so drop it again instead of leaving a stray draft.
-  if(seq!==GEN_SEQ){if(r.draft&&r.draft.id!==EDITING_DRAFT)deleteDraft(r.draft.id,true);return}
+  if(r.draft)LAST_AUTOSAVE_SIG=type+'|'+r.draft.id+'|'+JSON.stringify(refd);
+  // Another document is showing now, or Generate finished meanwhile (it
+  // deleted this draft by id): nothing here belongs to the form any more.
+  if(form!==FORM_SEQ||seq!==GEN_SEQ)return;
   if(r.draft)EDITING_DRAFT=r.draft.id;
   // Cheap (at most 10 tabs) — keeps the active tab's own label following
   // whatever's been typed since it last saved, without wiring a dedicated
@@ -19998,7 +20034,8 @@ function autosaveDraftBeacon(){
   if(GENERATING)return;
   const data=collectDocData();
   if(!data.company||formIsClean(data))return;
-  const body={id:EDITING_DRAFT||'',doc_type:TYPE,data};
+  if(!EDITING_DRAFT)EDITING_DRAFT=newDraftId();
+  const body={id:EDITING_DRAFT,doc_type:TYPE,data};
   navigator.sendBeacon('/api/drafts',new Blob([JSON.stringify(body)],{type:'application/json'}))}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')autosaveDraft()});
 window.addEventListener('pagehide',autosaveDraftBeacon);
@@ -20164,6 +20201,7 @@ function populateExpForm(data){
   renderExpItems();
   recomputeExpPeriod()}
 function populateGenericDocForm(doc_type,data){
+  NN_SEQ++;  // a next-number answer still on its way was for the form before this one
   if(doc_type==='PO')setPoMode(data.po_mode||'po',true);
   if(doc_type==='INV'){INV_TERMS=String(data.payment_terms??'');setInvKind(data.inv_kind==='PI'?'PI':'INV',true)}
   HEAD[doc_type].forEach(f=>{const el=$('h-'+f[0]);if(el)setFieldVal(el,data[f[0]]||'')});
@@ -20225,14 +20263,15 @@ function snapshotActiveTab(){
   if(EDIT_MODE)return;
   const tabs=DOC_TABS[TYPE];if(!tabs||!tabs.length)return;
   const tab=tabs[ACTIVE_TAB[TYPE]];if(!tab)return;
+  autosaveDraft();  // the last few seconds of typing; only the tab on screen gets the 5s save
   tab.data=collectDocData();tab.editing=EDITING;tab.editingDraft=EDITING_DRAFT;tab.cleanSig=CLEAN_SIG;
 }
 // The other half — paints DOC_TABS[TYPE][ACTIVE_TAB[TYPE]] into the live
 // form. A tab with data:null (never touched since it was opened) resets
 // to blank instead of populating from nothing, same as a brand-new
 // document today.
-function restoreActiveTabIntoForm(){
-  hideGenDone();
+function restoreActiveTabIntoForm(keepStrip){
+  hideGenDone();FORM_SEQ++;
   const tabs=DOC_TABS[TYPE];const tab=tabs&&tabs[ACTIVE_TAB[TYPE]];if(!tab)return;
   EDITING=tab.editing||null;EDITING_DRAFT=tab.editingDraft||null;CLEAN_SIG=tab.cleanSig||null;
   FROM_QTN=null;
@@ -20241,7 +20280,7 @@ function restoreActiveTabIntoForm(){
     $('title').textContent=(tab.editingDraft?'Draft: ':'')+LABEL[TYPE]+(tab.data.company?' — '+tab.data.company:'');
   }else resetGenericDocForm(TYPE);
   setFromQtn((tab.data&&tab.data.from_qtn)||null);
-  renderDocTabs();
+  if(!keepStrip)renderDocTabs();
   runPreview();  // a tab switch is a discrete action, not a keystroke — see setType's own runPreview() comment for why this skips the debounce
 }
 // First-ever visit to a given type this session (DOC_TABS[TYPE] still
@@ -20281,11 +20320,14 @@ function closeDocTab(i,ev){
     // the live DOM, since the tab being closed may not even be the one
     // currently showing. Fire-and-forget, same as autosaveDraftBeacon's
     // reasoning: closing shouldn't wait on a network round-trip.
-    fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:tab.editingDraft||'',doc_type:TYPE,data:tab.data})});
+    fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:tab.editingDraft||newDraftId(),doc_type:TYPE,data:tab.data})});
   }
   tabs.splice(i,1);
   if(i<ACTIVE_TAB[TYPE])ACTIVE_TAB[TYPE]--;
   else if(ACTIVE_TAB[TYPE]>=tabs.length)ACTIVE_TAB[TYPE]=tabs.length-1;
+  // The form too: while it still showed the closed document, a save or a
+  // click on another tab put that document into the neighbouring tab.
+  if(wasActive)restoreActiveTabIntoForm(true);
   // All the STATE changes above happen immediately, same as before — only
   // the VISUAL removal is deferred to let the closing tab play its own
   // .leaving exit animation on the real DOM node first. Necessary because
@@ -20299,9 +20341,10 @@ function closeDocTab(i,ev){
   // stops it from double-firing if both do.
   const el=$('doctabstrip')&&$('doctabstrip').querySelector('.doctab[data-i="'+i+'"]');
   let ran=false;
-  const finish=()=>{if(ran)return;ran=true;if(wasActive)restoreActiveTabIntoForm();else renderDocTabs()};
+  const finish=()=>{if(ran)return;ran=true;$('doctabstrip').style.pointerEvents='';renderDocTabs()};
   if(el&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
     el.classList.add('leaving');
+    $('doctabstrip').style.pointerEvents='none';  // its tab numbers are one off until the redraw
     el.addEventListener('animationend',finish,{once:true});
     setTimeout(finish,200);
   }else finish();
@@ -20413,7 +20456,11 @@ function exitEditMode(){
   ribClose();
   $('modebar').classList.remove('hide');
   $('editmodal').classList.add('hide');
-  setType('QTN2')}
+  // Put the open quotation tab back: left blank, the form no longer matched
+  // its tab and the next tab change wiped it.
+  const title=$('title').textContent;
+  setType('QTN2');
+  if(DOC_TABS.QTN2.length){restoreActiveTabIntoForm();$('title').textContent=title}}
 function onGenerateClick(){
   if(EDIT_MODE){requestSave();return}
   if(isQtnLike()){openStatusGate();return}
@@ -20543,6 +20590,7 @@ function closeSaveConfirm(){$('saveconfirmmodal').classList.add('hide')}
 async function confirmAndGenerate(){
   closeSaveConfirm();
   const r=await generate();
+  if(r&&r.moved){loadIndex();return}  // the editor was closed while it was saving
   if(r&&!r.error&&r.new_revision){
     // keep editing the new revision: later saves update R(new), not the old one
     if(r.rel)EDITING=r.xlsx?revStem(r.rel)+'.xlsx':r.rel;
@@ -20560,6 +20608,8 @@ async function openDoc(rel){
     // /api/cat-import/from-existing's own comment for the full reasoning.
     if(r.offer_pdf_import){offerCatPdfRecovery(r.rel||rel);return}
     alert(r.error);return}
+  snapshotActiveTab();  // the form is about to show this file instead of the open Build tab
+  FORM_SEQ++;
   setType(r.doc_type,true);
   EDITING=r.imported?null:r.original;   // imported docs save as a new file, not an overwrite
   EDITING_DRAFT=null;

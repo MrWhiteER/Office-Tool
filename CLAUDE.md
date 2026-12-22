@@ -3393,3 +3393,19 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Nothing that waits (cloud, network, big files) may run at import time in app.py: it delays the loading screen. Put cloud pulls in `_startup_pulls()`; the server starts only once `STARTUP_READY` is set, so the loading screen covers them.
 - Order: the .exe shows `static/splash/boot.png` (`--splash` in build.bat) -> `loading.html` window -> main window. If loading.html changes, take a new 342x342 screenshot of it as boot.png.
 - The Recycle Bin list (can be 30 MB) loads in the background and only when its MD5 differs from the cloud ETag. `load_trash()` waits for the first pull (`_TRASH_READY`), so an old list is never saved over a newer one.
+
+## Drafts and tabs: one client's details landing in another's draft (2026-12-22)
+
+- Suraj's QTN 0013 came back with a client name nobody typed. The 5s autosave
+  answered after the tab had changed or closed and wrote its document and
+  draft id into the tab now showing; the next save then overwrote the wrong
+  draft. Rules now:
+  - `FORM_SEQ` goes up whenever the form shows a different document. Anything
+    that awaits and then touches `EDITING`, `EDITING_DRAFT` or a tab must
+    compare it first (`autosaveDraft`, `generate`).
+  - Draft ids are made in the page (`newDraftId()`) before the first save, so
+    two saves in flight can't become two drafts.
+  - `snapshotActiveTab()` also saves: only the tab on screen gets the 5s save.
+  - `closeDocTab` changes the form at once; only the strip waits for the
+    animation. Edit from All Docs keeps the open Build tab and restores it.
+  - `_drafts_locked` serialises draft writes on the server.
