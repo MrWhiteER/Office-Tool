@@ -3365,3 +3365,6 @@ loading. Zoom, Single/Double and Fit still render directly.
   and pins (`load_cfg`), family history and the Product Builder.
 - Line items follow it: `pbDim` writes "SIZE: 90*70mm" (was "90*70 mm").
 - "55°C °C" (unit typed and added again) prints once.
+- Drafts too: `clean_saved_datasheet_drafts()` runs at every start and cleans
+  the saved datasheet drafts, except one saved in the last 10 minutes (likely
+  open in a window; the form cleans it when it's opened). "±N/A °C" is "N/A".

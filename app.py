@@ -14655,7 +14655,8 @@ function catTidyWatt(v){return String(v||'').replace(/(\d)[\s\u00a0]+W(?![a-z])/
 // 49*49mm, 500lm, 100lm/W, 50,000Hrs, ±45°C. Mirrors html_engine.tidy_units.
 function catTidyUnits(v){
   return catTidyWatt(v).replace(/(\d)[ \t\u00a0]+(°|(?:K|mm|lm\/W|lm|Hrs)(?![a-z]))/gi,'$1$2')
-    .replace(/°[ \t\u00a0]+C(?![a-z])/g,'°C').replace(/°C(?:[ \t\u00a0]*°C)+/g,'°C').replace(/±[ \t\u00a0]+/g,'±')}
+    .replace(/°[ \t\u00a0]+C(?![a-z])/g,'°C').replace(/°C(?:[ \t\u00a0]*°C)+/g,'°C').replace(/±[ \t\u00a0]+/g,'±')
+    .replace(/^±?[ \t\u00a0]*n\/a[ \t\u00a0]*°C$/i,'N/A')}
 const CAT_UNIT_KEYS=['power','wattage','cct','beamangle','cutout','lumen','lifespan','luminareefficacy','ambienttemperature'];
 function catTidyFor(label,v){
   const k=normSpecLabel(label);
@@ -27429,6 +27430,30 @@ def rerender_all_datasheets(backup=True):
                 failed.append({"file": name, "error": str(e)})
     return {"done": done, "failed": failed, "backup_dir": backup_dir if (backup and done) else ""}
 
+def clean_saved_datasheet_drafts(quiet_minutes=10):
+    """Same clean-up for datasheet drafts not generated yet (Edy, 2026-12-22:
+    "fix all my datasheets and draft datasheets as well"). A draft saved in the
+    last few minutes is probably open in a window, whose next autosave would
+    put the old text back, so it's left alone: the form cleans it when opened."""
+    path = _drafts_path("SOLOLUCE")
+    if not os.path.exists(path):
+        return []
+    before = os.stat(path).st_mtime_ns
+    recent = (datetime.datetime.now() - datetime.timedelta(minutes=quiet_minutes)).isoformat(timespec="seconds")
+    drafts, fixed = load_drafts("SOLOLUCE"), []
+    for d in drafts:
+        if d.get("doc_type") != "CAT" or str(d.get("updated") or "") > recent:
+            continue
+        data = html_engine.clean_datasheet(d.get("data") or {})
+        if data != d.get("data"):
+            d["data"] = data
+            fixed.append(d.get("company") or d["id"])
+    if fixed:
+        if os.stat(path).st_mtime_ns != before:
+            return []   # an autosave landed meanwhile; the next start does it
+        save_drafts("SOLOLUCE", drafts)
+    return fixed
+
 def _read_cat_layout_marker():
     try:
         raw, _ct = photo_store.get_bytes(CAT_LAYOUT_MARKER_KEY)
@@ -27553,6 +27578,11 @@ def api_cat_rerender_all():
         return jsonify({"error": "Admin access required."}), 403
     res = rerender_all_datasheets()
     return jsonify({"ok": True, "count": len(res["done"]), "failed": res["failed"], "backup_dir": res["backup_dir"]})
+
+try:
+    clean_saved_datasheet_drafts()
+except Exception:
+    traceback.print_exc()   # never stop the app from starting over a draft
 
 # Keep the local document cache (CLOUD_DOCS_BASE, see folder_for()'s own
 # comment) caught up with whatever every OTHER PC has generated — an

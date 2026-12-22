@@ -1825,6 +1825,7 @@ def tidy_units(v):
     v = _UNIT_SPACE_RE.sub(r"\1\2", tidy_watt(v))
     v = re.sub(r"°[ \t\u00a0]+C(?![a-z])", "°C", v)
     v = re.sub(r"°C(?:[ \t\u00a0]*°C)+", "°C", v)   # typed "55°C", and the app added its own
+    v = re.sub(r"^\u00b1?[ \t\u00a0]*(n/a)[ \t\u00a0]*°C$", "N/A", v, flags=re.I)   # typed "N/A", wrapped by the app
     return re.sub(r"\u00b1[ \t\u00a0]+", "\u00b1", v)
 
 
