@@ -3294,3 +3294,22 @@ loading. Zoom, Single/Double and Fit still render directly.
 - `html_engine.apply_spec_rules` applies the same rules at print time (and in
   the line-item Product Builder), so older sidecars re-render correctly.
   `CAT_LAYOUT_VERSION` 19.
+
+## Datasheet pins: no lost pins, pin on every spec value (2026-12-22)
+
+- Edy: a pinned value sometimes was not there on the next datasheet. Causes,
+  all fixed: (1) `catHistView`/`catSpecHistView` only filtered this PC's own
+  lists, so a pinned value that was never typed here (imported, from an older
+  datasheet, or a wattage pushed out by the 5-custom cap) was hidden; pinned
+  values are now added like family values. (2) Clicking the pin while still
+  typing pinned the old text or did nothing, because leaving the box redraws
+  the row; `toggleCatPin` now reads the box itself (`catPinTypedFull` adds the
+  unit). (3) Overlapping saves of config.json overwrote each other.
+- config.json: `CFG_LOCK`; `load_cfg()` returns a `_Cfg` that remembers the
+  file text it came from, and `save_cfg()` keeps the disk's value for every
+  top-level key the caller did not change, then swaps the file in one step.
+  Two routes changing the SAME key still need `with CFG_LOCK:` around
+  load + save (see `api_cat_pinned_toggle`).
+- Technical Specifications show the pin on every value, built-in ones too;
+  pinned values lead the dropdown under "Pinned". `catSpecKey(label)` is the
+  list key (all Lamp/Bulb labels share `lamp`). Pins are per install.

@@ -679,11 +679,32 @@ FILE_SETTINGS_FIELDS = set()  # nothing left that picks a FILE rather than a fol
 def _empty_brand_settings():
     return {k: "" for k in SETTINGS_FIELDS}
 
+# The server answers several requests at once, so two saves can overlap: each
+# route loads the whole file, changes one list and writes everything back, and
+# the later save used to put the other one's list back to its old content (a
+# value pinned while a typed value was still being remembered lost its pin).
+# A load during a save could also read half a file. CFG_LOCK, the merge in
+# save_cfg and its replace-in-one-step write close both.
+CFG_LOCK = threading.RLock()
+
+class _Cfg(dict):
+    """config.json as loaded; `raw` is the file's text at that moment, so
+    save_cfg can tell which keys the caller changed."""
+    raw = None
+
+def _read_cfg_text():
+    with CFG_LOCK:
+        with open(CONFIG, encoding="utf-8") as f:
+            return f.read()
+
 def load_cfg():
+    c = _Cfg()
     try:
-        with open(CONFIG, encoding="utf-8") as f: c = json.load(f)
+        raw = _read_cfg_text()
+        c.update(json.loads(raw))
+        c.raw = raw
     except Exception:
-        c = {}
+        c = _Cfg()
     # html_engine.py (the PDF-rendering side) reads config.json's badge
     # library straight off disk rather than through this function, since it
     # can't import app.py — so a freshly-seeded default that only exists
@@ -1100,7 +1121,39 @@ def load_cfg():
         save_cfg(c)
     return c
 def save_cfg(c):
-    with open(CONFIG, "w", encoding="utf-8") as f: json.dump(c, f, indent=2, ensure_ascii=False)
+    with CFG_LOCK:
+        raw = getattr(c, "raw", None)
+        try:
+            now = _read_cfg_text()
+            if raw is not None and now != raw:
+                # Someone saved since this copy was loaded: keep their value
+                # for every key this caller did not change itself.
+                base, disk = json.loads(raw), json.loads(now)
+                for k in set(base) | set(disk):
+                    if k in base and k in c and c[k] == base[k]:
+                        if k in disk:
+                            c[k] = disk[k]
+                        else:
+                            del c[k]
+                    elif k not in base and k not in c:
+                        c[k] = disk[k]
+        except (OSError, ValueError):
+            pass
+        text = json.dumps(c, indent=2, ensure_ascii=False)
+        tmp = CONFIG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        for _ in range(20):
+            try:
+                os.replace(tmp, CONFIG)
+                break
+            except PermissionError:   # Windows: another reader has it open
+                time.sleep(0.025)
+        else:
+            with open(CONFIG, "w", encoding="utf-8") as f:
+                f.write(text)
+        if isinstance(c, _Cfg):
+            c.raw = text
 
 photo_store.configure(load_cfg, save_cfg)
 google_oauth.configure(load_cfg, save_cfg)
@@ -3354,16 +3407,20 @@ def api_cat_pinned_toggle():
     value = (data.get("value") or "").strip()
     if not kind or not value:
         return jsonify({"error": "Missing kind or value."}), 400
-    cfg = load_cfg()
-    store = cfg.setdefault("cat_pinned", {})
-    vals = store.get(kind, [])
-    if value in vals:
-        vals.remove(value)
-    else:
-        vals.append(value)
-    store[kind] = vals
-    _log_change(cfg, "edit", "cat_pinned:" + kind, "Pinned datasheet values", value)
-    save_cfg(cfg)
+    want = data.get("on")   # true/false sets the pin; missing flips it
+    with CFG_LOCK:
+        cfg = load_cfg()
+        store = cfg.setdefault("cat_pinned", {})
+        vals = store.setdefault(kind, [])
+        if want is None:
+            want = value not in vals
+        if want != (value in vals):
+            if want:
+                vals.append(value)
+            else:
+                vals.remove(value)
+            _log_change(cfg, "edit", "cat_pinned:" + kind, "Pinned datasheet values", value)
+            save_cfg(cfg)
     return jsonify({"pinned": store})
 
 @app.get("/api/cat-finish-colors")
@@ -13956,6 +14013,8 @@ function catHistNormVal(kind,v){
   if(kind==='voltage'){const f=voltageFullSpecOf(v).trim();return f?voltageShortCode(f):''}
   if(kind==='size')return stripCatOrdSizeMm(sizeFullSpecOf(v));
   return catHistNormOpt(kind,v)}
+// A spec's own list key. Every Lamp / Lamp Holder / Bulb label shares one.
+function catSpecKey(label){return isCatOrdLampColumn(label)?'lamp':normSpecLabel(label)}
 function catHistKindOfCol(c){
   for(const k of CAT_HIST_KINDS){const d=CAT_STANDARD_FILL_DEFS[k];if(d&&d.match(c))return k}
   return null}
@@ -13973,7 +14032,7 @@ function catHistCollectInto(target,cols,specs,skip){
     const k=catHistKindOfCol(c);if(!k)return;
     (c.values||[]).forEach(v=>{if(ok(v))catHistAddTo(target,k,catHistNormVal(k,v))})});
   (specs||[]).forEach(s=>{
-    const key=normSpecLabel(s.label);if(!key)return;
+    const key=catSpecKey(s.label);if(!key)return;
     (s.values||[]).forEach(v=>{if(ok(v))catHistAddTo(target,'spec:'+key,String(v||'').trim())})})}
 // Half-typed values (Edy, 2026-12-14): Custom... boxes write every keystroke
 // into the form, and any re-render while typing used to record "D", "Di",
@@ -13984,6 +14043,9 @@ function catHistTypingValue(){
   if(!a||!(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&/^(text|search|)$/i.test(a.type||''))))return '';
   if(!a.closest('#v-build'))return '';
   return String(a.value||'').trim()}
+function catIsTyping(){
+  const a=document.activeElement;
+  return !!(a&&(a.tagName==='TEXTAREA'||(a.tagName==='INPUT'&&/^(text|search|)$/i.test(a.type||'')))&&a.closest('#v-build'))}
 function catHistCollect(){catHistCollectInto(CAT_INPUT_HISTORY,CAT_ORD_COLS,CAT_SPECS,catHistTypingValue());catHistPruneTyping(CAT_INPUT_HISTORY)}
 // Drops keystroke leftovers already saved: an entry that is the start of a
 // longer entry in the same list (spaces and case ignored), e.g. "Die Ca"
@@ -14025,9 +14087,10 @@ function catHistView(kind,list){
   const fam=CAT_FAMILY_HISTORY[kind]||[];
   const pin=CAT_PINNED[kind]||[];
   const out=(list||[]).filter(o=>{const n=catHistNormOpt(kind,o);return seeds.includes(n)||hist.includes(n)||fam.includes(n)||pin.includes(n)});
-  // A family value typed on another PC may not be in this PC's lists yet.
+  // A family or pinned value may not be in this PC's lists: typed on another
+  // PC, imported, or (Power) pushed out by the 5-custom-wattages cap.
   const have=new Set((list||[]).map(o=>catHistNormOpt(kind,o)));
-  fam.forEach(n=>{if(!have.has(n)){out.push(n);have.add(n)}});
+  fam.concat(pin).forEach(n=>{if(!have.has(n)){out.push(n);have.add(n)}});
   return out}
 function catSpecHistView(key,list){
   const seeds=CAT_SPEC_HIST_SEEDS[key]||[];
@@ -14035,29 +14098,65 @@ function catSpecHistView(key,list){
   const fam=CAT_FAMILY_HISTORY['spec:'+key]||[];
   const pin=CAT_PINNED['spec:'+key]||[];
   const out=(list||[]).filter(o=>seeds.includes(o)||hist.includes(o)||fam.includes(o)||pin.includes(o));
-  fam.forEach(v=>{if(!out.includes(v))out.push(v)});
+  fam.concat(pin).forEach(v=>{if(!out.includes(v))out.push(v)});
   return out}
-// Pinned values (Edy, 2026-12-08): the pin button next to a dropdown keeps its
-// current value in that dropdown for every future datasheet. Built-in
-// presets are always there, so they show no pin. Stored in config.json
-// (cat_pinned) via /api/cat-pinned-toggle.
+// Options of a Technical Specifications dropdown, pinned values first.
+function catPinnedOptionsHtml(kind,list,norm,isSel){
+  const pins=CAT_PINNED[kind]||[];
+  const opt=o=>'<option value="'+escHtml(o)+'"'+(isSel(o)?' selected':'')+'>'+escHtml(o)+'</option>';
+  const top=list.filter(o=>pins.includes(norm(o))),rest=list.filter(o=>!pins.includes(norm(o)));
+  if(!top.length)return list.map(opt).join('');
+  return '<optgroup label="Pinned">'+top.map(opt).join('')+'</optgroup>'+(rest.length?'<optgroup label="Other values">'+rest.map(opt).join('')+'</optgroup>':'')}
+// Pinned values (Edy, 2026-12-08): the pin button next to a value keeps it in
+// that dropdown for every future datasheet. Stored in config.json
+// (cat_pinned) via /api/cat-pinned-toggle. Technical Specifications show it on
+// every value, built-in ones included: a pinned value leads its dropdown. In
+// the Ordering Table built-in presets are always offered, so they show no pin.
 let CAT_PINNED={};
 async function loadCatPinned(){
   const r=await fetch('/api/cat-pinned').then(r=>r.json()).catch(()=>({}));
-  if(r.pinned)CAT_PINNED=r.pinned}
+  if(!r.pinned)return;
+  const changed=JSON.stringify(r.pinned)!==JSON.stringify(CAT_PINNED);
+  CAT_PINNED=r.pinned;
+  // The form may already be on screen; never redraw a box being typed in.
+  if(changed&&TYPE==='CAT'&&!catIsTyping()){renderCatOrdTable();renderCatSpecs()}}
 function catPinBtnHtml(kind,norm){
-  if(!kind||!norm||norm==='—')return '';
-  const seeds=kind.startsWith('spec:')?(CAT_SPEC_HIST_SEEDS[kind.slice(5)]||[]):(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
-  if(seeds.includes(norm))return '';
-  const on=(CAT_PINNED[kind]||[]).includes(norm);
-  return '<button type=button class="catpin'+(on?' on':'')+'" onclick="toggleCatPin(\''+escHtml(kind).replace(/'/g,"\\'")+'\',this)" data-v="'+escHtml(norm)+'" title="'+(on?'Pinned: offered on every new datasheet. Click to unpin.':'Pin: offer this value on every new datasheet')+'"><svg viewBox="0 0 24 24" width="15" height="15" fill="'+(on?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v6l-2 4v2h10v-2l-2-4V4z"/><path d="M12 16v5" fill="none"/><path d="M8 4h8" fill="none"/></svg></button>'}
+  if(!kind||norm==='—')return '';
+  const spec=kind.startsWith('spec:')||kind==='specpower';
+  if(kind==='specpower')kind='power';
+  if(!spec&&(!norm||(CAT_HIST_SEEDS[kind]||[]).some(o=>catHistNormOpt(kind,o)===norm)))return '';
+  const on=!!norm&&(CAT_PINNED[kind]||[]).includes(norm);
+  // mousedown is held back so the box being typed in keeps its focus: leaving
+  // it redraws the row, and the click used to land on a button already gone.
+  return '<button type=button class="catpin'+(on?' on':'')+'" onmousedown="event.preventDefault()" onclick="toggleCatPin(\''+escHtml(kind).replace(/'/g,"\\'")+'\',this)" data-v="'+escHtml(norm)+'" title="'+(on?'Pinned: offered on every new datasheet. Click to unpin.':'Pin: offer this value on every new datasheet')+'"><svg viewBox="0 0 24 24" width="15" height="15" fill="'+(on?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v6l-2 4v2h10v-2l-2-4V4z"/><path d="M12 16v5" fill="none"/><path d="M8 4h8" fill="none"/></svg></button>'}
+// What a half-typed box will hold once it is left (same units its own blur
+// handler adds), so pinning while typing pins the new text, not the old value.
+function catPinTypedFull(kind,v){
+  v=String(v||'').trim();if(!v)return '';
+  if(kind==='spec:ambienttemperature')return formatAmbientTemp(stripAmbientTemp(v));
+  if(kind==='spec:iprating')return formatIpRatingValue(stripIpRatingValue(v));
+  const suffix=kind.startsWith('spec:')?CAT_SPEC_SUFFIX[kind.slice(5)]:({power:'W',beamangle:'°',cutout:'mm',size:'mm',cct:'K'})[kind];
+  return suffix?appendCatSpecSuffix(v,suffix):v}
+const CAT_PIN_REMEMBER={cct:v=>rememberCatCctOption(v.replace(/\s*K$/i,'').trim()),controls:v=>rememberCatControlsOption(v),voltage:v=>rememberCatVoltageOption(v),
+  power:v=>rememberCatPowerOption(v),beamangle:v=>rememberCatBeamAngleOption(v),modelno:v=>rememberCatModelNoOption(v),
+  options:v=>rememberCatOptionsOption(v),cutout:v=>rememberCatCutOutOption(v),size:v=>rememberCatSizeOption(v)};
 async function toggleCatPin(kind,btn){
-  const value=btn.getAttribute('data-v');
-  const r=await fetch('/api/cat-pinned-toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,value})}).then(r=>r.json()).catch(()=>({}));
+  let value=btn.getAttribute('data-v'),on=!btn.classList.contains('on');
+  const a=document.activeElement,typing=a&&/^(TEXTAREA|INPUT)$/.test(a.tagName)&&a.closest('#v-build');
+  const box=btn.parentElement.querySelector('textarea,input');
+  // A box showing text: its own text is the value (with its full unit).
+  let full=box?catPinTypedFull(kind,box.value):'';
+  if(typing&&a===box){
+    value=kind.startsWith('spec:')?full:catHistNormOpt(kind,full);
+    on=!(CAT_PINNED[kind]||[]).includes(value)}
+  if(typing)a.blur();   // saves what was typed there
+  if(!value){toast('Type or pick a value first, then pin it');return}
+  const r=await fetch('/api/cat-pinned-toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind,value,on})}).then(r=>r.json()).catch(()=>({}));
   if(!r.pinned){toast('Could not save the pin');return}
   CAT_PINNED=r.pinned;
-  const on=(CAT_PINNED[kind]||[]).includes(value);
+  if(on&&full&&CAT_PIN_REMEMBER[kind])await CAT_PIN_REMEMBER[kind](full).catch(()=>{});
   toast(on?'Pinned "'+value+'" for future datasheets':'Unpinned "'+value+'"');
+  if(catIsTyping())return;   // already typing in another box
   renderCatOrdTable();renderCatSpecs()}
 let CAT_COL_SEQ=0;
 // Ordering Table field clipboard — separately named from the existing
@@ -14513,7 +14612,7 @@ async function rememberCatSpecValue(label,value){
 // only the builder-side data model and UI.
 let CAT_SPEC_VALUE_CUSTOM=new Set();
 function catSpecValueCellHtml(i,vi,s){
-  const key=isCatOrdLampColumn(s.label)?'lamp':normSpecLabel(s.label);
+  const key=catSpecKey(s.label);
   if(key==='power')return catSpecPowerCellHtml(i,vi,s);
   const known=catSpecHistView(key,CAT_SPEC_VALUES[key]||[]);
   const v=s.values[vi]||'';
@@ -14521,7 +14620,7 @@ function catSpecValueCellHtml(i,vi,s){
   const customMode=!known.length||CAT_SPEC_VALUE_CUSTOM.has(ckey)||(v&&!known.includes(v));
   if(!customMode){
     const opts='<option value="">— Select —</option>'+
-      known.map(o=>'<option value="'+escHtml(o)+'"'+(o===v?' selected':'')+'>'+escHtml(o)+'</option>').join('')+
+      catPinnedOptionsHtml('spec:'+key,known,o=>o,o=>o===v)+
       '<option value="__custom__">Custom…</option>';
     return '<select style="flex:1" onchange="onCatSpecValueChange('+i+','+vi+',this)">'+opts+'</select>'}
   return catSpecCustomInputHtml(i,vi,s,key)}
@@ -14569,7 +14668,7 @@ function catSpecPowerCellHtml(i,vi,s){
   if(customMode)
     return '<textarea rows=1 style="flex:1;resize:vertical;font:inherit;padding:8px 10px;box-sizing:border-box" placeholder="e.g. 15W" oninput="CAT_SPECS['+i+'].values['+vi+']=this.value;schedulePreview()" onblur="onCatSpecPowerCustomBlur('+i+','+vi+',this)">'+escHtml(v)+'</textarea>';
   const opts='<option value="">— Select —</option>'+
-    options.map(o=>'<option value="'+escHtml(o)+'"'+(catOrdPowerNorm(o)===normV?' selected':'')+'>'+escHtml(o)+'</option>').join('')+
+    catPinnedOptionsHtml('power',options,o=>catHistNormOpt('power',o),o=>catOrdPowerNorm(o)===normV)+
     '<option value="__custom__">Custom…</option>';
   return '<select style="flex:1" onchange="onCatSpecPowerChange('+i+','+vi+',this)">'+opts+'</select>'}
 function onCatSpecPowerChange(i,vi,sel){
@@ -14591,6 +14690,7 @@ async function onCatSpecPowerCustomBlur(i,vi,el){
   const finish=()=>{
     CAT_SPEC_POWER_CUSTOM.delete(ckey);
     syncOrderingPowerFromSpec(CAT_SPECS[i].values);
+    renderCatSpecs();   // back to the dropdown, with a pin for the new value
     schedulePreview()};
   rememberCatPowerOption(formatted).then(finish)}
 function onCatSpecValueChange(i,vi,sel){
@@ -14628,7 +14728,7 @@ async function onCatSpecCustomBlur(i,vi,el){
   const finish=()=>{
     CAT_SPEC_VALUE_CUSTOM.delete(ckey);
     renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()};
-  rememberCatSpecValue(label,formatted).then(finish)}
+  rememberCatSpecValue(isCatOrdLampColumn(label)?'Lamp':label,formatted).then(finish)}
 // The raw "typing mode" input for a spec value line — same bespoke ± / IP /
 // unit-suffix formatting each label had before, just addressed by (row,
 // line) instead of just row now that a row can hold several lines.
@@ -14665,8 +14765,8 @@ function renderCatSpecValueStack(i,s){
       '</div>'):'';
     const rm=total>1?'<button type=button class=rm onclick="removeCatSpecValue('+i+','+vi+')" title="Remove this value">×</button>':'';
     const handle=total>1?'<span class=draghandle style="align-self:center" title="Drag to reorder">⠿</span>':'';
-    const sk=normSpecLabel(s.label);
-    const pin=sk==='power'?catPinBtnHtml('power',catHistNormOpt('power',s.values[vi])):catPinBtnHtml('spec:'+sk,String(s.values[vi]||'').trim());
+    const sk=catSpecKey(s.label);
+    const pin=!sk?'':sk==='power'?catPinBtnHtml('specpower',catHistNormOpt('power',s.values[vi])):catPinBtnHtml('spec:'+sk,String(s.values[vi]||'').trim());
     return '<div class=dragrow draggable="'+(total>1)+'" ondragstart="dragRowStart(event,{i:'+i+',vi:'+vi+'})" ondragover="dragRowOver(event)" ondragleave="dragRowLeave(event)" ondrop="specValueDrop(event,'+i+','+vi+')" ondragend="dragRowEnd(event)" style="display:flex;gap:3px;align-items:flex-start;margin-bottom:3px">'+handle+moves+cell+pin+rm+'</div>'}).join('');
   return '<div style="flex:1;min-width:0">'+lines+
     '<button type=button class="dspill" onclick="addCatSpecValue('+i+')">+ Add Value</button>'+
