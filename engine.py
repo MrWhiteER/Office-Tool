@@ -113,14 +113,29 @@ def template_path(brand, doc_type):
 # ----------------------------------------------------------------------------
 # Filename convention
 # ----------------------------------------------------------------------------
+_RICH_TAG = r"/?(?:b|i|u|s|strike|font|span|div|p|br|strong|em)\b"
+
+def clean_name(s):
+    """A client name as typed. The rich Company box used to hand over its HTML
+    ("Ali &amp; Sons") and take it back as text, so the "&" grew by one
+    "amp;" each time a document was opened. Real formatting tags are kept."""
+    s = re.sub(r"&(?:amp;)+", "&", str(s or ""))
+    s = re.sub(rf"&lt;({_RICH_TAG}[^<>]*?)&gt;", r"<\1>", s, flags=re.I)
+    if re.search(rf"<{_RICH_TAG}", s, re.I):
+        return re.sub(r"&(?!(?:lt|gt|nbsp);)", "&amp;", s).strip()
+    for a, b in (("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("\xa0", " ")):
+        s = s.replace(a, b)
+    return s.strip()
+
 def _slug(s):
     """Make a token safe for a filename: spaces->hyphens, strip separators.
     Strips HTML tags wholesale first (not just angle brackets) — QTN2's rich
     text fields can contain <b>/<i>/<font color=...> markup, and stripping
     only '<'/'>' would leave the tag *name* behind (e.g. "<b>Foo</b>" would
     otherwise slug to "bFoo-b", not "Foo")."""
-    s = (s or "").strip()
+    s = clean_name(s)
     s = re.sub(r"<[^>]*>", "", s)
+    s = clean_name(s)
     s = re.sub(r"[_/\\]+", "-", s)
     s = re.sub(r"\s+", "-", s)
     s = re.sub(r"[^A-Za-z0-9\-.]", "", s)
@@ -147,6 +162,11 @@ _FN_RE = re.compile(
     r"(?P<company>[^_]+)_(?P<project>[^_]+)_(?P<date>\d{4}-\d{2}-\d{2})\.(?P<ext>\w+)$"
 )
 
+def _label(token):
+    # Names with "&" used to be saved as "Ali-amp-Sons" (from "&amp;");
+    # they belong with today's "Ali--Sons".
+    return re.sub(r"-(?:amp)+-", "--", token).replace("-", " ")
+
 def parse_filename(fname):
     """Parse a filename into structured fields. Returns dict or None if it doesn't
     match either the branded (new) or legacy (pre-multi-brand) convention."""
@@ -155,8 +175,8 @@ def parse_filename(fname):
     if m and m.group("brand").upper() in BRANDS:
         d = m.groupdict()
         d["rev"] = int(d["rev"])
-        d["company_label"] = d["company"].replace("-", " ")
-        d["project_label"] = d["project"].replace("-", " ")
+        d["company_label"] = _label(d["company"])
+        d["project_label"] = _label(d["project"])
         d["type_label"] = TYPE_LABEL.get(d["type"].upper(), d["type"].upper())
         d["brand"] = d["brand"].upper()
         d["brand_label"] = BRANDS[d["brand"]]
@@ -166,8 +186,8 @@ def parse_filename(fname):
         return None
     d = m.groupdict()
     d["rev"] = int(d["rev"])
-    d["company_label"] = d["company"].replace("-", " ")
-    d["project_label"] = d["project"].replace("-", " ")
+    d["company_label"] = _label(d["company"])
+    d["project_label"] = _label(d["project"])
     d["type_label"] = TYPE_LABEL.get(d["type"].upper(), d["type"].upper())
     d["brand"] = None
     d["brand_label"] = None
@@ -198,11 +218,13 @@ def previous_for_company(folder, company, doc_type="QTN2", limit=3):
     xlsx-pipeline types (QTN/INV/DO) are keyed on their .xlsx (the canonical,
     editable file); HTML_DOC_TYPES (QTN2, ...) have no .xlsx twin, so their
     .pdf is canonical instead."""
-    target = _slug(company).lower()
+    # "Ali & Sons" is "Ali--Sons" in the file name and "Ali  Sons" as label
+    key = lambda s: re.sub(r"-+", "-", _slug(s).lower())
+    target = key(company)
     canonical_ext = "pdf" if doc_type.upper() in HTML_DOC_TYPES else "xlsx"
     recs = [r for r in index_folder(folder)
             if r["type"].upper() == doc_type.upper()
-            and _slug(r["company_label"]).lower() == target
+            and key(r["company_label"]) == target
             and r["ext"].lower() == canonical_ext]
     # de-duplicate by number+rev (xlsx/pdf pairs share the stem)
     seen, out = set(), []
@@ -248,9 +270,12 @@ def read_sidecar(doc_path):
     if there's no sidecar / it's unreadable."""
     try:
         with open(sidecar_path(doc_path), encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
     except (OSError, ValueError):
         return {}
+    if isinstance(data, dict) and isinstance(data.get("company"), str):
+        data["company"] = clean_name(data["company"])
+    return data
 
 def read_sidecar_items(doc_path):
     return read_sidecar(doc_path).get("items", [])

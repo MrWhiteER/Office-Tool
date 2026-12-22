@@ -943,7 +943,7 @@ def render_quotation_pdf(data, out_path, brand=None):
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
         "customer": {
-            "name": data.get("company", ""),
+            "name": _company_html(data),
             "attn": data.get("customer_attn", ""),
             "address": data.get("customer_address", ""),
         },
@@ -1011,7 +1011,7 @@ def render_invoice_pdf(data, out_path, brand=None):
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
         "bank": bank_info(brand),
-        "customer_name": data.get("company", ""),
+        "customer_name": _company_html(data),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "inv_number": data.get("number", ""),
         "qtn_number": data.get("qtn_number", ""),
@@ -1076,7 +1076,7 @@ def render_delivery_order_pdf(data, out_path, brand=None):
     context = {
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
-        "customer_name": data.get("company", ""),
+        "customer_name": _company_html(data),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "do_number": data.get("number", ""),
         "lpo_number": data.get("lpo_number", ""),
@@ -1140,7 +1140,7 @@ def render_proforma_invoice_pdf(data, out_path, brand=None):
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
         "bank": bank_info(brand),
-        "customer_name": data.get("company", ""),
+        "customer_name": _company_html(data),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "project": data.get("project", ""),
         "pi_number": data.get("number", ""),
@@ -1195,7 +1195,7 @@ def render_payment_receipt_pdf(data, out_path, brand=None):
     context = {
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
-        "customer_name": data.get("company", ""),
+        "customer_name": _company_html(data),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "project": data.get("project", ""),
         "receipt_number": data.get("number", ""),
@@ -1254,7 +1254,7 @@ def render_credit_note_pdf(data, out_path, brand=None):
     context = {
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
-        "customer_name": data.get("company", ""),
+        "customer_name": _company_html(data),
         "customer_lines": [ln for ln in (data.get("customer_block") or "").split("\n") if ln.strip()],
         "project": data.get("project", ""),
         "cn_number": data.get("number", ""),
@@ -2079,6 +2079,11 @@ def _shorten_voltage_codes(cols, code_example):
     return out, code_example
 
 
+def _company_html(data):
+    """The client name for a template (autoescape is off): a bare "&" is
+    escaped so a name like "X&REGAL" can't turn into a symbol."""
+    return re.sub(r"&(?!(?:[a-z]+|#\d+);)", "&amp;", engine.clean_name(data.get("company")))
+
 def render_datasheet_pdf(data, out_path, brand=None):
     """data keys: product_name, series, description, main_photo, lifestyle_photo,
     dimension_diagram (data-URI strings, any may be blank) each paired with
@@ -2431,7 +2436,7 @@ def render_expense_pdf(data, out_path, brand=None):
     context = {
         "brand_label": engine.BRANDS.get(brand, brand),
         "website": BRAND_WEBSITE.get(brand, ""),
-        "employee": data.get("company", ""),
+        "employee": _company_html(data),
         "category": data.get("category", ""),
         "report_number": data.get("number", ""),
         "date": _fmt_date(data.get("date", "")),
@@ -2484,7 +2489,7 @@ def item_list_meta(data):
     meta = [("Date", _fmt_date(data.get("date", "")))]
     if str(data.get("rev", "")).strip() not in ("",):
         meta.append(("Rev", str(data.get("rev")).strip()))
-    sup = _il_plain(data.get("company", ""))
+    sup = _il_plain(_company_html(data))
     if sup:
         meta.insert(0, ("To", sup.replace("\n", " ")))
     proj = _il_plain(data.get("project", ""))
@@ -2567,7 +2572,7 @@ def _render_purchase_order_pdf(data, out_path, brand=None):
         "company": company_info(brand),
         **brand_doc_style(brand, data.get("_ads_shade")),
         "supplier": {
-            "name": data.get("company", ""),
+            "name": _company_html(data),
             "attn": data.get("customer_attn", ""),
             "address": data.get("customer_address", ""),
         },

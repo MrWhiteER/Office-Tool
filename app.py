@@ -1287,6 +1287,9 @@ CLIENT_FIELDS = ("id", "name", "category", "attn", "address", "po_box", "city", 
                   "phone", "landline", "email", "website", "trn", "notes", "logo", "updated",
                   "credit_days")
 
+def _plain_if_html(s):
+    return price_match.plain_text(s) if re.search(r"</?[a-z]|&[a-z]+;", s, re.I) else s
+
 def _fill_client_defaults(clients):
     # older records (saved before category/landline/website/trn existed)
     # won't have those keys yet — fill them in so every caller can rely on
@@ -1295,6 +1298,10 @@ def _fill_client_defaults(clients):
     for c in clients:
         for f in CLIENT_FIELDS:
             c.setdefault(f, "")
+        # "+ Save current info as client" used to store the boxes' HTML
+        # ("Ali &amp; Sons", "<br>"); a client record is plain text.
+        for f in ("name", "attn", "address"):
+            c[f] = _plain_if_html(engine.clean_name(c[f]))
     return clients
 
 def _load_clients_cache_file():
@@ -1384,13 +1391,24 @@ DRAFTS_DIR = os.path.join(engine.DATA_BASE, "drafts")
 def _drafts_path(brand):
     return os.path.join(DRAFTS_DIR, f"{brand}.json")
 
+def _name_draft(d, company):
+    plain = _plain_if_html(company)
+    d["company"] = plain
+    d["label"] = f"{engine.TYPE_LABEL.get(d.get('doc_type'), d.get('doc_type'))} — {plain}"
+    if isinstance(d.get("data"), dict):
+        d["data"]["company"] = company
+
 def load_drafts(brand=None):
     brand = (brand or current_brand()).upper()
     path = _drafts_path(brand)
     if not os.path.exists(path):
         return []  # genuinely no drafts saved yet for this brand
     with open(path, encoding="utf-8") as f:
-        return json.load(f)
+        drafts = json.load(f)
+    for d in drafts:  # heal names saved as "Ali &amp;amp; Sons"
+        if "&" in str(d.get("company") or ""):
+            _name_draft(d, engine.clean_name(d["company"]))
+    return drafts
     # Deliberately NOT catching ValueError (corrupt JSON) here — a file that
     # exists but fails to parse is not the same thing as "no drafts", and
     # treating it that way silently is exactly what let one real draft get
@@ -4390,7 +4408,7 @@ def api_save_draft():
     data = _resolve_photo_refs(data, missing)
     if missing:
         return jsonify({"missing_photos": sorted(missing)})
-    company = (data.get("company") or "").strip()
+    company = engine.clean_name(data.get("company"))
     if not company:
         return jsonify({"error": "Enter the company name before saving a draft."}), 400
     # Locks a CAT draft to Sololuce's own bucket no matter which brand is
@@ -4401,16 +4419,14 @@ def api_save_draft():
     brand = "SOLOLUCE" if doc_type == "CAT" else current_brand()
     drafts = load_drafts(brand)
     did = (body.get("id") or "").strip()
-    label = f"{engine.TYPE_LABEL.get(doc_type, doc_type)} — {company}"
     record = {
         "id": did or f"d_{int(datetime.datetime.now().timestamp() * 1000)}",
         "doc_type": doc_type,
-        "label": label,
-        "company": company,
         "data": data,
         "owner": _draft_owner(),
         "updated": datetime.datetime.now().isoformat(timespec="seconds"),
     }
+    _name_draft(record, company)
     if did and did in _GRADUATED_DRAFT_IDS:
         # A late autosave for a draft that Generate already turned into a
         # real document; saving it would bring the finished draft back.
@@ -4632,9 +4648,9 @@ def api_clients_import():
             if r.get("type", "").upper() in engine.HTML_DOC_TYPES and r.get("ext") == "pdf":
                 sc = engine.read_sidecar(r["path"])
                 if sc.get("customer_attn") and key not in attn_by_company:
-                    attn_by_company[key] = sc["customer_attn"]
+                    attn_by_company[key] = _plain_if_html(engine.clean_name(sc["customer_attn"]))
                 if sc.get("customer_address") and key not in addr_by_company:
-                    addr_by_company[key] = sc["customer_address"]
+                    addr_by_company[key] = _plain_if_html(engine.clean_name(sc["customer_address"]))
             elif r.get("ext") == "xlsx":
                 xlsx_by_company.setdefault(key, []).append((r.get("date") or "", r["path"]))
 
@@ -4871,9 +4887,9 @@ def api_index():
             if r.get("type", "").upper() in engine.HTML_DOC_TYPES and (r.get("ext") == "pdf" or (r.get("type", "").upper() == "PO" and r.get("ext") == "xlsx")):
                 sc = engine.read_sidecar(r["path"])
                 if sc.get("customer_attn"):
-                    attns.add(sc["customer_attn"])
+                    attns.add(_plain_if_html(engine.clean_name(sc["customer_attn"])))
                 if sc.get("customer_address"):
-                    addresses.add(sc["customer_address"])
+                    addresses.add(_plain_if_html(engine.clean_name(sc["customer_address"])))
                 # Status (Draft/Sent/Approved/Revised/None) only exists for
                 # QTN2 — the legacy xlsx pipeline has no such concept at all.
                 if sc.get("status"):
@@ -5610,6 +5626,7 @@ def next_number():
 @app.post("/api/generate")
 def api_generate():
     data = request.json or {}
+    data["company"] = engine.clean_name(data.get("company"))
     dtype = data.get("doc_type", "QTN2").upper()
     # Sololuce Datasheets are always Sololuce's, full stop — never whichever
     # brand happens to be globally active when Generate is clicked (brand is
@@ -11400,7 +11417,7 @@ function attachAutocomplete(el,listGetter){
     box.querySelectorAll('.acitem').forEach(node=>{
       node.onmousedown=e=>e.preventDefault();
       node.onclick=()=>pick(items[+node.dataset.i])})}
-  function pick(v){el.textContent=v;el.dispatchEvent(new Event('input',{bubbles:true}));close()}
+  function pick(v){setBoxText(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));close()}
   el.addEventListener('input',()=>{
     const q=(el.textContent||'').trim().toLowerCase();
     if(!q){close();return}
@@ -19077,8 +19094,23 @@ async function loadCfg(){await fetch('/api/config').then(r=>r.json());
 let NN_SEQ=0;
 async function nextNumber(force){const seq=++NN_SEQ,t=isProforma()?'PI':TYPE;const r=await fetch('/api/next-number?type='+t).then(r=>r.json());if(seq!==NN_SEQ)return;const el=$('h-number');if(el&&(force||!el.value))el.value=String(r.next).padStart(4,'0')}
 
-function companyVal(){return isQtnLike()?richText($('company-rich')):$('company').value.trim()}
-function setCompanyVal(v){$('company').value=v;$('company-rich').textContent=v}
+// A client name is plain text ("Ali & Sons") unless it really has formatting
+// (bold, colour...), and only then HTML. The rich box used to give its HTML
+// ("Ali &amp; Sons") and take it back as text, so the "&" grew by one "amp;"
+// each time (Edy, 2026-12-22). cleanName also repairs names saved like that
+// (same rules as engine.clean_name).
+const RICH_TAG='\\/?(?:b|i|u|s|strike|font|span|div|p|br|strong|em)\\b';
+function cleanName(v){
+  v=String(v??'').replace(/&(?:amp;)+/g,'&').replace(new RegExp('&lt;('+RICH_TAG+'[^<>]*?)&gt;','gi'),'<$1>');
+  if(new RegExp('<'+RICH_TAG,'i').test(v))return v.replace(/&(?!(?:lt|gt|nbsp);)/g,'&amp;').trim();
+  return v.replace(/&nbsp;|\u00a0/g,' ').replace(/&lt;/g,'<').replace(/&gt;/g,'>').trim()}
+function plainName(v){v=cleanName(v);return new RegExp('<'+RICH_TAG,'i').test(v)?htmlToPlain(v).replace(/\s+/g,' '):v}
+function companyVal(){return isQtnLike()?cleanName(richText($('company-rich')).replace(/(?:<br>\s*)+$/i,'')):$('company').value.trim()}
+function setCompanyVal(v){
+  v=cleanName(v);$('company').value=plainName(v);
+  if(new RegExp('<'+RICH_TAG,'i').test(v))$('company-rich').innerHTML=v;else $('company-rich').textContent=v}
+// Plain text (a client record, a suggestion) into a rich box, lines kept.
+function setBoxText(el,v){el.innerHTML=escHtml(v||'').replace(/\n/g,'<br>')}
 // Company is the link between Build and the Clients database: typing or
 // picking a name that exactly matches a saved client (case-insensitive)
 // auto-fills Attn/Address from that record, same as the dedicated "Client…"
@@ -19089,12 +19121,12 @@ function setBuildAddressExtras(c){
   $('customer_city').value=c.city||'';
   setCountryValue('customer',c.country||'')}
 function fillFromClientIfBlank(name){
-  if(!name)return;
+  name=plainName(name);if(!name)return;
   const c=CLIENT_RECORDS.find(x=>x.name.trim().toLowerCase()===name.trim().toLowerCase());
   if(!c)return;
   const attnBox=$('customer_attn'),addrBox=$('customer_address');
-  if(attnBox&&!attnBox.textContent.trim()&&c.attn){attnBox.textContent=c.attn}
-  if(addrBox&&!addrBox.textContent.trim()&&c.address){addrBox.textContent=c.address}
+  if(attnBox&&!attnBox.textContent.trim()&&c.attn){setBoxText(attnBox,c.attn)}
+  if(addrBox&&!addrBox.textContent.trim()&&c.address){setBoxText(addrBox,c.address)}
   if(!$('customer_pobox').value.trim()&&!$('customer_city').value.trim()&&!$('customer-country').value)setBuildAddressExtras(c);
 }
 async function onCompany(){const co=companyVal();$('histslot').innerHTML='';
@@ -19102,9 +19134,9 @@ async function onCompany(){const co=companyVal();$('histslot').innerHTML='';
   if(TYPE==='INV')renderInvTerms();
   suggestPricesAll();
   if(!co)return;
-  const r=await fetch('/api/previous?type='+TYPE+'&company='+encodeURIComponent(co)).then(r=>r.json());
+  const r=await fetch('/api/previous?type='+TYPE+'&company='+encodeURIComponent(plainName(co))).then(r=>r.json());
   if(!r.previous||!r.previous.length)return;
-  $('histslot').innerHTML='<div class=hist><div class=hh><span class=glow></span><b>Last '+r.previous.length+' '+LABEL[TYPE].toLowerCase()+'(s) for '+co+'</b></div>'+
+  $('histslot').innerHTML='<div class=hist><div class=hh><span class=glow></span><b>Last '+r.previous.length+' '+LABEL[TYPE].toLowerCase()+'(s) for '+escHtml(plainName(co))+'</b></div>'+
     r.previous.map(p=>'<div class=hc><div class=top><span class=mono>'+p.type+' '+p.number+' · R'+p.rev+'</span><span class=muted>'+p.date+'</span></div>'+
       (p.items||[]).slice(0,6).map(it=>'<div class=hi><span>'+(it.description||'')+'</span></div>').join('')+'</div>').join('')+'</div>'}
 
@@ -19767,7 +19799,7 @@ function showGenDone(data){
   const t=(TYPE==='INV'&&typeof INV_KIND!=='undefined'&&LABEL[INV_KIND])?INV_KIND:TYPE;
   $('gendonetitle').textContent=(LABEL[t]||'Document')+' generated';
   const plain=v=>String(v||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/g,' ').replace(/\s+/g,' ').trim();
-  $('gendonesub').textContent=[data&&data.number?(TYPE==='CAT'?'Sheet ':'No. ')+plain(data.number):'',plain(data&&data.company),
+  $('gendonesub').textContent=[data&&data.number?(TYPE==='CAT'?'Sheet ':'No. ')+plain(data.number):'',plainName(data&&data.company),
     HTML_DOC_TYPES.includes(TYPE)?'saved as PDF':'saved as Excel + PDF'].filter(Boolean).join(' · ');
   const el=$('gendone');el.classList.remove('hide');
   requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('show')))}
@@ -20211,8 +20243,8 @@ function populateGenericDocForm(doc_type,data){
   renderItems();onCompany();
   items.forEach((it,i)=>{if(!it.photo)matchPhotoForItem(i);matchDatasheetsForItem(i)});
   if(isQtnLike(doc_type)){
-    $('customer_attn').innerHTML=data.customer_attn||'';
-    $('customer_address').innerHTML=data.customer_address_raw||'';
+    $('customer_attn').innerHTML=(data.customer_attn||'').replace(/&(?:amp;)+/g,'&amp;');
+    $('customer_address').innerHTML=(data.customer_address_raw||'').replace(/&(?:amp;)+/g,'&amp;');
     $('customer_pobox').value=data.customer_po_box||'';
     $('customer_city').value=data.customer_city||'';
     setCountryValue('customer',data.customer_country||'');
@@ -20226,8 +20258,8 @@ function populateGenericDocForm(doc_type,data){
     setWarranty(tui.warranty||'5');
   }else if(data.customer_address_raw!==undefined||data.customer_attn!==undefined){
     // saved with the separate boxes (Tax Invoices / DOs from 2026-12-18 on)
-    $('customer_attn').innerHTML=data.customer_attn||'';
-    $('customer_address').innerHTML=data.customer_address_raw||'';
+    $('customer_attn').innerHTML=(data.customer_attn||'').replace(/&(?:amp;)+/g,'&amp;');
+    $('customer_address').innerHTML=(data.customer_address_raw||'').replace(/&(?:amp;)+/g,'&amp;');
     $('customer_pobox').value=data.customer_po_box||'';
     $('customer_city').value=data.customer_city||'';
     setCountryValue('customer',data.customer_country||'');
@@ -20277,7 +20309,7 @@ function restoreActiveTabIntoForm(keepStrip){
   FROM_QTN=null;
   if(tab.data){
     restoreDocData(TYPE,tab.data);
-    $('title').textContent=(tab.editingDraft?'Draft: ':'')+LABEL[TYPE]+(tab.data.company?' — '+tab.data.company:'');
+    $('title').textContent=(tab.editingDraft?'Draft: ':'')+LABEL[TYPE]+(tab.data.company?' — '+plainName(tab.data.company):'');
   }else resetGenericDocForm(TYPE);
   setFromQtn((tab.data&&tab.data.from_qtn)||null);
   if(!keepStrip)renderDocTabs();
@@ -20377,7 +20409,7 @@ function renderDocTabs(){
   if(!VISIBLE_TYPES.includes(TYPE)){el.innerHTML='';return}
   const tabs=DOC_TABS[TYPE],active=ACTIVE_TAB[TYPE];
   el.innerHTML=tabs.map((tab,i)=>{
-    const title=escHtml((tab.data&&(tab.data.company||tab.data.product_name))||'New '+LABEL[TYPE]);
+    const title=escHtml((tab.data&&(plainName(tab.data.company)||tab.data.product_name))||'New '+LABEL[TYPE]);
     return '<div class="dragrow doctab'+(i===active?' on':'')+(i===JUST_OPENED_TAB_I?' entering':'')+'" data-i="'+i+'" draggable="true" '+
       'ondragstart="dragRowStart(event,{kind:\'doctab\',i:'+i+'})" ondragover="dragColOver(event)" ondragleave="dragColLeave(event)" ondrop="docTabDrop(event,'+i+')" ondragend="dragRowEnd(event)" '+
       'onclick="switchDocTab(\''+TYPE+'\','+i+')" title="'+title+'">'+
@@ -21047,7 +21079,9 @@ function fillDatalist(id,vals){$(id).innerHTML=(vals||[]).map(v=>'<option value=
 // a brand-new client hasn't appeared in a document yet, and old documents
 // may reference companies that were never turned into a Clients-tab record.
 function allCompanyNames(){
-  const set=new Set(CLIENTS);
+  // Names read from file names have lost their "&": the real one wins.
+  const key=n=>n.toLowerCase().replace(/[^a-z0-9]/g,''),known=new Set(CLIENT_RECORDS.map(c=>key(c.name||'')));
+  const set=new Set(CLIENTS.filter(n=>!known.has(key(n))));
   CLIENT_RECORDS.forEach(c=>{if(c.name)set.add(c.name)});
   return [...set].sort((a,b)=>a.localeCompare(b))}
 function allAttns(){
@@ -21210,7 +21244,7 @@ async function actuallyDeleteClient(id){
 function useClientInBuild(id){
   const c=CLIENT_RECORDS.find(x=>x.id===id);if(!c)return;
   view(DOC_VIEWS.QTN2);setType('QTN2');
-  setCompanyVal(c.name);$('customer_attn').textContent=c.attn||'';$('customer_address').textContent=c.address||'';
+  setCompanyVal(c.name);setBoxText($('customer_attn'),c.attn);setBoxText($('customer_address'),c.address);
   setBuildAddressExtras(c);
   schedulePreview();toast('Loaded '+c.name+' into the Quotation form')}
 function exportClient(id){window.location.href='/api/clients-export?id='+encodeURIComponent(id)}
@@ -22747,10 +22781,10 @@ function renderClientPicker(){
 function applyClientPick(id){
   const c=CLIENT_RECORDS.find(x=>x.id===id);if(!c)return;
   setCompanyVal(c.name);
-  $('customer_attn').textContent=c.attn||'';$('customer_address').textContent=c.address||'';setBuildAddressExtras(c);
+  setBoxText($('customer_attn'),c.attn);setBoxText($('customer_address'),c.address);setBuildAddressExtras(c);
   onCompany();schedulePreview();closeClientPicker();toast('Loaded '+c.name)}
 async function saveCurrentAsClient(){
-  const name=companyVal().replace(/<[^>]*>/g,'').trim();
+  const name=plainName(companyVal());
   if(!name){alert('Type a company name first.');return}
   const existing=CLIENT_RECORDS.find(c=>c.name.toLowerCase()===name.toLowerCase());
   // Only overwrite attn/address (the fields Build actually edits) — every
@@ -22760,8 +22794,8 @@ async function saveCurrentAsClient(){
   // or the "Import from documents" backfill).
   const body={id:existing?existing.id:'',name,
     category:existing?existing.category:'',
-    attn:richText($('customer_attn')),
-    address:richText($('customer_address')),
+    attn:richPlainLines($('customer_attn')),
+    address:richPlainLines($('customer_address')),
     po_box:$('customer_pobox').value.trim(),
     city:$('customer_city').value.trim(),
     country:$('customer-country').value,

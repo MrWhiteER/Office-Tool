@@ -3409,3 +3409,19 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   - `closeDocTab` changes the form at once; only the strip waits for the
     animation. Edit from All Docs keeps the open Build tab and restores it.
   - `_drafts_locked` serialises draft writes on the server.
+
+## "&" in a client name grew into "&amp;amp;" (2026-12-22)
+
+- "Ali & Sons" became "Ali &amp; Sons", then "&amp;amp;", one step per tab
+  switch or reopen: the rich Company box gave its HTML and took it back as
+  text. This, not the draft mix-up above, is what Suraj saw.
+- A client name is now plain text everywhere, HTML only when it really has
+  formatting. Read and write it with `companyVal`/`setCompanyVal`, show it with
+  `plainName()`; never put a rich box's `innerHTML` back through `textContent`.
+  `cleanName` (JS) and `engine.clean_name` follow the same rules and also
+  repair names already saved wrong: drafts (`load_drafts`), sidecars
+  (`read_sidecar`) and client records (`_fill_client_defaults`) heal on read.
+- Client records keep Attn/Address as plain text (`richPlainLines` out,
+  `setBoxText` in).
+- File names used to say "Ali-amp-Sons"; new ones say "Ali--Sons". Old files are
+  not renamed, `_label` groups both under one client in All Docs.
