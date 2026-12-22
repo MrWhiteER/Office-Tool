@@ -215,6 +215,8 @@ def save_readonly_config(account_id, access_key_id, secret_access_key, bucket):
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
+_CLIENT_LOCK = threading.Lock()
+
 def _client(require_write=False, allow_bundled_write=False):
     import boto3
     c = _cfg_block(require_write=require_write, allow_bundled_write=allow_bundled_write)
@@ -224,13 +226,14 @@ def _client(require_write=False, allow_bundled_write=False):
             else "Shared photo storage isn't set up yet — ask your admin."
         )
     endpoint = "https://{}.r2.cloudflarestorage.com".format(c["account_id"])
-    return boto3.client(
-        "s3",
-        endpoint_url=endpoint,
-        aws_access_key_id=c["access_key_id"],
-        aws_secret_access_key=c["secret_access_key"],
-        region_name="auto",
-    )
+    with _CLIENT_LOCK:   # boto3.client() itself isn't thread-safe (parallel uploads)
+        return boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=c["access_key_id"],
+            aws_secret_access_key=c["secret_access_key"],
+            region_name="auto",
+        )
 
 
 def _bucket(require_write=False, allow_bundled_write=False):

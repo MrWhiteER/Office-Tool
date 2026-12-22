@@ -3368,3 +3368,7 @@ loading. Zoom, Single/Double and Fit still render directly.
 - Drafts too: `clean_saved_datasheet_drafts()` runs at every start and cleans
   the saved datasheet drafts, except one saved in the last 10 minutes (likely
   open in a window; the form cleans it when it's opened). "±N/A °C" is "N/A".
+- Faster bulk update (Edy, 2026-12-22: "everything to be more fast"):
+  `rerender_all_datasheets` uploads 4 datasheets at once beside the PDF work
+  instead of one after the other. Files waiting for their upload are marked
+  busy so the sync leaves them alone; `_client()` is locked for threads.

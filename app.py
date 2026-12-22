@@ -4,7 +4,7 @@ Run:  python app.py   then open the browser link it prints.
 Because it runs on your own PC it can read your documents folder and save
 Excel + PDF files there. The on-screen preview is the generated PDF.
 """
-import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, colorsys, random, threading, queue, time, subprocess
+import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, colorsys, random, threading, queue, time, subprocess, concurrent.futures
 from flask import Flask, request, jsonify, send_file, Response, session
 from openpyxl import load_workbook
 import engine
@@ -27392,7 +27392,15 @@ CAT_LAYOUT_VERSION = 21  # 21: no space before units; 2: Finish Options/Options 
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
+CAT_UPLOAD_THREADS = 4
+
 def rerender_all_datasheets(backup=True):
+    """Every PDF is updated on this PC first; the uploads run beside that,
+    several at once, so a slow connection doesn't hold up the PDFs (Edy,
+    2026-12-22: one at a time took ~27s each, ~4s of it the PDF). Returns
+    when the uploads are done too; failed ones go to the retry queue."""
+    pool = concurrent.futures.ThreadPoolExecutor(CAT_UPLOAD_THREADS)
+    uploads = {}
     folder = folder_for("CAT", brand="SOLOLUCE")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_dir = os.path.join(engine.DATA_BASE, "_datasheet_backups", stamp)
@@ -27422,12 +27430,18 @@ def rerender_all_datasheets(backup=True):
                 if "_pdf_sha1" in data:   # the PDF changed on purpose: refresh its fingerprint
                     engine.save_sidecar(pdf_path, dict(data, _pdf_sha1=engine.file_sha1(pdf_path)))
                 engine.save_markdown(pdf_path, "CAT", data, brand="SOLOLUCE", badge_library=badge_library)
-                if not _backup_doc_to_cloud(pdf_path, None, "SOLOLUCE", "CAT", ""):
-                    _queue_pending_cloud_upload(pdf_path, None, "SOLOLUCE", "CAT", "")
+                # waiting for its upload: the 30s sync must not put the old cloud copy back
+                photo_store.mark_local_busy(pdf_path)
+                photo_store.mark_local_busy(engine.sidecar_path(pdf_path))
+                uploads[pool.submit(_backup_doc_to_cloud, pdf_path, None, "SOLOLUCE", "CAT", "")] = pdf_path
                 done.append(name)
             except Exception as e:
                 traceback.print_exc()
                 failed.append({"file": name, "error": str(e)})
+    for up in concurrent.futures.as_completed(uploads):
+        if up.exception() or not up.result():
+            _queue_pending_cloud_upload(uploads[up], None, "SOLOLUCE", "CAT", "")
+    pool.shutdown()
     return {"done": done, "failed": failed, "backup_dir": backup_dir if (backup and done) else ""}
 
 def clean_saved_datasheet_drafts(quiet_minutes=10):
