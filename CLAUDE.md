@@ -8,6 +8,15 @@ Electricals. Two generation pipelines coexist: Tax Invoice/Delivery Order
 the current-standard Quotation (code `QTN2`) is a pixel-fidelity HTML design
 rendered straight to PDF — see "Pixel-fidelity HTML document pipeline" below.
 
+## Messages to Edy (rule, 2026-12-22)
+
+Whenever you ask Edy to do something, offer something or ask their opinion,
+write it in **bold** with a colour by theme. Chat has no text colours, so use
+a coloured dot: 🟠 something to do, 🔵 an offer ("would you like..."),
+🟣 an opinion or choice. Not for ordinary status text. Keep messages short
+and easy to understand: everyday words, no technical terms. Edy must always see
+when work is going on: keep the live progress checklist current from start to end.
+
 ## Skills for UI work
 
 `.claude/skills/` holds a subset of Edy's shared skills (copied from
