@@ -984,9 +984,15 @@ def load_cfg():
     if "Lamp" not in c["cat_spec_labels"]:
         c["cat_spec_labels"].append("Lamp")
     c["cat_spec_values"].setdefault("mountingtype", ["Surface Mounted", "Recessed", "Suspended", "Wall Mounted", "Track Mounted", "Pole Mounted", "Ground Recessed", "Pendant"])
-    c["cat_spec_values"].setdefault("ambienttemperature", ["± 5 °C", "± 10 °C", "± 20 °C", "± 25 °C"])
-    c["cat_spec_values"].setdefault("luminareefficacy", ["100 lm/W", "110 lm/W", "120 lm/W", "130 lm/W", "150 lm/W"])
-    c["cat_spec_values"].setdefault("lifespan", ["30,000 Hrs", "50,000 Hrs", "70,000 Hrs"])
+    c["cat_spec_values"].setdefault("ambienttemperature", ["±5°C", "±10°C", "±20°C", "±25°C"])
+    c["cat_spec_values"].setdefault("luminareefficacy", ["100lm/W", "110lm/W", "120lm/W", "130lm/W", "150lm/W"])
+    c["cat_spec_values"].setdefault("lifespan", ["30,000Hrs", "50,000Hrs", "70,000Hrs"])
+    # Values saved while units still had a space before them ("12 °").
+    for k, kind in (("cat_beamangle_options", "beamangle"), ("cat_cutout_options", "cutout"), ("cat_size_index", "size")):
+        c[k] = html_engine.tidy_unit_list(kind, c[k])
+    for store in (c["cat_spec_values"], c.get("cat_pinned") or {}):
+        for k in store:
+            store[k] = html_engine.tidy_unit_list(k, store[k])
     # Standard Finish Color palette — seeded from the real catalogue's own
     # AGATA options (Finish Color Options: Black/White/Mustard Yellow/Mint
     # Blue/Rose) plus "Grey". Only Black/White/Grey show directly on the DSB
@@ -2422,10 +2428,10 @@ def api_cat_family_history():
         hist = sidecar.get("input_history")
         members.append({
             "input_history": hist if isinstance(hist, dict) else {},
-            "ordering_columns": html_engine.tidy_power_columns(
+            "ordering_columns": html_engine.tidy_unit_columns(
                 [{"label": c.get("label", ""), "values": c.get("values") or []}
                  for c in (sidecar.get("ordering_columns") or []) if isinstance(c, dict)]),
-            "specs": html_engine.tidy_power_specs(
+            "specs": html_engine.tidy_unit_specs(
                 [{"label": s.get("label", ""), "value": s.get("value", "")}
                  for s in (sidecar.get("specs") or []) if isinstance(s, dict)]),
         })
@@ -4133,7 +4139,7 @@ def generated_product_options(pdf_path):
     """The crafting table for one app-made datasheet: everything the
     Product Builder needs, straight from the sidecar (no PDF parsing)."""
     data = engine.read_sidecar(pdf_path)
-    cols = html_engine.tidy_power_columns(html_engine.apply_spec_rules(
+    cols = html_engine.tidy_unit_columns(html_engine.apply_spec_rules(
         [{"label": (c.get("label") or "").strip(),
           "values": [str(v or "") for v in (c.get("values") or [])]}
          for c in (data.get("ordering_columns") or []) if (c.get("label") or "").strip()],
@@ -4144,7 +4150,7 @@ def generated_product_options(pdf_path):
         "series": (data.get("series") or "").strip(),
         "description": (data.get("description") or "").strip(),
         "specs": [{"label": (s.get("label") or "").strip(), "value": str(s.get("value") or "").strip()}
-                  for s in (data.get("specs") or []) if (s.get("label") or "").strip() and str(s.get("value") or "").strip()
+                  for s in html_engine.tidy_unit_specs(data.get("specs")) if (s.get("label") or "").strip() and str(s.get("value") or "").strip()
                   and not html_engine.is_na(s.get("value"))],
         "columns": cols,
         "ordering_code_example": data.get("ordering_code_example", ""),
@@ -5650,7 +5656,7 @@ def api_generate():
             # docstring on why a saved draft must never freeze a stale copy
             # of a setting that's meant to keep tracking whatever's current.
             if dtype == "CAT":
-                data = html_engine.fix_typos(data)   # "Acsessories" -> "Accessories" in the saved data too
+                data = html_engine.clean_datasheet(data)   # typos and "12 °" fixed in the saved data too
             render_data = data
             if dtype == "CAT":
                 render_data = dict(data)
@@ -14040,9 +14046,9 @@ const CAT_SPEC_HIST_SEEDS={
   diffuser:['Polycarbonate','Tempered Glass','Acrylic','Aluminium','PMMA Opal'],
   lamp:['GU10','MR16','GU5.3','AR111','E27','E14','G9'],
   mountingtype:['Surface Mounted','Recessed','Suspended','Wall Mounted','Track Mounted','Pole Mounted','Ground Recessed','Pendant'],
-  ambienttemperature:['± 5 °C','± 10 °C','± 20 °C','± 25 °C'],
-  luminareefficacy:['100 lm/W','110 lm/W','120 lm/W','130 lm/W','150 lm/W'],
-  lifespan:['30,000 Hrs','50,000 Hrs','70,000 Hrs'],
+  ambienttemperature:['±5°C','±10°C','±20°C','±25°C'],
+  luminareefficacy:['100lm/W','110lm/W','120lm/W','130lm/W','150lm/W'],
+  lifespan:['30,000Hrs','50,000Hrs','70,000Hrs'],
 };
 const CAT_HIST_KINDS=['cct','controls','voltage','power','beamangle','modelno','options','cutout','size'];
 // Normalizes a preset/option string the same way that column's own cell
@@ -14645,19 +14651,23 @@ const CAT_SPEC_SUFFIX={power:'W',lifespan:'Hrs',luminareefficacy:'lm/W'};
 // No space before the W of a wattage (Edy, 2026-12-14): "2*9 W" -> "2*9W",
 // matching the seeded "9W" presets. Mirrors html_engine.tidy_watt.
 function catTidyWatt(v){return String(v||'').replace(/(\d)[\s\u00a0]+W(?![a-z])/gi,'$1W')}
+// Same for every unit the software adds itself (Edy, 2026-12-22): 12°, 2700K,
+// 49*49mm, 500lm, 100lm/W, 50,000Hrs, ±45°C. Mirrors html_engine.tidy_units.
+function catTidyUnits(v){
+  return catTidyWatt(v).replace(/(\d)[ \t\u00a0]+(°|(?:K|mm|lm\/W|lm|Hrs)(?![a-z]))/gi,'$1$2')
+    .replace(/°[ \t\u00a0]+C(?![a-z])/g,'°C').replace(/°C(?:[ \t\u00a0]*°C)+/g,'°C').replace(/±[ \t\u00a0]+/g,'±')}
+const CAT_UNIT_KEYS=['power','wattage','cct','beamangle','cutout','lumen','lifespan','luminareefficacy','ambienttemperature'];
+function catTidyFor(label,v){
+  const k=normSpecLabel(label);
+  return CAT_UNIT_KEYS.includes(k)||k.startsWith('size')?catTidyUnits(v):v}
 function appendCatSpecSuffix(v,suffix){
   v=(v||'').trim();
   if(!v)return '';
   if(suffix==='W')return catTidyWatt(v.replace(/[\s\u00a0]*W$/i,'').trim()+'W');
   const re=new RegExp('\\s*'+suffix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','i');
-  // Non-breaking space between the number and its unit — a regular space
-  // there lets the number and unit land on separate lines in the Ordering
-  // Table's narrow columns (e.g. "100*50" then an orphaned "mm" below it);
-  //   keeps them glued together while still allowing the cell to wrap
-  // normally anywhere else if the content is genuinely too long to fit.
-  return v.replace(re,'').trim()+' '+suffix}
+  return catTidyUnits(v.replace(re,'').trim()+suffix)}
 function stripAmbientTemp(v){const m=(v||'').match(/^±\s*(.*?)\s*°\s*C\s*$/);return m?m[1]:(v||'')}
-function formatAmbientTemp(core){core=(core||'').trim();return core?('± '+core+' °C'):''}
+function formatAmbientTemp(core){core=(core||'').trim();return core?catTidyUnits('±'+core+'°C'):''}
 function stripIpRatingValue(v){const m=(v||'').match(/^IP\s*(.*)$/i);return m?m[1]:(v||'')}
 function formatIpRatingValue(core){core=(core||'').trim();return core?('IP'+core):''}
 // Every Technical Spec label remembers whatever values were typed for it —
@@ -16728,7 +16738,7 @@ function recomputeCatSpecialOrdColumns(){
       lum.values=pow.values.map(v=>{
         const p=parseCatPowerWatts(v);
         if(p==null)return '';
-        return effs.map(eff=>Math.round(p*eff)+' lm').join('\n')})}
+        return effs.map(eff=>Math.round(p*eff)+'lm').join('\n')})}
     else lum.values=['']}}
 // Size gets a short "D{n}" index (D for Dimension) instead of the raw
 // dimensions in the code — same two-line "shortcode\nfull spec" storage as
@@ -16907,7 +16917,7 @@ function catOrdCctCellHtml(ci,vi,val,canRemove,total){
       '<textarea rows=1 style="width:110px;font-size:11px;resize:vertical;box-sizing:border-box" placeholder="e.g. 3450K" oninput="onCatOrdValueInput('+ci+','+vi+',this.value)" onblur="onCatOrdCctCustomBlur('+ci+','+vi+',this)">'+escHtml(full)+'</textarea>',
       canRemove);
   const opts='<option value="">— Select —</option>'+
-    HV.map(o=>'<option value="'+o+' K"'+(digits===o?' selected':'')+'>'+o+' K</option>').join('')+
+    HV.map(o=>'<option value="'+o+'K"'+(digits===o?' selected':'')+'>'+o+'K</option>').join('')+
     '<option value="__empty__">Empty</option>'+
     '<option value="__custom__">Custom…</option>';
   return catOrdValueRowWrap(ci,vi,total,
@@ -17558,7 +17568,7 @@ function onCatOrdCutOutCustomBlur(ci,vi,el){
 // by hand from that same dropdown.
 const CAT_STANDARD_FILL_DEFS={
   cct:{label:'CCT',match:c=>isCatOrdCctColumn(c.label),options:()=>CAT_ORD_CCT_OPTIONS,
-    toValue:o=>cctShortCode(o+' K')+'\n'+o+' K'},
+    toValue:o=>cctShortCode(o)+'\n'+o+'K'},
   controls:{label:'Controls',match:c=>isCatOrdControlsColumn(c.label),options:()=>CAT_ORD_CONTROLS_OPTIONS,
     toValue:o=>controlsShortCode(o)+'\n'+o},
   voltage:{label:'Input Voltage',match:c=>isCatOrdVoltageColumn(c.label),options:()=>CAT_ORD_VOLTAGE_OPTIONS,
@@ -20047,15 +20057,20 @@ function populateCatForm(data){
   $('cat-ordcode').value=data.ordering_code_example||'';
   CAT_BADGES=(data.badges&&data.badges.length)?data.badges:CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
   CAT_SPECS=(data.specs&&data.specs.length)
-    ?data.specs.map(s=>({label:s.label,values:(s.value||'').split('\n').map(v=>['power','wattage'].includes(normSpecLabel(s.label))?catTidyWatt(v):v)}))
+    ?data.specs.map(s=>({label:s.label,values:(s.value||'').split('\n').map(v=>catTidyFor(s.label,v))}))
     :CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
   CAT_FINISH=data.finish_colors||[];
   CAT_INPUT_HISTORY=(data.input_history&&typeof data.input_history==='object')?JSON.parse(JSON.stringify(data.input_history)):{};
+  Object.keys(CAT_INPUT_HISTORY).forEach(k=>{const a=CAT_INPUT_HISTORY[k];
+    if(Array.isArray(a))CAT_INPUT_HISTORY[k]=[...new Set(a.map(v=>catTidyFor(k.replace(/^spec:/,''),v)))]});
   CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=!!data.ordering_align_rows;
   CAT_MODELNO_OK=new Set();loadCatModelNoUsed();
   CAT_ORD_PARKED=(data.ordering_parked&&typeof data.ordering_parked==='object')?JSON.parse(JSON.stringify(data.ordering_parked)):{};
+  Object.entries(CAT_ORD_PARKED).forEach(([k,p])=>{
+    const tidy=a=>a.map(v=>catTidyFor((p&&p.label)||k.replace(/^na:/,'').replace(/Spec$/,''),v));
+    if(Array.isArray(p))CAT_ORD_PARKED[k]=tidy(p);else if(p&&Array.isArray(p.values))p.values=tidy(p.values)});
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
-    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?(isCatOrdPowerColumn(c.label)?c.values.map(catTidyWatt):c.values):[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
+    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   CAT_IMG={
     // placeholder: data.X_placeholder??true — a saved draft from before this
@@ -20801,12 +20816,12 @@ function gpbChosen(st){
 // Edy's line-item format (2026-12-04), same for every document type:
 //   AQUA 5W BLACK
 //   2700K | 38° | IP65 | 220-240V | Non-Dimmable
-//   **SIZE: 90*70 mm | CUTOUT: 85**
+//   **SIZE: 90*70mm | CUTOUT: 85**
 //   **BRAND: SOLOLUCE**
 //   **CODE:SLAQU-5W-D1-27-38-24-ND-BK**
 // Lines come back as [{t, b}] (b = bold); pbLinesText/pbLinesHtml turn them
 // into the textarea text or the Quotation/PO richbox HTML.
-function pbDim(s){return String(s||'').replace(/[Øø⌀]/g,'').replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1*').replace(/\s*mm\b/ig,' mm').replace(/\s+/g,' ').trim()}
+function pbDim(s){return String(s||'').replace(/[Øø⌀]/g,'').replace(/(\d)\s*[×xX*]\s*(?=\d)/g,'$1*').replace(/\s*mm\b/ig,'mm').replace(/\s+/g,' ').trim()}
 function pbFormatLines(f){
   const lines=[];
   const l1=[f.name,f.power,f.finish].filter(x=>(x||'').trim()).join(' ');
@@ -27372,7 +27387,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 20  # 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 21  # 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
@@ -27392,7 +27407,7 @@ def rerender_all_datasheets(backup=True):
             data = engine.read_sidecar(pdf_path)
             if not data:
                 continue  # no saved payload to rebuild from — left untouched
-            fixed = html_engine.fix_typos(data)
+            fixed = html_engine.clean_datasheet(data)
             if fixed != data:   # e.g. "Optional Acsessories": fix the saved form data too, so Edit shows it right
                 data = fixed
                 engine.save_sidecar(pdf_path, data)

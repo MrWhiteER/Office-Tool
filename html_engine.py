@@ -1815,6 +1815,37 @@ def tidy_watt(v):
     return _WATT_SPACE_RE.sub(lambda m: m.group(1) + "W", str(v or ""))
 
 
+_UNIT_SPACE_RE = re.compile(r"(\d)[ \t\u00a0]+(°|(?:K|mm|lm/W|lm|Hrs)(?![a-z]))", re.I)
+
+
+def tidy_units(v):
+    """No space before any unit the software adds (Edy, 2026-12-22): "12°",
+    "2700K", "49*49mm", "500lm", "100lm/W", "50,000Hrs", "\u00b145°C".
+    Mirrors app.py's catTidyUnits."""
+    v = _UNIT_SPACE_RE.sub(r"\1\2", tidy_watt(v))
+    v = re.sub(r"°[ \t\u00a0]+C(?![a-z])", "°C", v)
+    v = re.sub(r"°C(?:[ \t\u00a0]*°C)+", "°C", v)   # typed "55°C", and the app added its own
+    return re.sub(r"\u00b1[ \t\u00a0]+", "\u00b1", v)
+
+
+_UNIT_KEYS = {"power", "wattage", "cct", "beamangle", "cutout", "lumen",
+              "lifespan", "luminareefficacy", "ambienttemperature"}
+
+
+def has_unit(label):
+    """Columns and specs whose unit the software adds. "spec:..." is how pins
+    and input history name a Technical Specification."""
+    k = _norm_spec_label(re.sub(r"^spec:", "", str(label or "")))
+    return k in _UNIT_KEYS or k.startswith("size")
+
+
+def tidy_unit_list(label, values):
+    """A dropdown's saved values, tidied, without the repeats that leaves."""
+    if not has_unit(label) or not isinstance(values, list):
+        return values
+    return list(dict.fromkeys(tidy_units(v) for v in values))
+
+
 def is_lamp_label(label):
     """Lamp / Lamp Holder / Lamp Base / Bulb: the word that replaces Power."""
     return re.match(r"(lamp|bulb)", _norm_spec_label(label)) is not None
@@ -1902,17 +1933,17 @@ def drop_empty_layout(ord_cols):
             or any(str(v or "").strip() for v in c.get("values") or [])]
 
 
-def tidy_power_columns(ord_cols):
-    """Ordering Table columns with the Power column's wattages tidied."""
-    return [dict(c, values=[tidy_watt(v) for v in (c.get("values") or [])])
-            if _norm_spec_label(c.get("label", "")) == "power" else c
+def tidy_unit_columns(ord_cols):
+    """Ordering Table columns with their units tidied (row count unchanged)."""
+    return [dict(c, values=[tidy_units(v) for v in (c.get("values") or [])])
+            if has_unit(c.get("label", "")) else c
             for c in ord_cols or []]
 
 
-def tidy_power_specs(specs):
-    """Technical Specifications with the Power/Wattage line tidied."""
-    return [dict(s, value=tidy_watt(s.get("value", "")))
-            if _norm_spec_label(s.get("label", "")) in ("power", "wattage") else s
+def tidy_unit_specs(specs):
+    """Technical Specifications with their units tidied."""
+    return [dict(s, value=tidy_units(s.get("value", "")))
+            if has_unit(s.get("label", "")) else s
             for s in specs or []]
 
 
@@ -1947,6 +1978,16 @@ def fix_typos(obj):
     if isinstance(obj, list):
         return [fix_typos(v) for v in obj]
     return fix_typos_text(obj)
+
+
+def clean_datasheet(data):
+    """A datasheet's form data as it should be saved and printed: known typos
+    fixed, no space before units."""
+    data = fix_typos(data)
+    for key, tidy in (("specs", tidy_unit_specs), ("ordering_columns", tidy_unit_columns)):
+        if data.get(key):
+            data = dict(data, **{key: tidy(data[key])})
+    return data
 
 
 _MULTI_POWER_RE = re.compile(r"^([\d.]+)\s*[x\u00d7*]\s*([\d.]+)\s*([a-z]*)$", re.I)
@@ -2059,7 +2100,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # preview used to pass the open profile, so on Artemis it printed the
     # Artemis logo (Generate already forced SOLOLUCE).
     brand = "SOLOLUCE"
-    data = fix_typos(data)
+    data = clean_datasheet(data)
 
     # cat_ordering_default_widths (the saved "standard" column widths, see
     # load_cfg()'s own comment on that config key) is a GLOBAL app setting,
@@ -2069,7 +2110,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
     # sidecar JSON (which would freeze a stale copy of a setting that's
     # meant to keep reflecting whatever the CURRENT standard is).
     ord_cols, ord_code = _shorten_voltage_codes(
-        tidy_power_columns(apply_spec_rules(drop_empty_layout(data.get("ordering_columns")), data.get("specs"))),
+        apply_spec_rules(drop_empty_layout(data.get("ordering_columns")), data.get("specs")),
         data.get("ordering_code_example", ""))
     ordering_table = build_ordering_table(
         ord_cols,
@@ -2089,7 +2130,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
                 if _norm_spec_label(s.get("label", "")) == "luminareefficacy" or is_lamp_label(s.get("label"))
                 else ("N/A" if is_na(s.get("value")) else s.get("value", "")),
             "na": is_na(s.get("value")),
-        } for s in spec_power_totals(tidy_power_specs(data.get("specs") or []), ord_cols)],
+        } for s in spec_power_totals(data.get("specs") or [], ord_cols)],
         "note": _bold_by_request(data.get("note", "")),
         "finish_colors": [dict({"hex": c.get("hex", "#ffffff"), "label": c.get("label", "")},
                                **_finish_label_layout(c.get("label", "")))

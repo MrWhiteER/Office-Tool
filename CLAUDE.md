@@ -3351,3 +3351,17 @@ loading. Zoom, Single/Double and Fit still render directly.
   the details line; a blank row does not inherit the row above.
 - Datasheets without the column render the same, so no `CAT_LAYOUT_VERSION`
   bump.
+
+## No space before a unit the software adds (2026-12-22, layout v21)
+
+- Edy: a typed beam angle printed "12 °" next to the preset "38°", and the
+  same happened everywhere the app adds a symbol. Units now touch the number:
+  12°, 2700K, 49*49mm, 500lm, 100lm/W, 50,000Hrs, ±45°C, 9W.
+- `catTidyUnits` / `html_engine.tidy_units`, only on columns and specs whose
+  unit the app adds (`CAT_UNIT_KEYS` / `_UNIT_KEYS`, plus Size); free text
+  such as Driver, Options or the description is left alone. Applied when
+  typing, when a datasheet is opened, on Generate, at render, in the bulk
+  re-render (saved data too, `clean_datasheet`), to the saved dropdown lists
+  and pins (`load_cfg`), family history and the Product Builder.
+- Line items follow it: `pbDim` writes "SIZE: 90*70mm" (was "90*70 mm").
+- "55°C °C" (unit typed and added again) prints once.
