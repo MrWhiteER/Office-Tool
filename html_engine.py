@@ -480,6 +480,26 @@ def _badge_image_data_uri(filename):
     ext = os.path.splitext(filename)[1].lstrip(".").lower() or "png"
     return f"data:image/{ext};base64,{b64}"
 
+BADGES_PER_ROW = 10  # Edy: never more than 10 badges in one line
+
+def _badge_aspect(src):
+    """Width / height of a badge image (the DIP Switch one is a wide
+    rectangle, not a square). 1 when the image can't be read."""
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))) as im:
+            return round(im.width / im.height, 4)
+    except Exception:
+        return 1.0
+
+def badge_layout(badges, gap=8, max_height=34):
+    """Rows of at most BADGES_PER_ROW badges plus the one height they all
+    share: the usual 34px, or less when the widest row needs it to fit."""
+    rows = [badges[i:i + BADGES_PER_ROW] for i in range(0, len(badges), BADGES_PER_ROW)]
+    fits = [f"calc((100cqw - {(len(r) - 1) * gap + 0.5}px) / {sum(b['aspect'] for b in r):.4f})" for r in rows]
+    return {"rows": rows, "gap": gap, "height": f"min({max_height}px, {', '.join(fits)})" if rows else ""}
+
 def badges_for(selected):
     """selected: [{key}] as posted from the Build form -> [{key, label, src}]
     for the template, resolving each key against the persisted badge library
@@ -497,7 +517,8 @@ def badges_for(selected):
             src = _badge_image_data_uri(b["filename"])
         except OSError:
             continue
-        out.append({"key": key, "label": b.get("label", key), "src": src})
+        out.append({"key": key, "label": b.get("label", key), "src": src,
+                    "aspect": _badge_aspect(src)})
     return out
 
 def _doc_page_js_data_uri():
@@ -2120,7 +2141,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
         "frame_only": is_frame_only(data),
         "description": data.get("description", ""),
         "description_style_css": _description_style_css(data.get("description_style")),
-        "badges": badges_for(data.get("badges")),
+        "badges": badge_layout(badges_for(data.get("badges"))),
         "specs": [{
             "label": s.get("label", ""),
             "value": _compact_multivalue_spec_line(s.get("value", ""))

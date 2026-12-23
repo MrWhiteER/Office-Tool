@@ -3491,3 +3491,9 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Lines (Edy, NELO, 2026-12-23, layout v25): every table line, outside and inside, uses `ord_line` in
   `sololuce_datasheet.html`. Three slightly different greys used to look like different thickness. The empty cell
   beside a shared column carries that column's line down to the bottom, so it is never open on one side.
+
+## Datasheet: badges keep their shape, max 10 per line (2026-12-23, layout v27)
+
+- Edy: the DIP Switch badge is a rectangle and must print as one, and a line holds at most 10 badges;
+  the 11th starts a second line. `html_engine.badge_layout` splits the rows and gives every badge the
+  same height (34px, less when the widest line needs it to fit). The form's own strip uses the same rows.

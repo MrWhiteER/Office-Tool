@@ -14544,12 +14544,12 @@ const CAT_BADGE_CATEGORIES=[
 ];
 function catBadgeTileHtml(b){
   const on=isCatBadgeSelected(b.key);
-  return '<div onclick="toggleCatBadge(\''+b.key+'\')" title="'+escHtml(b.label)+'" style="width:64px;cursor:pointer;text-align:center">'+
-    '<div style="position:relative;width:60px;height:60px;border:2px solid '+(on?'#1f6feb':'var(--border)')+';border-radius:6px;overflow:hidden;background:#fff">'+
-      '<img src="/static/cat_badges/'+b.filename+'" style="width:100%;height:100%;object-fit:contain" loading=lazy>'+
+  return '<div onclick="toggleCatBadge(\''+b.key+'\')" title="'+escHtml(b.label)+'" style="min-width:64px;cursor:pointer;text-align:center">'+
+    '<div style="position:relative;width:max-content;height:60px;border:2px solid '+(on?'#1f6feb':'var(--border)')+';border-radius:6px;overflow:hidden;background:#fff">'+
+      '<img src="/static/cat_badges/'+b.filename+'" style="height:100%;width:auto;min-width:56px;object-fit:contain;display:block" loading=lazy>'+
       (on?'<div style="position:absolute;top:2px;right:2px;width:14px;height:14px;background:#1f6feb;border-radius:50%;color:#fff;font-size:10px;line-height:14px;font-weight:700">✓</div>':'')+
     '</div>'+
-    '<div style="font-size:9px;margin-top:2px;line-height:1.2;color:var(--muted);white-space:normal;word-break:break-word">'+escHtml(b.label)+'</div>'+
+    '<div style="font-size:9px;width:0;min-width:100%;margin-top:2px;line-height:1.2;color:var(--muted);white-space:normal;word-break:break-word">'+escHtml(b.label)+'</div>'+
   '</div>'}
 // The full picker (search box + every category's tiles + custom-badge-add
 // row) used to render directly inline in the sidebar — for a fitting with
@@ -14564,13 +14564,14 @@ function catBadgeTileHtml(b){
 // badges a product carries.
 function renderCatBadgesSummary(){
   const applied=CAT_BADGES.map(b=>CAT_BADGE_LIBRARY.find(x=>x.key===b.key)).filter(Boolean);
-  const preview=applied.slice(0,8).map(b=>
-    '<img src="/static/cat_badges/'+b.filename+'" title="'+escHtml(b.label)+'" style="width:26px;height:26px;object-fit:contain;border:1px solid var(--border);border-radius:4px;background:#fff;flex-shrink:0">').join('');
-  const overflow=applied.length>8?'<span class=muted style="font-size:10.5px;flex-shrink:0">+'+(applied.length-8)+' more</span>':'';
+  // Same shapes and same 10-per-line rows as the printed datasheet.
+  const lines=[];for(let i=0;i<applied.length;i+=10)lines.push(applied.slice(i,i+10));
+  const preview=lines.map(l=>'<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px">'+l.map(b=>
+    '<img src="/static/cat_badges/'+b.filename+'" title="'+escHtml(b.label)+'" style="height:26px;width:auto;border-radius:4px;background:#fff;flex-shrink:0">').join('')+'</div>').join('');
   $('cat-badges-rows').innerHTML=
     '<button type=button class=btn style="width:100%" onclick="openCatBadgesModal()">'+
       'Badges ('+applied.length+' selected) — Edit</button>'+
-    (applied.length?'<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;align-items:center">'+preview+overflow+'</div>':'')}
+    preview}
 function openCatBadgesModal(){$('catbadgesmodal').classList.remove('hide');renderCatBadgesPicker()}
 function closeCatBadgesModal(){$('catbadgesmodal').classList.add('hide')}
 function renderCatBadgesPicker(){
@@ -27511,7 +27512,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 26  # 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 27  # 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
