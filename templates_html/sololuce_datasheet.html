@@ -1209,7 +1209,7 @@
     {% set n_rows = ordering_table.rows|length %}
     <div style="display:grid;grid-template-columns:{{ ordering_table.col_template }};{% if ordering_table.merged and n_rows %}grid-template-rows:auto repeat({{ n_rows }}, auto) 1fr;{% endif %}">
       {% for label in ordering_table.labels %}
-      <div style="background:#ec6b2f;padding:5.5px 6.2px;color:#fff;font-weight:700;font-size:11px;white-space:normal;word-break:normal;line-height:1.25;min-width:0;{% if not loop.last %}border-right:1px solid #f0ece6;{% endif %}">{{ label.text }}</div>
+      <div style="background:#ec6b2f;padding:5.5px 6.2px;color:#fff;font-weight:700;font-size:11px;white-space:normal;word-break:normal;line-height:1.25;min-width:0;{% if not loop.last %}border-right:1px solid #f19063;{% endif %}">{{ label.text }}</div>
       {% endfor %}
       <!-- CCT/Beam Angle (see build_ordering_table's own merge_col_idxs
            comment) print as ONE cell spanning every data row instead of
