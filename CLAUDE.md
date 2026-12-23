@@ -3484,3 +3484,6 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - The table follows the typing (Edy, 2026-12-23): `schedulePreview` also refreshes the width strip
   (`refreshCatOrdAutoWidths`, asks the server only when the table changed), and the form's boxes grow with
   their text (`field-sizing:content`), so nothing typed is cut off. No button press needed.
+- Lines (Edy, NELO, 2026-12-23, layout v25): every table line, outside and inside, uses `ord_line` in
+  `sololuce_datasheet.html`. Three slightly different greys used to look like different thickness. The empty cell
+  beside a shared column carries that column's line down to the bottom, so it is never open on one side.
