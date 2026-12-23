@@ -3425,3 +3425,14 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   `setBoxText` in).
 - File names used to say "Ali-amp-Sons"; new ones say "Ali--Sons". Old files are
   not renamed, `_label` groups both under one client in All Docs.
+
+## Datasheet: FRAME tab on frame-only lights (2026-12-23, layout v22)
+
+- Edy sketched it and picked it over a text line and a label on the photo: an
+  orange tab with FRAME under the header rule, from the divider to the right
+  edge (`frame_tab` in `sololuce_datasheet.html`). It is absolutely placed, so
+  nothing else on the page moves.
+- It prints by itself when the datasheet has a Lamp spec or Power is N/A
+  (`html_engine.is_frame_only`, JS `catFrameAuto`). The **Frame only** tick
+  under Fit to one page shows that and can be changed by hand. Saved as
+  `frame_only`: null follows the specs, true/false is the user's own choice.

@@ -287,6 +287,21 @@
        margin-top as (footer's current edge-gap) - 36, same formula as
        before — just know it will pull the header-to-data gap back up
        to ~13.5pt again when it does, the same coupling in reverse. -->
+  <!-- FRAME tab for lights that are only a frame (Edy, 2026-12-23): hangs
+       from the orange rule under the category, from the divider to the right
+       edge. Absolutely placed, so it moves nothing else on the page. Its top
+       edge overlaps the rule, which is the same orange. `left` reaches back
+       over the 12px gap and the 1.5px divider; `drop` is the distance down
+       to the rule, a little more for the category (its line box is shorter). -->
+  {% macro frame_tab(left, drop) %}
+  <div style="position:absolute;left:{{ left }}px;right:0;top:calc(100% + {{ drop }}px);height:22px;">
+    <div style="position:absolute;top:0;bottom:0;right:0;width:100%;min-width:104px;">
+      <svg viewBox="0 0 100 22" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:24px;height:100%;display:block;"><path d="M0 0H100V22H75C35 22 38 0 0 0Z" fill="#ec6b2f"/></svg>
+      <div style="position:absolute;left:23px;right:0;top:0;bottom:0;background:#ec6b2f;"></div>
+      <div style="position:relative;padding-left:12px;font-family:'Gotham Black',sans-serif;font-weight:700;font-size:11px;letter-spacing:2.5px;line-height:24px;color:#fff;text-align:center;">FRAME</div>
+    </div>
+  </div>
+  {% endmacro %}
   <div slot="header" style="margin-top:-9.53pt;padding-bottom:0pt;">
     <!-- align-items:flex-end (was center): per explicit request, the logo
          and the product-name/category text now share one bottom edge —
@@ -333,10 +348,10 @@
              for semantic correctness/in case the font file is ever
              swapped for one that does support it). -->
         <!-- Header font is Venera (Edy, 2026-12-14); Neuropol only if the Venera file is missing. -->
-        <div style="font-family:'Venera','Neuropol',sans-serif;font-weight:700;font-size:16.7px;letter-spacing:.5px;color:#ec6b2f;text-transform:uppercase;">{{ product_name }}</div>
+        <div style="font-family:'Venera','Neuropol',sans-serif;font-weight:700;font-size:16.7px;letter-spacing:.5px;color:#ec6b2f;text-transform:uppercase;{% if frame_only and not series %}position:relative;{% endif %}">{{ product_name }}{% if frame_only and not series %}{{ frame_tab(0, 5) }}{% endif %}</div>
         {% if series %}
         <div style="width:1.5px;align-self:stretch;background:#c7c7c7;"></div>
-        <div style="font-family:'Gotham Black',sans-serif;font-weight:700;font-size:17px;color:#ec6b2f;white-space:nowrap;">{{ series }}</div>
+        <div style="font-family:'Gotham Black',sans-serif;font-weight:700;font-size:17px;color:#ec6b2f;white-space:nowrap;{% if frame_only %}position:relative;{% endif %}">{{ series }}{% if frame_only %}{{ frame_tab(-13.5, 6.9) }}{% endif %}</div>
         {% endif %}
       </div>
     </div>

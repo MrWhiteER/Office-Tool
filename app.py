@@ -9439,6 +9439,10 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
           <label class=dvcheck style="text-transform:none;font-size:13px"><input type=checkbox id=cat-fit-one-page onchange="schedulePreview()"> Fit to one page</label>
           <p class="muted hide cat-basics-info" style="font-size:10px;margin:4px 0 0">If this datasheet would spill onto a second page, the body (photos, specs and Ordering Table) is shrunk just enough to fit on one page. The header and footer stay the same size. Datasheets that already fit on one page are unchanged.</p>
         </div>
+        <div class=f>
+          <label class=dvcheck style="text-transform:none;font-size:13px"><input type=checkbox id=cat-frame-only onchange="setCatFrameOnly(this.checked)"> Frame only</label>
+          <p class="muted hide cat-basics-info" style="font-size:10px;margin:4px 0 0">Prints an orange FRAME tab under the category name. Ticks itself when the light takes a Lamp (GU10/MR16) or its Power is N/A; your own click always wins.</p>
+        </div>
         <!-- Main Product Photo/Application Photo — moved here from the
              Photos section per explicit request ("put it under Product
              Type"). #cat-img-main/#cat-img-lifestyle and their gear-icon
@@ -13578,6 +13582,7 @@ function resetCatForm(){
   $('cat-producttype').value='';
   renderCatSeriesField('');
   $('cat-fit-one-page').checked=false;
+  CAT_FRAME_ONLY=null;
   setCatPhotoRows(0,70);
   $('cat-family-enabled').checked=false;
   $('cat-family-details').classList.add('hide');
@@ -16386,7 +16391,15 @@ function catOrdParkCol(key,hide,match){
     CAT_ORD_COLS.splice(at,0,{key:'col'+(CAT_COL_SEQ++),label:p.label,values:(p.values&&p.values.length)?p.values:[''],width:p.width});
     return true}
   return false}
+// "Frame only" (Edy, 2026-12-23): null = follow the specs, true/false = the
+// user's own click. Mirrors html_engine.is_frame_only.
+let CAT_FRAME_ONLY=null;
+function catFrameAuto(){
+  return !!catSpecLampSpec()||catSpecIsNA(CAT_SPECS.find(s=>normSpecLabel(s.label)==='power'))}
+function syncCatFrameTick(){$('cat-frame-only').checked=CAT_FRAME_ONLY===null?catFrameAuto():CAT_FRAME_ONLY}
+function setCatFrameOnly(on){CAT_FRAME_ONLY=on===catFrameAuto()?null:on;schedulePreview()}
 function syncCatSpecRules(){
+  syncCatFrameTick();
   const lamp=catSpecLampValues();
   let changed=false;
   // Power (or Lamp) N/A: no Power column and no Lumen; Efficacy N/A: no Lumen.
@@ -18348,6 +18361,7 @@ function collectCatData(){
     ordering_align_rows:!!CAT_ORD_ALIGN_ROWS,
     ordering_parked:CAT_ORD_PARKED,
     fit_one_page:!!($('cat-fit-one-page')&&$('cat-fit-one-page').checked),
+    frame_only:CAT_FRAME_ONLY,
     photo_rows_split:catPhotoRowsSplit(),
     photo_rows_bottom:parseInt($('cat-photo-rows-bottom').value,10)||70,
   }}
@@ -20176,6 +20190,7 @@ function populateCatForm(data){
   $('cat-producttype').value=data.product_type||'';
   if(data.page_number)$('cat-pagenum').value=data.page_number;else loadCatNextPage();
   $('cat-fit-one-page').checked=!!data.fit_one_page;
+  CAT_FRAME_ONLY=typeof data.frame_only==='boolean'?data.frame_only:null;
   setCatPhotoRows(Math.max(15,Math.min(50,parseInt(data.photo_rows_split,10)||0))*(data.photo_rows_split?1:0),parseInt(data.photo_rows_bottom,10)||70);
   $('cat-description').value=data.description||'';
   CAT_DESC_STYLE=data.description_style?{...CAT_DESC_STYLE_DEFAULT,...data.description_style}:{...CAT_DESC_STYLE_DEFAULT};
@@ -27528,7 +27543,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 21  # 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 22  # 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

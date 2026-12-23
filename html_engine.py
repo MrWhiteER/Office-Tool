@@ -1883,6 +1883,16 @@ def spec_is_na(specs, match):
     return False
 
 
+def is_frame_only(data):
+    """True when the datasheet prints the FRAME tab (Edy, 2026-12-23). The
+    "Frame only" tick wins when the user set it; otherwise a light with a Lamp
+    spec, or with Power marked N/A, is only a frame."""
+    if isinstance(data.get("frame_only"), bool):
+        return data["frame_only"]
+    specs = data.get("specs")
+    return spec_lamp_values(specs) is not None or spec_is_na(specs, lambda k: k == "power")
+
+
 def spec_surface_only(specs):
     """True when every Mounting Type value is surface mounted: such a fitting
     has no cut-out, so the Ordering Table drops its Cut Out column."""
@@ -2127,6 +2137,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
         "website": _strip_www(BRAND_WEBSITE.get(brand, "")),
         "product_name": data.get("product_name", ""),
         "series": data.get("series", ""),
+        "frame_only": is_frame_only(data),
         "description": data.get("description", ""),
         "description_style_css": _description_style_css(data.get("description_style")),
         "badges": badges_for(data.get("badges")),
