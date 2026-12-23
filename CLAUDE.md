@@ -3451,3 +3451,5 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - The last row has no bottom border of its own: its closing line sits in the
   filler cell under it, so it vanishes when there is no empty area. Before, it
   doubled the table's outside line and looked bold there (Edy, 2026-12-23).
+- Header cells carry the same `border-right` (1px #f0ece6) as the cells below,
+  so each column line is one thickness from top to bottom (Edy, 2026-12-23).
