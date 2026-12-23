@@ -3459,3 +3459,12 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   real words before printing and corrects the widths from `build_ordering_table`
   (dragged ones too): borrow room from roomier columns, then shrink the table
   text up to 12%, then wrap after * + / , . Tables that fit are not touched.
+
+## Datasheet: optional shape text under the Model No. (2026-12-23)
+
+- Edy: one table can hold round and box fittings. A **Shape (optional)** box sits under each
+  row's Model No.; pick one or type any word. Empty prints nothing. Edy picked plain grey text.
+- Stored as line 2 of the Model No. value (`"SLMAX\nBox"`), so the PDF needed no change.
+  Always read the code with `catModelCode()`: the ordering code, dropdown history, pins and the
+  repeated Model No. check ignore the shape. A new row copies the code, not the shape.
+- The Product Builder shows the shape next to the size, so equal sizes can be told apart.

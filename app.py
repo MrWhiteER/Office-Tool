@@ -4144,7 +4144,8 @@ def api_cat_modelno_used():
                 codes = []
                 for c in data.get("ordering_columns") or []:
                     if _norm_label_key(c.get("label")).rstrip(".") == "modelno":
-                        codes += [str(v).strip() for v in (c.get("values") or []) if str(v or "").strip()]
+                        # line 2 is the optional shape text, not part of the code
+                        codes += [k for k in (str(v or "").split("\n")[0].strip() for v in (c.get("values") or [])) if k]
                 name = (data.get("product_name") or data.get("company") or "").strip() or os.path.splitext(fn)[0]
                 hit = _GEN_DS_CODES_CACHE[pdf_path] = (mtime, name, list(dict.fromkeys(codes)))
             if hit[2]:
@@ -14104,6 +14105,7 @@ function catHistNormVal(kind,v){
   v=String(v||'');
   if(kind==='cct')return catHistNormOpt(kind,cctFullSpecOf(v));
   if(kind==='controls')return controlsFullSpecOf(v).trim();
+  if(kind==='modelno')return catModelCode(v);
   if(kind==='voltage'){const f=voltageFullSpecOf(v).trim();return f?voltageShortCode(f):''}
   if(kind==='size')return stripCatOrdSizeMm(sizeFullSpecOf(v));
   return catHistNormOpt(kind,v)}
@@ -14474,7 +14476,7 @@ function catModelNoUsedOn(code){
   return [...new Set(CAT_MODELNO_USED.filter(d=>!own.has(catCodeNorm(d.name))&&d.codes.some(c=>catCodeNorm(c)===n)).map(d=>d.name))]}
 function catModelNoRepeats(){
   const c=CAT_ORD_COLS.find(c=>isCatOrdModelNoColumn(c.label)),out=[];
-  [...new Set((c&&c.values||[]).map(v=>String(v||'').trim()).filter(Boolean))].forEach(code=>{
+  [...new Set((c&&c.values||[]).map(catModelCode).filter(Boolean))].forEach(code=>{
     const on=catModelNoUsedOn(code);if(on.length)out.push({code,on})});
   return out}
 function catNamesText(a){return a.length>3?a.slice(0,3).join(', ')+' and '+(a.length-3)+' more':a.join(', ')}
@@ -16487,7 +16489,7 @@ function catOrdVariantIdentity(vi){
   const modelCol=CAT_ORD_COLS.find(c=>isCatOrdModelNoColumn(c.label));
   const powCol=CAT_ORD_COLS.find(c=>isCatOrdPowerColumn(c.label));
   return {
-    model:((modelCol&&modelCol.values[vi])||'').trim(),
+    model:catModelCode(modelCol&&modelCol.values[vi]),
     pow:((powCol&&powCol.values[vi])||'').trim()}}
 // What the Complete button calls a variant — "SLAQU 8W" instead of a
 // meaningless "Variant 3" once there's more than a couple of them. Falls
@@ -16538,12 +16540,13 @@ function autoFillModelNoDown(){
   const ci=CAT_ORD_COLS.indexOf(modelCol);
   const n=catOrdVariantCount();
   for(let vi=0;vi<n;vi++){
-    if((modelCol.values[vi]||'').trim())continue;
+    if(catModelCode(modelCol.values[vi]))continue;
     if(CAT_ORD_MODELNO_EXPLICIT_EMPTY.has(ci+':'+vi))continue;
     const hasInfo=catOrdLockstepCols().some(c=>c!==modelCol&&(c.values[vi]||'').trim());
     if(!hasInfo)continue;
     for(let j=vi-1;j>=0;j--){
-      if((modelCol.values[j]||'').trim()){modelCol.values[vi]=modelCol.values[j];break}
+      const code=catModelCode(modelCol.values[j]);
+      if(code){modelCol.values[vi]=catModelJoin(code,catModelShape(modelCol.values[vi]));break}
     }
   }}
 // Model No. is the one field that copies forward instead of starting blank
@@ -16555,7 +16558,7 @@ function autoFillModelNoDown(){
 function addCatOrdVariant(){
   const prev=catOrdVariantCount()-1;
   catOrdLockstepCols().forEach(c=>{
-    c.values.push(normSpecLabel(c.label)==='modelno.'?(c.values[prev]||''):'')});
+    c.values.push(normSpecLabel(c.label)==='modelno.'?catModelCode(c.values[prev]):'')});
   const pow=findCatOrdPowerCol();
   if(pow)syncSpecPowerFromOrdering(pow.values);
   // A new blank row can't introduce a new distinct size on its own, but
@@ -17471,21 +17474,39 @@ async function rememberCatModelNoOption(value){
   if(r.options)CAT_ORD_MODELNO_OPTIONS=r.options}
 let CAT_ORD_MODELNO_CUSTOM=new Set();
 function isCatOrdModelNoColumn(label){return normSpecLabel(label)==='modelno.'}
+// Optional shape text under the Model No. (Edy, 2026-12-23): "SLMAX\nBox".
+// Line 1 is the code (ordering code, history, repeat check), line 2 only prints.
+const CAT_SHAPES=['Box','Circle','Square','Round','Rectangle','Oval','Linear'];
+function catModelCode(v){return String(v||'').split('\n')[0].trim()}
+function catModelShape(v){return String(v||'').split('\n').slice(1).join(' ').trim()}
+function catModelJoin(code,shape){return shape?code+'\n'+shape:code}
+function setCatOrdModelCode(ci,vi,code){
+  const a=CAT_ORD_COLS[ci].values;a[vi]=catModelJoin(code,catModelShape(a[vi]))}
+function onCatOrdModelNoInput(ci,vi,val){setCatOrdModelCode(ci,vi,val.trim());recomputeOrderingCodeExample();schedulePreview()}
+function onCatOrdShapeInput(ci,vi,val){
+  const a=CAT_ORD_COLS[ci].values;a[vi]=catModelJoin(catModelCode(a[vi]),val.trim());schedulePreview()}
+function catOrdModelNoWrap(ci,vi,val,total,inner,canRemove){
+  const shapes=[...new Set(CAT_SHAPES.concat(CAT_ORD_COLS[ci].values.map(catModelShape).filter(Boolean)))];
+  return catOrdValueRowWrap(ci,vi,total,
+    '<div style="display:flex;flex-direction:column;gap:4px;width:130px">'+inner+
+      '<input list=cat-shape-list class=cat-shape style="width:100%;font-size:11px;box-sizing:border-box" placeholder="Shape (optional)" aria-label="Shape, optional" title="Prints under the Model No. Pick one or type your own. Leave empty to print nothing." value="'+escHtml(catModelShape(val))+'" oninput="onCatOrdShapeInput('+ci+','+vi+',this.value)">'+
+      '<datalist id=cat-shape-list>'+shapes.map(x=>'<option value="'+escHtml(x)+'"></option>').join('')+'</datalist></div>',
+    canRemove)}
 function catOrdModelNoCellHtml(ci,vi,val,canRemove,total){
   const HV=catHistView('modelno',CAT_ORD_MODELNO_OPTIONS);
-  const full=(val||'').trim();
+  const full=catModelCode(val);
   const key=ci+':'+vi;
   const customMode=!HV.length||CAT_ORD_MODELNO_CUSTOM.has(key)||(full&&!HV.includes(full));
   if(customMode)
-    return catOrdValueRowWrap(ci,vi,total,
-      '<textarea rows=1 style="width:110px;font-size:11px;resize:vertical;box-sizing:border-box" placeholder="e.g. SLAUR" oninput="onCatOrdValueInput('+ci+','+vi+',this.value)" onblur="onCatOrdModelNoCustomBlur('+ci+','+vi+',this)">'+escHtml(full)+'</textarea>',
+    return catOrdModelNoWrap(ci,vi,val,total,
+      '<input style="width:100%;font-size:11px;box-sizing:border-box" placeholder="e.g. SLAUR" oninput="onCatOrdModelNoInput('+ci+','+vi+',this.value)" onblur="onCatOrdModelNoCustomBlur('+ci+','+vi+',this)" value="'+escHtml(full)+'">',
       canRemove);
   const opts='<option value="">— Select —</option>'+
     HV.map(o=>'<option value="'+escHtml(o)+'"'+(o===full?' selected':'')+'>'+escHtml(o)+'</option>').join('')+
     '<option value="__empty__">Empty</option>'+
     '<option value="__custom__">Custom…</option>';
-  return catOrdValueRowWrap(ci,vi,total,
-    '<select style="width:110px;font-size:11px" onchange="onCatOrdModelNoChange('+ci+','+vi+',this)">'+opts+'</select>',
+  return catOrdModelNoWrap(ci,vi,val,total,
+    '<select style="width:100%;font-size:11px" onchange="onCatOrdModelNoChange('+ci+','+vi+',this)">'+opts+'</select>',
     canRemove)}
 // Explicitly marking Model No. Empty for one specific variant has to stick
 // — otherwise autoFillModelNoDown (which copies the row above's Model No.
@@ -17497,30 +17518,30 @@ function onCatOrdModelNoChange(ci,vi,sel){
   if(sel.value==='__custom__'){
     CAT_ORD_MODELNO_CUSTOM.add(key);
     CAT_ORD_MODELNO_EXPLICIT_EMPTY.delete(key);
-    CAT_ORD_COLS[ci].values[vi]='';
+    setCatOrdModelCode(ci,vi,'');
     renderCatOrdTable();
     return}
   if(sel.value==='__empty__'){
     CAT_ORD_MODELNO_CUSTOM.delete(key);
     CAT_ORD_MODELNO_EXPLICIT_EMPTY.add(key);
-    CAT_ORD_COLS[ci].values[vi]='';
+    setCatOrdModelCode(ci,vi,'');
     renderCatOrdTable();
     recomputeOrderingCodeExample();
     schedulePreview();
     return}
   CAT_ORD_MODELNO_CUSTOM.delete(key);
   CAT_ORD_MODELNO_EXPLICIT_EMPTY.delete(key);
-  CAT_ORD_COLS[ci].values[vi]=sel.value;
+  setCatOrdModelCode(ci,vi,sel.value);
   renderCatOrdTable();
   recomputeOrderingCodeExample();
   schedulePreview()}
 function onCatOrdModelNoCustomBlur(ci,vi,el){
   const key=ci+':'+vi;
   const value=el.value.trim();
-  if(!value){CAT_ORD_MODELNO_CUSTOM.delete(key);CAT_ORD_COLS[ci].values[vi]='';renderCatOrdTable();onCatOrdValueBlur();return}
+  if(!value){CAT_ORD_MODELNO_CUSTOM.delete(key);setCatOrdModelCode(ci,vi,'');renderCatOrdTable();onCatOrdValueBlur();return}
   const finish=()=>{
     CAT_ORD_MODELNO_CUSTOM.delete(key);
-    CAT_ORD_COLS[ci].values[vi]=value;
+    setCatOrdModelCode(ci,vi,value);
     renderCatOrdTable();
     onCatOrdValueBlur()};
   rememberCatModelNoOption(value).then(finish)}
@@ -17761,7 +17782,8 @@ async function fillCatOrdStandardInfo(){
     if(!col){missing.push(def.label);return}
     const opts=catStandardFillEffectiveOptions(key);
     if(!opts.length){missing.push(def.label+' (no presets saved yet)');return}
-    col.values=opts.map((o,idx)=>def.toValue(o,idx));
+    const old=col.values;
+    col.values=opts.map((o,idx)=>key==='modelno'?catModelJoin(o,catModelShape(old[idx])):def.toValue(o,idx));
     filled++});
   if(!filled){toast('None of the configured fields are in this table yet: '+missing.join(', '));return}
   // Size's own D-numbers always come from recomputeCatOrdSizeDNumbers, never
@@ -18097,7 +18119,7 @@ function renderCatOrdTable(){
     const isSpecial=CAT_ORD_SPECIAL_LABELS.includes((c.label||'').trim());
     return '<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)">'+
       '<div style="flex:0 0 120px;font-size:11px;color:var(--muted);padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(catOrdHeaderOf(c)||'(untitled)')+'</div>'+
-      '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+(isCatOrdModelNoColumn(c.label)?catModelNoWarnHtml(c.values[vi]):'')+'</div>'+
+      '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+(isCatOrdModelNoColumn(c.label)?catModelNoWarnHtml(catModelCode(c.values[vi])):'')+'</div>'+
     '</div>'}).join('');
   $('cat-ord-table').innerHTML=fieldsHtml+sharedHtml+navHtml+rowsHtml+
     '<div style="margin-top:10px">'+
@@ -20906,9 +20928,11 @@ function gpbRowCount(o){return Math.max(0,...o.columns.filter(c=>!gpbIsMerged(c.
 // A per-row cell left blank inherits the nearest filled one above it — the
 // datasheet's own Model No. copy-down convention.
 function gpbRowValue(c,row){if(isCatOrdLayoutColumn(c.label))return c.values[row]||'';for(let r=Math.min(row,c.values.length-1);r>=0;r--){if((c.values[r]||'').trim())return c.values[r]}return''}
+// The shape under the Model No.: two rows can differ by nothing else.
+function gpbShape(o,row){const c=o.columns.find(c=>isCatOrdModelNoColumn(c.label));return c?catModelShape(gpbRowValue(c,row)):''}
 function gpbRowLabel(o,row){
   const pick=o.columns.filter(c=>!gpbIsMerged(c.label)&&!['modelno.','modelno','cutout','lumen'].includes(normSpecLabel(c.label)));
-  return pick.map(c=>gpbText(gpbRowValue(c,row))).filter(Boolean).join(' · ')||('Variant '+(row+1))}
+  return pick.map(c=>gpbText(gpbRowValue(c,row))).concat(gpbShape(o,row)).filter(Boolean).join(' · ')||('Variant '+(row+1))}
 function gpbRows(o){
   const n=gpbRowCount(o),out=[];
   for(let r=0;r<n;r++){
@@ -20918,8 +20942,8 @@ let GPB_INIT_ROW=0;
 function gpbPowerCol(o){return o.columns.find(c=>!gpbIsMerged(c.label)&&normSpecLabel(c.label)==='power')}
 function gpbSizeLabel(o,r){
   const sc=o.columns.find(c=>!gpbIsMerged(c.label)&&normSpecLabel(c.label).startsWith('size'));
-  const t=sc?gpbText(gpbRowValue(sc,r)):'';
-  if(t)return t;
+  const t=sc?gpbText(gpbRowValue(sc,r)):'',shape=gpbShape(o,r);
+  if(t)return shape?t+' · '+shape:t;
   // no size column (or blank): name the row by whatever else sets it apart
   const other=o.columns.filter(c=>!gpbIsMerged(c.label)&&!['power','lumen'].includes(normSpecLabel(c.label)));
   return other.map(c=>gpbText(gpbRowValue(c,r))).filter(Boolean).join(' · ')||('Variant '+(r+1))}
@@ -21021,7 +21045,7 @@ function pbIsVoltageSpec(label){return /voltage/.test(normSpecLabel(label))}
 function composeGenProductLines(){
   const o=PB_OPTS,st=gpbState(),chosen=gpbChosen(st);
   if($('gpb-rowinfo')){
-    const info=chosen.filter(x=>!gpbIsMerged(x.c.label)&&x.v.trim()).map(x=>x.c.label+': '+gpbText(x.v));
+    const info=chosen.filter(x=>!gpbIsMerged(x.c.label)&&x.v.trim()).map(x=>x.c.label+': '+(isCatOrdModelNoColumn(x.c.label)?[catModelCode(x.v),catModelShape(x.v)].filter(Boolean).join(' '):gpbText(x.v)));
     $('gpb-rowinfo').textContent=info.join('  ·  ')}
   const by=k=>{const x=chosen.find(x=>normSpecLabel(x.c.label)===k||(k==='size'&&normSpecLabel(x.c.label).startsWith('size')));return x?gpbText(x.v):''};
   const used=['modelno.','modelno','power','cutout','lumen','finishoptions','cct','beamangle','controls','inputvoltage'];
