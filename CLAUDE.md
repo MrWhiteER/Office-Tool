@@ -3448,3 +3448,6 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   Options, Lamp) had 6px top padding against the row cells' 3px, so they sat
   lower. Keep both top paddings equal. Only the first line lines up with row 1;
   the values below are not matched to rows (Edy).
+- The last row has no bottom border of its own: its closing line sits in the
+  filler cell under it, so it vanishes when there is no empty area. Before, it
+  doubled the table's outside line and looked bold there (Edy, 2026-12-23).
