@@ -1458,23 +1458,99 @@ def size_header_for(label, values):
     return label
 
 
-def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
+# The printed Ordering Table is this wide, and a cell keeps 6.2px on each
+# side of its text (sololuce_datasheet.html) plus the 1px column line.
+ORD_TABLE_PX = 696
+_ORD_CELL_PX = 6.2 * 2 + 1
+# The column template (Edy, 2026-12-23): these columns hold short values on
+# nearly every product, so each has one standard width, wide enough for the
+# sample here, and looks the same on every datasheet. Longer values still
+# widen it. All other columns follow what the user typed.
+ORD_STANDARD_SAMPLES = {
+    "modelno.": "SLMAXS", "modelno": "SLMAXS", "power": "2*15W",
+    "ledlayout": "25 LEDs", "eyelayout": "25 Eyes", "headlayout": "25 Heads",
+    "modulelayout": "12 Modules", "cct": "2700K", "beamangle": "120\u00b0",
+    "inputvoltage": "220-240V", "lumen": "1500lm",
+}
+_ORD_BREAK_RE = re.compile(r"\s+|(?<=-)(?=[^\W\d])")   # where the browser may start a new line
+_gotham_widths = None
+
+
+def _text_px(text, size, bold=False):
+    """Printed width of text in Gotham, from the font's own letter widths."""
+    global _gotham_widths
+    if _gotham_widths is None:
+        with open(os.path.join(FONTS_DIR, "gotham-widths.json"), encoding="utf-8") as f:
+            _gotham_widths = json.load(f)
+    table = _gotham_widths["bold" if bold else "book"]
+    return size * sum(table.get(ch, .7) for ch in text)
+
+
+def _share_out(widths, floors, total):
+    """Take what is over `total` from each width's room above its floor."""
+    over, room = sum(widths) - total, sum(widths) - sum(floors)
+    if over <= 0 or room <= 0:
+        return widths
+    k = min(1, over / room)
+    return [w - (w - f) * k for w, f in zip(widths, floors)]
+
+
+def ordering_column_widths(labels, col_values, bold_flags, merged_idxs, manual):
+    """Column widths in px, adding up to ORD_TABLE_PX. Standard columns
+    (ORD_STANDARD_SAMPLES) take their standard width, the rest take what
+    their longest value needs, and the free space is shared evenly between
+    the rest. A crowded table first wraps long values between words, then
+    narrows the standard columns. If even the longest words don't fit,
+    fitOrdTable in the template makes the table's text a little smaller."""
+    need, want, flexible = [], [], []
+    for i, label in enumerate(labels):
+        words = [_text_px(w, 11, True) for w in label.split()]
+        longest_word = longest_line = max(words, default=0)
+        for raw in col_values[i]:
+            parts = str(raw or "").split("\n")
+            if bold_flags[i]:
+                rest = parts[1:]
+                # a row prints its second part on one line, a shared cell one line each
+                lines = [(parts[0], True)] + [(l, False) for l in (rest if i in merged_idxs else [" ".join(rest)])]
+            else:
+                lines = [(" ".join(parts), False)]
+            for line, bold in lines:
+                longest_line = max(longest_line, _text_px(line, 9, bold))
+                code = bold and _norm_spec_label(label) in ("modelno.", "modelno")
+                for word in (line.split() if code else _ORD_BREAK_RE.split(line)):
+                    longest_word = max(longest_word, _text_px(word, 9, bold))
+        sample = ORD_STANDARD_SAMPLES.get(_norm_spec_label(label))
+        if sample:
+            longest_line = max(longest_line, _text_px(sample, 9, bold_flags[i] and _norm_spec_label(label) != "cct"))
+        need.append(longest_word + _ORD_CELL_PX + 1)   # +1: browsers round to whole px
+        width = manual[i]
+        by_hand = isinstance(width, (int, float)) and width > 0
+        want.append(max(need[i], width) if by_hand else longest_line + _ORD_CELL_PX + 1)
+        flexible.append(not sample and not by_hand)
+    if not want:
+        return []
+    free = ORD_TABLE_PX - sum(want)
+    if free > 0:
+        # evenly, but at most 40px each: a table with few columns grows as a whole
+        extra = min(40, free / flexible.count(True)) if any(flexible) else 0
+        want = [w + extra if f else w for w, f in zip(want, flexible)]
+    else:
+        want = _share_out(want, [n if f else w for n, w, f in zip(need, want, flexible)], ORD_TABLE_PX)
+        want = _share_out(want, need, ORD_TABLE_PX)
+    scale = ORD_TABLE_PX / sum(want)
+    return [round(w * scale, 2) for w in want]
+
+
+def build_ordering_table(raw_cols, align_rows=False, manual_widths=False):
     """Shared by render_datasheet_pdf (below) and the /api/cat-ordering-widths
     route (app.py) that feeds the sidebar's draggable column-width widget —
     single source of truth for the auto-weight algorithm so the widget's
     "what the auto width would be" never drifts from what the PDF actually
     renders. raw_cols: ordering_columns [{label, values: [text, ...]},
-    optionally "width": <positive number>]. A column with an explicit
-    "width" uses it verbatim as its weight (set by the user dragging that
-    column's edge in the widget) instead of the auto-computation below.
-    default_weights: optional {label: weight} — the saved "standard" widths
-    (config key cat_ordering_default_widths, both callers load and pass
-    this in), used as the fallback BASELINE for any column with no manual
-    "width" of its own, ahead of the content-based auto-computation further
-    down. This is what makes "Reset Widths" in the sidebar revert to the
-    saved standard rather than raw content-sizing once one exists — Reset
-    just clears every column's manual "width" and re-renders, so it
-    automatically lands on whichever of these two layers still applies.
+    optionally "width": <px the user dragged the column to>], used only with
+    manual_widths. Widths saved before 2026-12-23 were on another scale and
+    are left out: every column then follows the template (see
+    ordering_column_widths).
     align_rows: the "Align Rows" button's own toggle (per explicit
     request — "auto align the crafting boxes... row alignment/baseline").
     A row's own height is otherwise sized purely to its own tallest cell
@@ -1540,7 +1616,8 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
             # within this row's own (now possibly shorter) cell list would
             # answer that wrong whenever a merged column comes after this
             # one, since this row's array skips it entirely above.
-            row.append({"first": lines[0], "rest": lines[1:], "bold": bold, "col_index": c_idx})
+            row.append({"first": lines[0], "rest": lines[1:], "bold": bold, "col_index": c_idx,
+                        "code": _norm_spec_label(labels[c_idx]) in ("modelno.", "modelno")})   # never split a model code
         # align_spacer: whether a bold-less cell (Cut Out/Lumen) in THIS row
         # should reserve the blank spacer line that pushes its value onto
         # line 2 (see the template's own comment on this). Only when the
@@ -1609,114 +1686,12 @@ def build_ordering_table(raw_cols, default_weights=None, align_rows=False):
         # raised "'builtin_function_or_method' object is not iterable"),
         # so the key needs a name that isn't also a dict method.
         merged.append({"col": c_idx + 1, "options": options})
-    # Every column used to get an identical 1/N share of the table's width,
-    # which meant a genuinely long value (e.g. Controls' "Non-Dimmable") had
-    # no more room than a short one (CCT's "830") and wrapped or truncated
-    # even though a neighboring column was sitting on unused space. Instead,
-    # each column's width is weighted by the longest line it actually holds
-    # — deliberately based on its VALUES, not its label: a label like
-    # "Finish Options" or "Input Voltage" is long but its real values ("BK",
-    # "220-240V") are short, and sizing by the label would permanently steal
-    # width from short-labeled-but-long-valued columns like CCT for no
-    # benefit (the label is fixed chrome, not the data the reader needs).
-    # The label only sets the width when the column has no values yet to go
-    # by (capped low — a still-empty column shouldn't claim a full label's
-    # width). Clamped to a floor (so an empty short-label column doesn't
-    # collapse to nothing) and a ceiling (so one pathological custom value
-    # can't squeeze every other column down to illegible). text-overflow:
-    # ellipsis in the template stays as the final safety net for whatever
-    # still doesn't fit. A user-dragged column skips all of this — its
-    # "width" is used as-is, no floor/ceiling clamp, since the user just
-    # explicitly chose it.
-    col_weights = []
-    for c_idx, label in enumerate(labels):
-        manual = raw_cols[c_idx].get("width") if c_idx < len(raw_cols) else None
-        if isinstance(manual, (int, float)) and manual > 0:
-            col_weights.append(manual)
-            continue
-        orig_label = raw_cols[c_idx].get("label", "") if c_idx < len(raw_cols) else label
-        standard = (default_weights or {}).get((orig_label or "").strip())
-        if standard is None:
-            standard = (default_weights or {}).get((label or "").strip())
-        if isinstance(standard, (int, float)) and standard > 0:
-            col_weights.append(standard)
-            continue
-        # Measured straight off the RAW values (col_values), not off
-        # rows[...]["first"]/["rest"] — those went through _ord_glue_unit,
-        # which wraps a trailing unit ("170 mm" -> '170<span style="white-
-        # space:nowrap"> mm</span>') to stop the font from dropping it. That
-        # wrapper is ~35 extra characters of HTML that were never meant to
-        # be *measured*, only rendered — counting them as "content" made
-        # any value ending in mm/lm/W/V/K/deg/° (Cut Out, CCT, Size, Lumen…)
-        # look 5-8x longer than what's actually on the page, slamming the
-        # column straight into the 16-char ceiling for genuinely short data
-        # like "170 mm". Bug, not a real width need — confirmed by direct
-        # fitz measurement against the real AQUA draft: Cut Out/CCT were
-        # rendering at the same inflated width as columns with real long
-        # values, while their own actual text sat in the middle of the box
-        # with tens of points of unused margin on both sides.
-        # Digits count as 1.3 "characters" each, not 1 — confirmed by direct
-        # fitz measurement against a real render: "2700" (all-digit) measured
-        # 4.38pt/char against this algorithm's own ~3.87pt-per-weight-unit
-        # conversion at a typical 12-column total, i.e. a digit needs
-        # roughly 1.13x a flat character's worth of room; rounded up to 1.3
-        # for a small safety margin rather than leaving values right back at
-        # the ragged edge this was measured fixing. Deliberately NOT a
-        # blanket multiplier on the whole line (unlike the header's ×1.5) —
-        # that would re-inflate letter-heavy values like Ring's "Square
-        # Frame" that already size correctly, recreating the exact
-        # "column 2x too big for its data" bug this file's column_weights
-        # history already fixed once. Only digit-heavy values (CCT's
-        # "2700 K", Cut Out's "170 mm") were actually measured running with
-        # almost no right margin (as little as 0.19pt) — this targets that.
-        longest = 0
-        for raw in col_values[c_idx]:
-            for line in str(raw or "").split("\n"):
-                weighted = sum(1.3 if ch.isdigit() else 1 for ch in line)
-                longest = max(longest, math.ceil(weighted))
-        # The label itself has to fit too, not just the values — and unlike
-        # a value's "\n"-separated lines, the label only gets to wrap where
-        # CSS finds a space to break at. A single-word label (CCT, Ring,
-        # Diffuser, Lumen...) can't wrap at all, so its full length is a
-        # hard floor on the column; a multi-word one (Input Voltage, Finish
-        # Options...) only ever needs room for its longest single word once
-        # wrapped. Skipping this used to let a short-valued-but-long-
-        # labeled column (Lumen's "500" vs the word "Lumen" itself) get
-        # sized purely off its short values, so the header word had nowhere
-        # to go and visibly overflowed its own cell ("Lumen" -> "Lume").
-        label_words = label.split()
-        label_floor = max((len(w) for w in label_words), default=0) if len(label_words) > 1 else len(label)
-        # ×1.5 on top of that: every header renders bold (font-weight:700,
-        # see the template) while this whole character-count model was
-        # tuned primarily against the body cells' mostly-regular-weight
-        # text — bold glyphs run measurably wider per character than a flat
-        # +1 accounted for. Confirmed by direct fitz measurement against a
-        # real 12-column render (AQUA): "Model"/"Power" — both real, already
-        # rendering header words — measured ~5.2pt wide per character at
-        # this size/weight, against this algorithm's own ~3.6pt-per-weight-
-        # unit conversion at a typical 12-column total, i.e. each label
-        # character needs roughly 1.5 weight-units' worth of room, not 1.
-        # word-break stays "normal" here per an explicit "never cut a
-        # header word in two" rule, so there's no wrap-based safety net to
-        # fall back on if the floor comes up short — this buffer has to be
-        # generous enough on its own, hence rounding UP (math.ceil), not to
-        # nearest.
-        if label_floor:
-            label_floor = math.ceil(label_floor * 1.5)
-        longest = max(longest, label_floor)
-        if not longest:
-            longest = min(len(label), 8)
-        # +2 "characters" flat, on every column, to stand in for the
-        # cell's own horizontal padding (12.4px header / 12px body — a
-        # FIXED per-column cost, not proportional to content length, so it
-        # has to be added post-clamp or a short column's weight wouldn't
-        # actually reserve enough room for it once normalized against a
-        # dozen others). Confirmed necessary by direct measurement: without
-        # it, a weight exactly equal to a label's own character count
-        # reserved a percentage share that, in real points, landed a few pt
-        # short of that label's actual rendered width — enough to force an
-        # otherwise-unnecessary line wrap on a short single-word column.
-        col_weights.append(max(4, min(longest, 16)) + 2)
+    # Widths in px of the printed table (they add up to ORD_TABLE_PX), see
+    # ordering_column_widths. A width the user dragged stays, but never
+    # narrower than the longest word in that column.
+    col_weights = ordering_column_widths(
+        labels, col_values, bold_flags, merge_col_idxs,
+        [c.get("width") if manual_widths else None for c in raw_cols])
     label_objs = [{"text": t, "weight": w} for t, w in zip(labels, col_weights)]
     for row in rows:
         for cell in row:
@@ -2118,20 +2093,13 @@ def render_datasheet_pdf(data, out_path, brand=None):
     brand = "SOLOLUCE"
     data = clean_datasheet(data)
 
-    # cat_ordering_default_widths (the saved "standard" column widths, see
-    # load_cfg()'s own comment on that config key) is a GLOBAL app setting,
-    # not part of a document's own saved fields — the two app.py call sites
-    # inject it into a throwaway copy of `data` right before calling this
-    # renderer, specifically so it never gets baked into a saved draft/
-    # sidecar JSON (which would freeze a stale copy of a setting that's
-    # meant to keep reflecting whatever the CURRENT standard is).
     ord_cols, ord_code = _shorten_voltage_codes(
         apply_spec_rules(drop_empty_layout(data.get("ordering_columns")), data.get("specs")),
         data.get("ordering_code_example", ""))
     ordering_table = build_ordering_table(
         ord_cols,
-        default_weights=data.get("cat_ordering_default_widths"),
-        align_rows=bool(data.get("ordering_align_rows")))
+        align_rows=bool(data.get("ordering_align_rows")),
+        manual_widths=bool(data.get("ordering_manual_widths")))
 
     context = {
         "website": _strip_www(BRAND_WEBSITE.get(brand, "")),

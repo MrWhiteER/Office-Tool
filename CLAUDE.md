@@ -3468,3 +3468,16 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   Always read the code with `catModelCode()`: the ordering code, dropdown history, pins and the
   repeated Model No. check ignore the shape. A new row copies the code, not the shape.
 - The Product Builder shows the shape next to the size, so equal sizes can be told apart.
+
+## Datasheet: standard column widths in the Ordering Table (2026-12-23, layout v24)
+
+- Edy: the columns should follow a template and only move away from it when the content needs it.
+  `html_engine.ordering_column_widths` gives px widths (sum `ORD_TABLE_PX`) measured with Gotham's
+  own letter widths (`static/fonts/gotham-widths.json`), so the form's width strip matches the PDF.
+- Standard width (`ORD_STANDARD_SAMPLES`): Model No., Power, LED Layout, CCT, Beam Angle, Input
+  Voltage, Lumen; a longer value widens them. The rest get what their longest value needs plus an
+  even share of the free space. A crowded table wraps long values first, then narrows the standard
+  columns; `fitOrdTable()` stays as the last safety net (smaller text). Model codes never split.
+- Dragged widths are px and count only with `ordering_manual_widths`; widths saved before this date
+  were on another scale and are ignored. **Auto Align Columns** clears the dragging. It replaced
+  Auto-Fit Columns, Save as Standard and Reset Widths, and `cat_ordering_default_widths` is unused.

@@ -788,18 +788,6 @@ def load_cfg():
     # standard-fill-values(-move/-reset), so nothing regresses for anyone
     # who never touches this.
     c.setdefault("cat_standard_fill_values", {})
-    # Standard Ordering Table column widths, keyed by column LABEL ("Power",
-    # "Model No.", ...) so the same field gets the same width across every
-    # future datasheet, not just the one it was set on. A label with no
-    # entry here falls through to the existing content-based auto-sizing
-    # (see build_ordering_table, html_engine.py) — this dict only ever
-    # holds labels the user explicitly saved via "Save as Standard" in the
-    # Column Widths widget, so nothing regresses for anyone who never
-    # touches this. A column's own per-datasheet manual drag (c.width)
-    # still wins over this when both are present — this is the fallback
-    # BASELINE new/reset columns start from, not an override of a deliberate
-    # per-datasheet adjustment.
-    c.setdefault("cat_ordering_default_widths", {})
     # Full Catalog Builder settings — combines every generated Sololuce
     # Datasheet into one bound book (Index, per-category Pre-index, the
     # datasheets themselves grouped/sorted) plus whatever front/back matter
@@ -3357,47 +3345,14 @@ def api_cat_options_options():
 
 @app.post("/api/cat-ordering-widths")
 def api_cat_ordering_widths():
-    """Read-only: runs the Ordering Table's own weight algorithm
-    (html_engine.build_ordering_table — the exact same code the real PDF
-    render uses, including the saved "standard" width fallback) against the
-    current form's columns and hands back just the label/weight pairs. The
-    sidebar's draggable-width widget calls this for any column that doesn't
-    have a manual width yet, so its "current auto width" reading can never
-    drift from what the PDF actually renders — single source of truth
-    instead of a second copy of the algorithm in JS. This is also what
-    makes Reset Widths land on the saved standard rather than raw content-
-    sizing once one exists: Reset just clears every column's manual width
-    and re-renders, reading this same endpoint."""
-    cols = (request.json or {}).get("ordering_columns") or []
+    """The Ordering Table's column widths in px for the current form, from the
+    same code that prints the PDF. Feeds the draggable width strip."""
+    body = request.json or {}
+    cols = body.get("ordering_columns") or []
     if not isinstance(cols, list):
         return jsonify({"error": "ordering_columns must be a list."}), 400
-    default_widths = load_cfg().get("cat_ordering_default_widths", {})
-    table = html_engine.build_ordering_table(cols, default_weights=default_widths)
+    table = html_engine.build_ordering_table(cols, manual_widths=bool(body.get("ordering_manual_widths")))
     return jsonify({"labels": [l["text"] for l in table["labels"]], "weights": table["col_weights"]})
-
-@app.post("/api/cat-ordering-default-widths")
-def api_cat_ordering_default_widths_set():
-    """"Save as Standard" in the Column Widths widget — captures whatever
-    weight each column is CURRENTLY showing (manual drag or auto-computed,
-    the client works this out via catOrdEffectiveWeights() before calling
-    this) and remembers it per LABEL, so the same field starts from this
-    width on every future datasheet, not just the one it was set on. Fully
-    additive: only ever affects a label once someone explicitly saves it —
-    see load_cfg()'s own comment on this config key."""
-    weights = (request.json or {}).get("weights")
-    if not isinstance(weights, dict):
-        return jsonify({"error": "weights must be a {label: weight} object."}), 400
-    cleaned = {}
-    for label, w in weights.items():
-        label = (label or "").strip()
-        if label and isinstance(w, (int, float)) and w > 0:
-            cleaned[label] = w
-    cfg = load_cfg()
-    dw = cfg.get("cat_ordering_default_widths", {})
-    dw.update(cleaned)
-    cfg["cat_ordering_default_widths"] = dw
-    save_cfg(cfg)
-    return jsonify({"default_widths": dw})
 
 @app.post("/api/cat-options-options-add")
 def api_cat_options_options_add():
@@ -5694,19 +5649,9 @@ def api_generate():
                                           data.get("company"), data.get("project", ""),
                                           data.get("date"), brand=gen_brand, ext="")[:-1]
             pdf_path = os.path.join(folder, stem + ".pdf")
-            # A shallow copy carries the current Ordering Table "standard"
-            # widths into the render without baking that global setting into
-            # the saved sidecar below (save_sidecar(pdf_path, data) still
-            # gets the untouched original) — see build_ordering_table's own
-            # docstring on why a saved draft must never freeze a stale copy
-            # of a setting that's meant to keep tracking whatever's current.
             if dtype == "CAT":
                 data = html_engine.clean_datasheet(data)   # typos and "12 °" fixed in the saved data too
-            render_data = data
-            if dtype == "CAT":
-                render_data = dict(data)
-                render_data["cat_ordering_default_widths"] = load_cfg().get("cat_ordering_default_widths", {})
-            html_engine.RENDERERS[dtype](render_data, pdf_path, brand=gen_brand)
+            html_engine.RENDERERS[dtype](data, pdf_path, brand=gen_brand)
             if dtype == "CAT":
                 # Page numbers/tabs are no longer stamped here — the Full
                 # Catalog Builder (catalog_builder.py) is the only place that
@@ -7334,8 +7279,6 @@ def api_preview_draft():
     draft["number"] = data.get("number") or "0000"
     draft["date"] = data.get("date") or datetime.date.today().isoformat()
     draft["rev"] = data.get("rev") or "0"
-    if dtype == "CAT":
-        draft["cat_ordering_default_widths"] = load_cfg().get("cat_ordering_default_widths", {})
     req_id = uuid.uuid4().hex
     req_dir = os.path.join(DRAFT_DIR, req_id)
     html_engine.set_render_skip_check(skip)
@@ -9678,12 +9621,10 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;gap:6px">
             <label style="margin:0">Column widths</label>
             <div style="display:flex;gap:6px">
-              <button type=button class=btn style="font-size:10px;padding:4px 8px" onclick="autoFitCatOrdColumns()" title="Excel-style autofit: every column left-to-right snaps to exactly what its own longest word/value needs, and the LAST column absorbs whatever's left — it grows or shrinks so the table always still adds up to the full page width">Auto-Fit Columns</button>
-              <button type=button class=btn style="font-size:10px;padding:4px 8px" onclick="saveCatOrdWidthsAsStandard()" title="Remember every column's CURRENT width (dragged or not) as the starting point for every future datasheet — still freely adjustable per document afterward">Save as Standard</button>
-              <button type=button class=btn style="font-size:10px;padding:4px 8px" onclick="resetCatOrdWidths()" title="Undo any manual dragging on this datasheet — back to the saved standard widths, or each column's own content where no standard is saved">Reset Widths</button>
+              <button type=button class=btn style="font-size:10px;padding:4px 8px" onclick="resetCatOrdWidths()" title="Puts every column back to its standard width and undoes any dragging">Auto Align Columns</button>
             </div>
           </div>
-          <p class="muted hide cat-ordering-info" style="font-size:10.5px;margin:0 0 6px">Drag a divider to make one column wider and its neighbor narrower — same total table width either way, bounded by the page margins same as the real printed table. "Auto-Fit Columns" is the Excel double-click-to-autofit equivalent: every column but the last snaps to its own content's exact need, left to right, and the last column takes whatever's left over (bigger or smaller). "Save as Standard" remembers the current widths for every future datasheet; "Reset Widths" undoes manual dragging back to that standard. Everything else about the table lives below, unchanged.</p>
+          <p class="muted hide cat-ordering-info" style="font-size:10.5px;margin:0 0 6px">Columns line up by themselves: Model No., Power, LED Layout, CCT, Beam Angle, Input Voltage and Lumen keep a standard width, and the others share the rest by what is typed in them. Drag a divider to change a width by hand. A column never gets narrower than its longest word. "Auto Align Columns" undoes the dragging.</p>
           <div id=cat-ord-widths style="overflow-x:auto;margin-bottom:14px"></div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;gap:6px">
             <label style="margin:0">Row heights</label>
@@ -14271,8 +14212,7 @@ let CAT_ORD_COL_CLIPBOARD=null;
 // points as CAT_ORD_COL_CLIPBOARD above.
 let CAT_ORD_CURRENT_VARIANT=0;
 // "Align Rows" toggle — per-document (saved on the draft/record like
-// ordering_columns itself, NOT a global setting the way
-// cat_ordering_default_widths is), so it round-trips through
+// ordering_columns itself), so it round-trips through
 // populateCatForm(). Recomputed fresh server-side every render (see
 // html_engine.py's _ord_row_min_height_pt) rather than a frozen snapshot,
 // so it stays correct if the data it's based on changes later.
@@ -18183,15 +18123,11 @@ function completeCatOrdVariant(){
 let CAT_ORD_AUTO_WEIGHTS=[];
 let CAT_ORD_AUTO_WEIGHTS_TIMER=null;
 let CAT_ORD_DRAG=null;
-// A column's effective weight is its own manual .width if the user has
-// already dragged it, else the last-known auto weight from the server
-// (html_engine.build_ordering_table — the exact function the real PDF uses,
-// see /api/cat-ordering-widths) so this widget's starting layout is never
-// out of sync with what actually prints. Falls back to a plain default
-// (6, the algorithm's own rough middle-of-the-road value) only for the
-// instant before that first fetch resolves.
+// Widths in px as the PDF prints them (/api/cat-ordering-widths). A column's
+// own .width is set only by dragging it.
 function catOrdEffectiveWeights(){
-  return CAT_ORD_COLS.map((c,i)=>(typeof c.width==='number'&&c.width>0)?c.width:(CAT_ORD_AUTO_WEIGHTS[i]||6))}
+  return CAT_ORD_COLS.map((c,i)=>CAT_ORD_AUTO_WEIGHTS[i]||c.width||58)}
+function catOrdHasManualWidths(){return CAT_ORD_COLS.some(c=>c.width>0)}
 function renderCatOrdWidthEditor(fromAutoFetch){
   const wrap=$('cat-ord-widths');if(!wrap)return;
   if(!CAT_ORD_COLS.length){wrap.innerHTML='';return}
@@ -18202,18 +18138,16 @@ function renderCatOrdWidthEditor(fromAutoFetch){
     CAT_ORD_COLS.map((c,i)=>
       '<div class=catordwbox style="flex:0 0 '+(weights[i]/total*100)+'%;min-width:0;box-sizing:border-box;background:#ec6b2f;color:#fff;font-size:9.5px;font-weight:700;padding:6px 7px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative;'+(i<n-1?'border-right:1px solid rgba(255,255,255,.35);':'')+'" title="'+escHtml(catOrdHeaderOf(c)||'(untitled)')+'">'+
         escHtml(catOrdHeaderOf(c)||'(untitled)')+
-        (i<n-1?'<div onmousedown="catOrdWidthDragStart(event,'+i+')" style="position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:ew-resize;z-index:2"></div>':'')+
+        (i<n-1?'<div onmousedown="catOrdWidthDragStart(event,'+i+')" style="position:absolute;top:0;right:0;width:8px;height:100%;cursor:ew-resize;z-index:2"></div>':'')+
       '</div>').join('')+
   '</div>';
   if(!fromAutoFetch)refreshCatOrdAutoWidths()}
 function refreshCatOrdAutoWidths(){
-  // Every column already manually sized — nothing auto left to look up.
-  if(CAT_ORD_COLS.every(c=>typeof c.width==='number'&&c.width>0))return;
   clearTimeout(CAT_ORD_AUTO_WEIGHTS_TIMER);
   CAT_ORD_AUTO_WEIGHTS_TIMER=setTimeout(async()=>{
-    const cols=CAT_ORD_COLS.map(c=>({label:c.label,values:c.values}));
+    const cols=CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined}));
     try{
-      const r=await fetch('/api/cat-ordering-widths',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordering_columns:cols})}).then(r=>r.json());
+      const r=await fetch('/api/cat-ordering-widths',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordering_columns:cols,ordering_manual_widths:catOrdHasManualWidths()})}).then(r=>r.json());
       if(r.weights){CAT_ORD_AUTO_WEIGHTS=r.weights;renderCatOrdWidthEditor(true)}
     }catch(e){}},
   300)}
@@ -18258,8 +18192,8 @@ function catOrdWidthDragEnd(){
   document.removeEventListener('mousemove',catOrdWidthDragMove);
   document.removeEventListener('mouseup',catOrdWidthDragEnd);
   if(d.liveWeightA!=null){
-    CAT_ORD_COLS[d.i].width=Math.round(d.liveWeightA*100)/100;
-    CAT_ORD_COLS[d.i+1].width=Math.round(d.liveWeightB*100)/100}
+    CAT_ORD_AUTO_WEIGHTS[d.i]=CAT_ORD_COLS[d.i].width=Math.round(d.liveWeightA*100)/100;
+    CAT_ORD_AUTO_WEIGHTS[d.i+1]=CAT_ORD_COLS[d.i+1].width=Math.round(d.liveWeightB*100)/100}
   CAT_ORD_DRAG=null;
   renderCatOrdWidthEditor();
   schedulePreview()}
@@ -18267,43 +18201,7 @@ function resetCatOrdWidths(){
   CAT_ORD_COLS.forEach(c=>{c.width=null});
   renderCatOrdWidthEditor();
   schedulePreview()}
-// Excel-style "double-click a column border to autofit" — as a button
-// instead of a gesture, and adapted for a table whose total width is
-// FIXED (it must always exactly span the page margins, unlike an Excel
-// sheet that's free to grow). Autofit can't give every column its own
-// exact ideal width AND keep that fixed total, so it works left to
-// right: every column except the LAST snaps straight to its own
-// content's exact safe weight (the same algorithm that sizes the real
-// printed PDF — html_engine.py's build_ordering_table, fetched fresh
-// here rather than trusting a possibly-stale cached value), and the
-// last column absorbs whatever weight is left over so the grand total
-// stays exactly what it was — it grows or shrinks depending on whether
-// the other columns needed more or less room than they had. A one-time
-// snap (same as Excel's double-click), not a live binding — every
-// column, including the last, stays freely drag-adjustable afterward.
-async function autoFitCatOrdColumns(){
-  const n=CAT_ORD_COLS.length;
-  if(n<2)return;
-  const total=catOrdEffectiveWeights().reduce((a,b)=>a+b,0)||1;
-  const cols=CAT_ORD_COLS.map(c=>({label:c.label,values:c.values}));
-  let ideal;
-  try{
-    const r=await fetch('/api/cat-ordering-widths',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordering_columns:cols})}).then(r=>r.json());
-    ideal=r.weights
-  }catch(e){}
-  if(!ideal||ideal.length!==n){toast('Could not compute column sizes — try again');return}
-  CAT_ORD_AUTO_WEIGHTS=ideal;
-  let sumIdeal=0;
-  for(let i=0;i<n-1;i++){
-    CAT_ORD_COLS[i].width=Math.round(ideal[i]*100)/100;
-    sumIdeal+=ideal[i]}
-  const lastWeight=Math.max(4,total-sumIdeal); // 4 = the algorithm's own general floor, so the last column can shrink to fit but never collapse to nothing
-  CAT_ORD_COLS[n-1].width=Math.round(lastWeight*100)/100;
-  renderCatOrdWidthEditor();
-  schedulePreview();
-  toast('Columns auto-fit to content, left to right')}
-// "Align Rows" — per explicit request, a toggle (not a one-time snap like
-// Auto-Fit Columns above) since what counts as this table's own "standard"
+// "Align Rows" — per explicit request, a toggle (not a one-time snap) since what counts as this table's own "standard"
 // row height can genuinely change later (more rows added, a value edited
 // into needing an extra line) and should keep tracking that, not freeze
 // whatever was true the moment it was clicked. The actual height math
@@ -18324,23 +18222,6 @@ function renderCatOrdAlignRowsBtn(){
   btn.style.background=CAT_ORD_ALIGN_ROWS?'var(--info)':'';
   btn.style.color=CAT_ORD_ALIGN_ROWS?'#fff':'';
   btn.style.borderColor=CAT_ORD_ALIGN_ROWS?'var(--info)':''}
-// Captures whatever width each column is CURRENTLY showing — a manual
-// drag if the user made one, else the last-known auto weight, i.e.
-// exactly catOrdEffectiveWeights()'s own definition of "current width" —
-// and remembers it per LABEL server-side (cat_ordering_default_widths) so
-// every future datasheet's same field starts from this same width, not
-// just this one document's. Keyed by label (not column position) since
-// that's what carries across different datasheets' own column sets.
-async function saveCatOrdWidthsAsStandard(){
-  const weights=catOrdEffectiveWeights();
-  const byLabel={};
-  CAT_ORD_COLS.forEach((c,i)=>{
-    const label=(c.label||'').trim();
-    if(label)byLabel[label]=weights[i]});
-  const r=await fetch('/api/cat-ordering-default-widths',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({weights:byLabel})}).then(r=>r.json());
-  if(r.error){alert(r.error);return}
-  toast('Saved as the standard column widths — new datasheets start from this')}
-
 // Photo rows split (Edy, 2026-11-20): checkbox off = standard sizes
 // (photo_rows_split 0); on = the slider sets the bottom row's share and
 // the top row gets the rest (photo_rows_split = top %).
@@ -18407,6 +18288,7 @@ function collectCatData(){
     specs:CAT_SPECS.filter(s=>(s.label||'').trim()||(s.values||[]).some(v=>(v||'').trim())).map(s=>({label:s.label,value:normSpecLabel(s.label)==='power'?formatCatSpecPowerValue(s.values):(s.values||['']).join('\n')})),
     finish_colors:CAT_FINISH,
     ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined})),
+    ordering_manual_widths:catOrdHasManualWidths(),
     ordering_align_rows:!!CAT_ORD_ALIGN_ROWS,
     ordering_parked:CAT_ORD_PARKED,
     fit_one_page:!!($('cat-fit-one-page')&&$('cat-fit-one-page').checked),
@@ -20260,8 +20142,10 @@ function populateCatForm(data){
   Object.entries(CAT_ORD_PARKED).forEach(([k,p])=>{
     const tidy=a=>a.map(v=>catTidyFor((p&&p.label)||k.replace(/^na:/,'').replace(/Spec$/,''),v));
     if(Array.isArray(p))CAT_ORD_PARKED[k]=tidy(p);else if(p&&Array.isArray(p.values))p.values=tidy(p.values)});
+  // widths saved before 2026-12-23 were on another scale: the template replaces them
+  if(!data.ordering_manual_widths)Object.values(CAT_ORD_PARKED).forEach(p=>{if(p)delete p.width});
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
-    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(typeof c.width==='number'&&c.width>0)?c.width:null}))
+    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(data.ordering_manual_widths&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   CAT_IMG={
     // placeholder: data.X_placeholder??true — a saved draft from before this
@@ -27594,7 +27478,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 23  # 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 24  # 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
@@ -27610,7 +27494,6 @@ def rerender_all_datasheets(backup=True):
     folder = folder_for("CAT", brand="SOLOLUCE")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_dir = os.path.join(engine.DATA_BASE, "_datasheet_backups", stamp)
-    widths = load_cfg().get("cat_ordering_default_widths", {})
     badge_library = load_cfg().get("cat_badge_library", [])
     done, failed = [], []
     for root, dirs, files in os.walk(folder):
@@ -27630,9 +27513,7 @@ def rerender_all_datasheets(backup=True):
                 if backup:
                     os.makedirs(backup_dir, exist_ok=True)
                     shutil.copy2(pdf_path, os.path.join(backup_dir, name))
-                render_data = dict(data)
-                render_data["cat_ordering_default_widths"] = widths
-                html_engine.RENDERERS["CAT"](render_data, pdf_path, brand="SOLOLUCE")
+                html_engine.RENDERERS["CAT"](data, pdf_path, brand="SOLOLUCE")
                 if "_pdf_sha1" in data:   # the PDF changed on purpose: refresh its fingerprint
                     engine.save_sidecar(pdf_path, dict(data, _pdf_sha1=engine.file_sha1(pdf_path)))
                 engine.save_markdown(pdf_path, "CAT", data, brand="SOLOLUCE", badge_library=badge_library)
