@@ -3385,9 +3385,13 @@ loading. Zoom, Single/Double and Fit still render directly.
 ## Ambient Temperature: From – to (2026-12-22)
 
 The value dropdown has "From – to…" next to "Custom…": two boxes, printed as
-"-20°C to +50°C" with no ± (`catAmbRange` / `catAmbText` / `catAmbParts` in
+"-20°C ~ +50°C" with no ± (`catAmbRange` / `catAmbText` / `catAmbParts` in
 app.py). A range typed into the ± box prints the same way. Old values such as
-"±-20˚C ~ +50°C" open in the two boxes and stay as saved until edited.
+"±-20˚C ~ +50°C" open in the two boxes.
+
+- Edy, 2026-12-23 (layout v26): the two are joined by " ~ " (was " to ").
+  `catTidyUnits` / `html_engine.tidy_units` also rewrite saved ranges, so
+  existing datasheets, drafts, dropdown lists and pins follow it.
 
 ## Starting up: the picture first (Edy, 2026-12-22)
 - Nothing that waits (cloud, network, big files) may run at import time in app.py: it delays the loading screen. Put cloud pulls in `_startup_pulls()`; the server starts only once `STARTUP_READY` is set, so the loading screen covers them.

@@ -1793,6 +1793,17 @@ def tidy_watt(v):
 _UNIT_SPACE_RE = re.compile(r"(\d)[ \t\u00a0]+(°|(?:K|mm|lm/W|lm|Hrs)(?![a-z]))", re.I)
 
 
+# A temperature range, however it was joined: "-20°C to +50°C", "\u00b1-20°C ~ 50°C".
+_TEMP_RANGE_RE = re.compile(
+    r"^[ \t]*\u00b1?([+-]?\d+(?:\.\d+)?)[°˚º]C[ \t]*(?:to|~|–|—)[ \t]*([+-]?\d+(?:\.\d+)?)[°˚º]C[ \t]*$",
+    re.I | re.M)
+
+
+def _temp_range(m):
+    """ "-20°C ~ +50°C" (Edy, 2026-12-23). Mirrors app.py's catAmbText."""
+    return " ~ ".join(("+" if float(n) > 0 else "") + f"{float(n):g}°C" for n in m.groups())
+
+
 def tidy_units(v):
     """No space before any unit the software adds (Edy, 2026-12-22): "12°",
     "2700K", "49*49mm", "500lm", "100lm/W", "50,000Hrs", "\u00b145°C".
@@ -1801,11 +1812,12 @@ def tidy_units(v):
     v = re.sub(r"°[ \t\u00a0]+C(?![a-z])", "°C", v)
     v = re.sub(r"°C(?:[ \t\u00a0]*°C)+", "°C", v)   # typed "55°C", and the app added its own
     v = re.sub(r"^\u00b1?[ \t\u00a0]*(n/a)[ \t\u00a0]*°C$", "N/A", v, flags=re.I)   # typed "N/A", wrapped by the app
+    v = _TEMP_RANGE_RE.sub(_temp_range, v)
     return re.sub(r"\u00b1[ \t\u00a0]+", "\u00b1", v)
 
 
 _UNIT_KEYS = {"power", "wattage", "cct", "beamangle", "cutout", "lumen",
-              "lifespan", "luminareefficacy", "ambienttemperature"}
+              "lifespan", "luminareefficacy", "ambienttemperature", "ambienttemp"}
 
 
 def has_unit(label):
