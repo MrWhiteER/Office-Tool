@@ -3441,3 +3441,10 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   (`catFrameSpecsNA`). Not a lock: each can be filled in again. Going off
   restores only the ones it marked (`ordering_parked.frameNA`). It runs on the
   user's click, never when a datasheet is opened.
+
+## Datasheet: shared columns start level with the first row (2026-12-23, layout v23)
+
+- The merged cells (CCT, Beam Angle, Input Voltage, Controls, Finish Options,
+  Options, Lamp) had 6px top padding against the row cells' 3px, so they sat
+  lower. Keep both top paddings equal. Only the first line lines up with row 1;
+  the values below are not matched to rows (Edy).
