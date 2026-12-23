@@ -3462,7 +3462,7 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 
 ## Datasheet: optional shape text under the Model No. (2026-12-23)
 
-- Edy: one table can hold round and box fittings. A **Shape (optional)** box sits under each
+- Edy: one table can hold round and box fittings. A **Shape (optional)** box sits next to each
   row's Model No.; pick one or type any word. Empty prints nothing. Edy picked plain grey text.
 - Stored as line 2 of the Model No. value (`"SLMAX\nBox"`), so the PDF needed no change.
   Always read the code with `catModelCode()`: the ordering code, dropdown history, pins and the
@@ -3481,3 +3481,6 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Dragged widths are px and count only with `ordering_manual_widths`; widths saved before this date
   were on another scale and are ignored. **Auto Align Columns** clears the dragging. It replaced
   Auto-Fit Columns, Save as Standard and Reset Widths, and `cat_ordering_default_widths` is unused.
+- The table follows the typing (Edy, 2026-12-23): `schedulePreview` also refreshes the width strip
+  (`refreshCatOrdAutoWidths`, asks the server only when the table changed), and the form's boxes grow with
+  their text (`field-sizing:content`), so nothing typed is cut off. No button press needed.

@@ -8029,6 +8029,8 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .catpin{border:none;background:none;cursor:pointer;color:var(--muted);opacity:.55;padding:5px;border-radius:6px;align-self:center;display:inline-flex;transition:opacity .15s,background .15s,color .15s}.catpin:hover{opacity:1;background:var(--tint);color:var(--amber2)}.catpin.on{opacity:1;color:var(--amber2);background:var(--tint)}
 .catna{border:1px solid var(--line);background:none;color:var(--muted);font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;cursor:pointer;flex:0 0 auto;transition:background .15s,color .15s}.catna:hover{background:var(--tint);color:var(--amber2)}.catna.on{background:var(--ink,#1f2937);border-color:var(--ink,#1f2937);color:#fff}
 .ordmovebtn{border:none;background:var(--surface-2);color:var(--muted);font-size:8px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:3px;transition:background .15s}.ordmovebtn:hover{background:var(--tint);color:var(--amber2)}.ordmovebtn:disabled{opacity:.3;cursor:default;background:var(--surface-2);color:var(--muted)}.ordmovebtn+.ordmovebtn{margin-top:1px}
+/* boxes grow with what is typed, so a long value is never cut off */
+#cat-ord-table textarea,#cat-ord-table select[onchange^=onCatOrd],#cat-ord-table input.cat-shape,#cat-ord-table input[placeholder="e.g. SLAUR"]{field-sizing:content;width:auto!important;min-width:110px;max-width:100%}
 .catordfieldicon{border:none;background:none;color:var(--ink);cursor:pointer;padding:3px;border-radius:5px;display:flex;transition:background .12s}.catordfieldicon:hover{background:var(--tint)}.catordfieldicon svg{width:16px;height:16px}
 /* Ordering Table variant tabs — small, symmetric, numbered boxes (per
    explicit request: "this can be also like tablet boxes... named as the
@@ -17428,7 +17430,7 @@ function onCatOrdShapeInput(ci,vi,val){
 function catOrdModelNoWrap(ci,vi,val,total,inner,canRemove){
   const shapes=[...new Set(CAT_SHAPES.concat(CAT_ORD_COLS[ci].values.map(catModelShape).filter(Boolean)))];
   return catOrdValueRowWrap(ci,vi,total,
-    '<div style="display:flex;flex-direction:column;gap:4px;width:130px">'+inner+
+    '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;min-width:0">'+inner+
       '<input list=cat-shape-list class=cat-shape style="width:100%;font-size:11px;box-sizing:border-box" placeholder="Shape (optional)" aria-label="Shape, optional" title="Prints under the Model No. Pick one or type your own. Leave empty to print nothing." value="'+escHtml(catModelShape(val))+'" oninput="onCatOrdShapeInput('+ci+','+vi+',this.value)">'+
       '<datalist id=cat-shape-list>'+shapes.map(x=>'<option value="'+escHtml(x)+'"></option>').join('')+'</datalist></div>',
     canRemove)}
@@ -17478,13 +17480,14 @@ function onCatOrdModelNoChange(ci,vi,sel){
 function onCatOrdModelNoCustomBlur(ci,vi,el){
   const key=ci+':'+vi;
   const value=el.value.trim();
-  if(!value){CAT_ORD_MODELNO_CUSTOM.delete(key);setCatOrdModelCode(ci,vi,'');renderCatOrdTable();onCatOrdValueBlur();return}
+  // after the cursor has reached the next box, see catOrdFocusKeeper
+  if(!value){CAT_ORD_MODELNO_CUSTOM.delete(key);setCatOrdModelCode(ci,vi,'');setTimeout(()=>{renderCatOrdTable();onCatOrdValueBlur()});return}
   const finish=()=>{
     CAT_ORD_MODELNO_CUSTOM.delete(key);
     setCatOrdModelCode(ci,vi,value);
     renderCatOrdTable();
     onCatOrdValueBlur()};
-  rememberCatModelNoOption(value).then(finish)}
+  rememberCatModelNoOption(value).then(()=>setTimeout(finish))}
 let CAT_ORD_OPTIONS_OPTIONS=[];
 async function loadCatOptionsOptions(){
   const r=await fetch('/api/cat-options-options').then(r=>r.json());
@@ -17960,6 +17963,17 @@ function catOrdFieldIconKey(c){
 // call, since a single cell no longer shows its own move/remove chrome
 // (that's one control per Variant card instead, see
 // moveCatOrdVariant/removeCatOrdVariant).
+// Leaving one box redraws the table a moment later, while the user may already
+// be typing in the next one (Model No. → Shape). Puts the cursor back there.
+function catOrdFocusKeeper(){
+  const el=document.activeElement,key=el&&$('cat-ord-table').contains(el)&&el.getAttribute('oninput');
+  if(!key)return ()=>{};
+  const v=el.value,a=el.selectionStart,b=el.selectionEnd;
+  return ()=>{
+    const n=[...$('cat-ord-table').querySelectorAll('[oninput]')].find(e=>e.getAttribute('oninput')===key);
+    if(!n)return;
+    n.focus({preventScroll:true});
+    if(n.value.trim()===v.trim()){n.value=v;n.setSelectionRange(a,b)}}}
 function renderCatOrdTable(){
   syncCatSpecRules();
   normalizeCatOrdLockstep();
@@ -18061,10 +18075,12 @@ function renderCatOrdTable(){
       '<div style="flex:0 0 120px;font-size:11px;color:var(--muted);padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(catOrdHeaderOf(c)||'(untitled)')+'</div>'+
       '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+(isCatOrdModelNoColumn(c.label)?catModelNoWarnHtml(catModelCode(c.values[vi])):'')+'</div>'+
     '</div>'}).join('');
+  const back=catOrdFocusKeeper();
   $('cat-ord-table').innerHTML=fieldsHtml+sharedHtml+navHtml+rowsHtml+
     '<div style="margin-top:10px">'+
       '<button type=button class=btn onclick="addCatOrdVariantAndFocus()">+ Add Variant</button>'+
     '</div>';
+  back();
   renderCatOrdWidthEditor();
   renderCatOrdAlignRowsBtn()}
 // Shared by the variant-nav header — unchanged from its old spot below the
@@ -18142,20 +18158,36 @@ function renderCatOrdWidthEditor(fromAutoFetch){
       '</div>').join('')+
   '</div>';
   if(!fromAutoFetch)refreshCatOrdAutoWidths()}
+// Runs on every change in the datasheet form (schedulePreview), so the strip
+// follows the typing without leaving the box. Asks only when the table changed.
+let CAT_ORD_WIDTHS_ASKED='';
 function refreshCatOrdAutoWidths(){
+  if(CAT_ORD_DRAG||!CAT_ORD_COLS.length)return;
   clearTimeout(CAT_ORD_AUTO_WEIGHTS_TIMER);
   CAT_ORD_AUTO_WEIGHTS_TIMER=setTimeout(async()=>{
-    const cols=CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined}));
+    const body=JSON.stringify({ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined})),ordering_manual_widths:catOrdHasManualWidths()});
+    if(body===CAT_ORD_WIDTHS_ASKED)return;
+    CAT_ORD_WIDTHS_ASKED=body;
     try{
-      const r=await fetch('/api/cat-ordering-widths',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordering_columns:cols,ordering_manual_widths:catOrdHasManualWidths()})}).then(r=>r.json());
-      if(r.weights){CAT_ORD_AUTO_WEIGHTS=r.weights;renderCatOrdWidthEditor(true)}
-    }catch(e){}},
-  300)}
+      const r=await fetch('/api/cat-ordering-widths',{method:'POST',headers:{'Content-Type':'application/json'},body}).then(r=>r.json());
+      if(body!==CAT_ORD_WIDTHS_ASKED)return;   // a newer change is on its way
+      if(CAT_ORD_DRAG){CAT_ORD_WIDTHS_ASKED='';return}
+      if(r.weights){CAT_ORD_AUTO_WEIGHTS=r.weights;applyCatOrdAutoWidths()}
+      else CAT_ORD_WIDTHS_ASKED='';
+    }catch(e){if(body===CAT_ORD_WIDTHS_ASKED)CAT_ORD_WIDTHS_ASKED=''}},
+  150)}
+// Same columns on screen: slide them to their new widths. Otherwise redraw.
+function applyCatOrdAutoWidths(){
+  const boxes=document.querySelectorAll('#cat-ord-widths-row .catordwbox');
+  if(boxes.length!==CAT_ORD_COLS.length||CAT_ORD_COLS.some((c,i)=>boxes[i].title!==(catOrdHeaderOf(c)||'(untitled)'))){renderCatOrdWidthEditor(true);return}
+  const w=catOrdEffectiveWeights(),total=w.reduce((a,b)=>a+b,0)||1;
+  boxes.forEach((b,i)=>{b.style.transition='flex-basis .18s ease-out';b.style.flexBasis=(w[i]/total*100)+'%'})}
 function catOrdWidthDragStart(ev,i){
   ev.preventDefault();ev.stopPropagation();
   const boxes=document.querySelectorAll('#cat-ord-widths-row .catordwbox');
   const boxA=boxes[i],boxB=boxes[i+1];
   if(!boxA||!boxB)return;
+  boxA.style.transition=boxB.style.transition='none';
   const weights=catOrdEffectiveWeights();
   CAT_ORD_DRAG={i,startX:ev.clientX,widthA:boxA.getBoundingClientRect().width,widthB:boxB.getBoundingClientRect().width,weightA:weights[i],weightB:weights[i+1],boxA,boxB};
   document.addEventListener('mousemove',catOrdWidthDragMove);
@@ -19454,7 +19486,7 @@ function showPreviewPages(n,draftId,fileRel){
 // matches the latest bump is ever allowed to touch the screen — any older
 // one is silently dropped, whatever order the responses actually arrive in.
 let previewTimer=null, previewSeq=0, previewInFlight=false, previewPending=false;
-function schedulePreview(){hideGenDone();ribSync();clearTimeout(previewTimer);previewTimer=setTimeout(runPreview,450)}
+function schedulePreview(){hideGenDone();ribSync();if(TYPE==='CAT')refreshCatOrdAutoWidths();clearTimeout(previewTimer);previewTimer=setTimeout(runPreview,450)}
 function fieldVal(el){return el.classList.contains('richbox')?richText(el):el.value}
 function setFieldVal(el,v){if(el.classList.contains('richbox'))el.innerHTML=v??'';else el.value=v??el.value}
 // Real bug, found live while verifying multi-document tabs: opening
