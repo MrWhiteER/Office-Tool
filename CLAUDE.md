@@ -3497,3 +3497,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Edy: the DIP Switch badge is a rectangle and must print as one, and a line holds at most 10 badges;
   the 11th starts a second line. `html_engine.badge_layout` splits the rows and gives every badge the
   same height (34px, less when the widest line needs it to fit). The form's own strip uses the same rows.
+
+## Datasheet: badge profiles (2026-12-23)
+
+- Under the Spec Badges title: named sets of badges, shown as buttons with their badge pictures (Edy's
+  pick of 3). One click replaces the sheet's badges with the set. "+ Save these badges as a profile"
+  makes one from the current badges; the pencil renames or deletes; "Save changes to ..." updates the
+  clicked one. Stored per PC in config.json as `cat_badge_profiles` (`[{name, keys}]`).
+- Badges from a profile carry `pf` (the Product Type at the click). `recomputeCatAutoBadges` keeps the
+  profile's Class / Indoor / Outdoor badges until the Product Type changes, and its IP badge only while
+  no IP Rating is typed. The sheet remembers the clicked one as `badge_profile`.

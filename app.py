@@ -3521,6 +3521,47 @@ def api_cat_badges_add():
     save_cfg(cfg)
     return jsonify({"badges": library})
 
+@app.get("/api/cat-badge-profiles")
+def api_cat_badge_profiles():
+    return jsonify({"profiles": load_cfg().get("cat_badge_profiles", [])})
+
+@app.post("/api/cat-badge-profiles-save")
+def api_cat_badge_profiles_save():
+    """Create a named badge set, or change an existing one. `old_name` says
+    which one is being changed; without it a used name is refused, so a new
+    profile can never replace another by accident."""
+    data = request.json or {}
+    name = " ".join((data.get("name") or "").split())[:40]
+    old = (data.get("old_name") or "").strip()
+    keys = list(dict.fromkeys(k for k in (data.get("keys") or []) if isinstance(k, str) and k))
+    if not name:
+        return jsonify({"error": "Give the profile a name."}), 400
+    if not keys:
+        return jsonify({"error": "Pick at least one badge first."}), 400
+    cfg = load_cfg()
+    profiles = list(cfg.get("cat_badge_profiles", []))
+    at = next((i for i, p in enumerate(profiles) if old and p["name"].lower() == old.lower()), None)
+    if any(p["name"].lower() == name.lower() and i != at for i, p in enumerate(profiles)):
+        return jsonify({"error": f'There is already a profile called "{name}".'}), 400
+    if at is None:
+        profiles.append({"name": name, "keys": keys})
+    else:
+        profiles[at] = {"name": name, "keys": keys}
+    cfg["cat_badge_profiles"] = profiles
+    _log_change(cfg, "add" if at is None else "edit", "cat_badge_profiles", "Badge Profiles", name)
+    save_cfg(cfg)
+    return jsonify({"profiles": profiles})
+
+@app.post("/api/cat-badge-profiles-remove")
+def api_cat_badge_profiles_remove():
+    name = ((request.json or {}).get("name") or "").strip()
+    cfg = load_cfg()
+    profiles = [p for p in cfg.get("cat_badge_profiles", []) if p["name"] != name]
+    cfg["cat_badge_profiles"] = profiles
+    _log_change(cfg, "remove", "cat_badge_profiles", "Badge Profiles", name)
+    save_cfg(cfg)
+    return jsonify({"profiles": profiles})
+
 @app.post("/api/add-unit")
 def api_add_unit():
     unit = (request.json or {}).get("unit", "").strip()
@@ -8004,6 +8045,21 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .itemsbulkbar .bulkdel:hover{background:var(--danger-line)}
 .itempastebar{display:block;width:100%;border:2px dashed var(--amber);border-radius:10px;background:transparent;color:var(--amber2);font-size:13px;font-weight:600;padding:12px;cursor:pointer;margin-top:10px;text-align:center;font-family:inherit}
 .itempastebar:hover{background:var(--tint)}
+#cat-badge-profiles{margin-bottom:12px}
+.bphead{font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px}
+.bplist{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.bpitem{position:relative;display:flex;border:1px solid var(--border);border-radius:9px;background:var(--card-bg);min-width:0}
+.bpitem.on{border-color:var(--amber);background:var(--tint);box-shadow:inset 0 0 0 1px var(--amber)}
+.bpuse{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:12.5px;color:var(--ink);text-align:left;padding:8px 28px 8px 10px;cursor:pointer}
+.bpuse b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bpuse{display:flex;flex-direction:column}
+.bpuse b{max-width:100%}
+.bpthumbs{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}
+.bpthumbs img{display:block;height:18px;background:#fff}
+.bpedit{position:absolute;top:4px;right:4px;border:0;background:none;color:var(--muted);cursor:pointer;font-size:12px;padding:3px 5px;border-radius:5px}
+@media (hover:hover){.bpedit:hover{background:var(--seg-bg);color:var(--ink)}}
+.bpactions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.bpactions input{flex:1;min-width:140px}
 .dspill{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:600;font-family:inherit;color:var(--amber2);background:var(--tint);border:1px solid #f0dfb8;border-radius:20px;padding:3px 8px;text-decoration:none;white-space:nowrap;cursor:pointer}
 .dspill:hover{background:var(--amber);color:var(--brand-dark)}
 .dspillicon{padding:3px 7px;font-size:12px}
@@ -9556,6 +9612,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       <div class="card cat-only" id=cat-sec-badges>
         <div class=ch style=cursor:pointer onclick="toggleCatSection('badges')">Spec Badges<span id=cat-sec-badges-chev>▾</span></div>
         <div class=cb id=cat-sec-badges-body>
+        <div id=cat-badge-profiles></div>
         <div id=cat-badges-rows></div>
         </div>
       </div>
@@ -13532,7 +13589,7 @@ function resetCatForm(){
   $('cat-family-details').classList.add('hide');
   renderCatFamilyField('');
   $('cat-note').value=CAT_DEFAULT_NOTE;
-  CAT_BADGES=CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
+  CAT_BADGES=CAT_STANDARD_BADGE_KEYS.map(key=>({key}));CAT_BADGE_PROFILE='';CAT_BP_NAMING=null;
   CAT_SPECS=CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
   CAT_FINISH=[];CAT_COL_SEQ=0;CAT_ORD_COL_CLIPBOARD=null;CAT_ORD_CURRENT_VARIANT=0;CAT_ORD_ALIGN_ROWS=false;CAT_ORD_PARKED={};
   CAT_INPUT_HISTORY={};CAT_FAMILY_HISTORY={};CAT_FAMILY_HIST_TOKEN++;
@@ -14508,8 +14565,12 @@ function recomputeCatAutoBadges(){
     Indoor:{cls:'class-2-fixture',io:'designed-for-use-inside-buildings-only'},
     Striplight:{cls:'class-3-fixture',io:null}};
   const pick=AUTO_CLASS_IO[type];
-  const desiredClassIO=[];
+  let desiredClassIO=[];
   if(pick){desiredClassIO.push(pick.cls);if(pick.io)desiredClassIO.push(pick.io)}
+  // A badge profile's own Class / Indoor / Outdoor badges count until the
+  // Product Type is changed (pf = the type when the profile was clicked).
+  const fromProfile=CAT_BADGES.filter(b=>b.pf===type&&CAT_ALL_CLASS_IO_KEYS.includes(b.key)).map(b=>b.key);
+  if(fromProfile.length)desiredClassIO=fromProfile;
   CAT_BADGES=CAT_BADGES.filter(b=>!CAT_ALL_CLASS_IO_KEYS.includes(b.key)||desiredClassIO.includes(b.key));
   desiredClassIO.forEach(k=>{if(!CAT_BADGES.some(b=>b.key===k))CAT_BADGES.push({key:k})});
   const allIpKeys=Object.values(CAT_IP_BADGE_KEYS);
@@ -14524,6 +14585,9 @@ function recomputeCatAutoBadges(){
       const m=(v||'').match(/(\d{2})/);
       const bk=m&&CAT_IP_BADGE_KEYS[m[1]];
       if(bk&&!seen.has(bk)){seen.add(bk);desiredIp.push(bk)}})}
+  // No IP Rating typed yet: the profile's IP badge stays. A typed one wins,
+  // so the badge can never disagree with the printed IP Rating.
+  if(!desiredIp.length)CAT_BADGES.forEach(b=>{if(b.pf!==undefined&&allIpKeys.includes(b.key))desiredIp.push(b.key)});
   CAT_BADGES=CAT_BADGES.filter(b=>!allIpKeys.includes(b.key)||desiredIp.includes(b.key));
   desiredIp.forEach(k=>{if(!CAT_BADGES.some(b=>b.key===k))CAT_BADGES.push({key:k})})}
 function onCatProductTypeChange(){recomputeCatAutoBadges();renderCatBadges()}
@@ -14607,7 +14671,58 @@ function renderCatBadgesPicker(){
 // refresh together on every data change — cheap enough (same "always
 // fully re-render" convention every other list in this app already uses)
 // and means the modal is never stale the next time it's opened.
-function renderCatBadges(){renderCatBadgesSummary();renderCatBadgesPicker()}
+function renderCatBadges(){renderCatBadgesSummary();renderCatBadgesPicker();renderCatBadgeProfiles()}
+// Badge profiles (Edy, 2026-12-23): a named set of badges, one click puts the
+// whole set on the datasheet in place of what was there.
+let CAT_BADGE_PROFILES=[],CAT_BADGE_PROFILE='',CAT_BP_NAMING=null;   // naming: null, '' = new, or the name being renamed
+async function loadCatBadgeProfiles(){
+  const r=await fetch('/api/cat-badge-profiles').then(r=>r.json());
+  if(r.profiles)CAT_BADGE_PROFILES=r.profiles;
+  renderCatBadgeProfiles()}
+function applyCatBadgeProfile(i){
+  const p=CAT_BADGE_PROFILES[i];if(!p)return;
+  const type=$('cat-producttype').value;
+  CAT_BADGES=p.keys.filter(k=>CAT_BADGE_LIBRARY.some(b=>b.key===k)).map(k=>({key:k,pf:type}));
+  CAT_BADGE_PROFILE=p.name;CAT_BP_NAMING=null;
+  recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
+async function catBadgeProfilePost(path,body){
+  const r=await fetch('/api/cat-badge-profiles-'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+  if(r.error){toast(r.error);return false}
+  CAT_BADGE_PROFILES=r.profiles;return true}
+function nameCatBadgeProfile(v){CAT_BP_NAMING=v;renderCatBadgeProfiles();const el=$('cat-bp-name');if(el){el.focus();el.select()}}
+async function saveCatBadgeProfileName(){
+  const name=$('cat-bp-name').value.trim(),old=CAT_BP_NAMING;
+  const p=old&&CAT_BADGE_PROFILES.find(x=>x.name===old);
+  if(!await catBadgeProfilePost('save',{name,old_name:old||'',keys:p?p.keys:CAT_BADGES.map(b=>b.key)}))return;
+  if(!old||CAT_BADGE_PROFILE===old)CAT_BADGE_PROFILE=name.replace(/\s+/g,' ').slice(0,40).trim();
+  CAT_BP_NAMING=null;renderCatBadgeProfiles();toast(old?'Profile renamed':'Profile saved')}
+async function updateCatBadgeProfile(){
+  if(await catBadgeProfilePost('save',{name:CAT_BADGE_PROFILE,old_name:CAT_BADGE_PROFILE,keys:CAT_BADGES.map(b=>b.key)})){renderCatBadgeProfiles();toast('Profile updated')}}
+async function removeCatBadgeProfile(btn){
+  if(!btn.dataset.armed){btn.dataset.armed='1';btn.textContent='Sure? Delete';setTimeout(()=>{if(btn.isConnected){delete btn.dataset.armed;btn.textContent='Delete'}},2500);return}
+  const name=CAT_BP_NAMING;
+  if(!await catBadgeProfilePost('remove',{name}))return;
+  if(CAT_BADGE_PROFILE===name)CAT_BADGE_PROFILE='';
+  CAT_BP_NAMING=null;renderCatBadgeProfiles();toast('Profile deleted')}
+function catBpThumbs(p){return p.keys.map(k=>CAT_BADGE_LIBRARY.find(b=>b.key===k)).filter(Boolean).map(b=>'<img src="/static/cat_badges/'+b.filename+'" title="'+escHtml(b.label)+'">').join('')}
+function renderCatBadgeProfiles(){
+  const host=$('cat-badge-profiles');if(!host)return;
+  const cur=CAT_BADGE_PROFILES.find(p=>p.name===CAT_BADGE_PROFILE);
+  const same=cur&&cur.keys.length===CAT_BADGES.length&&cur.keys.every(isCatBadgeSelected);
+  const items=CAT_BADGE_PROFILES.map((p,i)=>{
+    const on=p===cur;
+    return '<div class="bpitem'+(on?' on':'')+'"><button type=button class=bpuse onclick="applyCatBadgeProfile('+i+')"><b>'+escHtml(p.name)+'</b>'+
+      '<span class=bpthumbs>'+catBpThumbs(p)+'</span></button>'+
+      '<button type=button class=bpedit title="Rename or delete" data-n="'+escHtml(p.name)+'" onclick="nameCatBadgeProfile(this.dataset.n)">✎</button></div>'}).join('');
+  const add='<button type=button class="dspill bpadd" onclick="nameCatBadgeProfile(\'\')">+ Save these badges as a profile</button>';
+  const upd=cur&&!same?'<button type=button class="dspill bpadd" onclick=updateCatBadgeProfile()>Save changes to "'+escHtml(cur.name)+'"</button>':'';
+  host.innerHTML='<div class=bphead>Badge profiles</div>'+
+    '<div class=bplist>'+items+'</div>'+
+    (CAT_BP_NAMING===null?'<div class=bpactions>'+add+upd+'</div>':
+      '<div class=bpactions><input id=cat-bp-name maxlength=40 placeholder="Profile name, e.g. Indoor Downlight" value="'+escHtml(CAT_BP_NAMING)+'" onkeydown="if(event.key===\'Enter\')saveCatBadgeProfileName();else if(event.key===\'Escape\'){CAT_BP_NAMING=null;renderCatBadgeProfiles()}">'+
+      '<button type=button class=btn onclick=saveCatBadgeProfileName()>Save</button>'+
+      (CAT_BP_NAMING?'<button type=button class=btn style="color:var(--danger)" onclick=removeCatBadgeProfile(this)>Delete</button>':'')+
+      '<button type=button class=btn onclick="CAT_BP_NAMING=null;renderCatBadgeProfiles()">Cancel</button></div>')}
 function pickCatCustomBadgeImage(){
   const label=$('cat-badge-custom-label').value.trim();
   if(!label){alert('Enter a name for this badge first.');return}
@@ -18307,6 +18422,7 @@ function collectCatData(){
     extra_photo_2:CAT_IMG.extra2.src, extra_photo_2_zoom:CAT_IMG.extra2.zoom, extra_photo_2_x:CAT_IMG.extra2.x, extra_photo_2_y:CAT_IMG.extra2.y, extra_photo_2_mask:CAT_IMG.extra2.mask, extra_photo_2_mask_anchor_x:CAT_IMG.extra2.maskAnchorX, extra_photo_2_mask_anchor_y:CAT_IMG.extra2.maskAnchorY, extra_photo_2_label:CAT_IMG.extra2.label, extra_photo_2_show:!!CAT_IMG.extra2.show, extra_photo_2_vmerged:!!CAT_IMG.extra2.vmerged, extra_photo_2_placeholder:CAT_IMG.extra2.placeholder!==false,
     extra_photo_3:CAT_IMG.extra3.src, extra_photo_3_zoom:CAT_IMG.extra3.zoom, extra_photo_3_x:CAT_IMG.extra3.x, extra_photo_3_y:CAT_IMG.extra3.y, extra_photo_3_mask:CAT_IMG.extra3.mask, extra_photo_3_mask_anchor_x:CAT_IMG.extra3.maskAnchorX, extra_photo_3_mask_anchor_y:CAT_IMG.extra3.maskAnchorY, extra_photo_3_label:CAT_IMG.extra3.label, extra_photo_3_merged:!!CAT_IMG.extra3.merged, extra_photo_3_placeholder:CAT_IMG.extra3.placeholder!==false,
     badges:CAT_BADGES.filter(b=>b.key),
+    ...(CAT_BADGE_PROFILE?{badge_profile:CAT_BADGE_PROFILE}:{}),
     // Luminare Efficacy deliberately stays '\n'-joined here (the normal,
     // lossless multi-value convention) rather than compact-joined like
     // Power — Power can safely afford to lose its per-value breakdown on
@@ -20163,6 +20279,7 @@ function populateCatForm(data){
   $('cat-note').value=data.note||CAT_DEFAULT_NOTE;
   $('cat-ordcode').value=data.ordering_code_example||'';
   CAT_BADGES=(data.badges&&data.badges.length)?data.badges:CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
+  CAT_BADGE_PROFILE=data.badge_profile||'';CAT_BP_NAMING=null;
   CAT_SPECS=(data.specs&&data.specs.length)
     ?data.specs.map(s=>({label:s.label,values:(s.value||'').split('\n').map(v=>catTidyFor(s.label,v))}))
     :CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
@@ -23688,7 +23805,7 @@ function bootApp(){
   // in the default ARTEMIS format before the real profile is known.
   ribInit();ribInitLists();Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
-  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
+  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatBadgeProfiles();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');
   initRichText();
   renderRichSwatches();
