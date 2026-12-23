@@ -1207,9 +1207,9 @@
          stays as tall as its own content. Without it the rows were stretched
          to fit e.g. a 4-entry CCT list next to 2 short rows. -->
     {% set n_rows = ordering_table.rows|length %}
-    <div style="display:grid;grid-template-columns:{{ ordering_table.col_template }};{% if ordering_table.merged and n_rows %}grid-template-rows:auto repeat({{ n_rows }}, auto) 1fr;{% endif %}">
+    <div id=ord-grid style="display:grid;grid-template-columns:{{ ordering_table.col_template }};{% if ordering_table.merged and n_rows %}grid-template-rows:auto repeat({{ n_rows }}, auto) 1fr;{% endif %}">
       {% for label in ordering_table.labels %}
-      <div style="background:#ec6b2f;padding:5.5px 6.2px;color:#fff;font-weight:700;font-size:11px;white-space:normal;word-break:normal;line-height:1.25;min-width:0;{% if not loop.last %}border-right:1px solid #f19063;{% endif %}">{{ label.text }}</div>
+      <div class=ord-head style="background:#ec6b2f;padding:5.5px 6.2px;color:#fff;font-weight:700;font-size:11px;white-space:normal;word-break:normal;line-height:1.25;min-width:0;{% if not loop.last %}border-right:1px solid #f19063;{% endif %}">{{ label.text }}</div>
       {% endfor %}
       <!-- CCT/Beam Angle (see build_ordering_table's own merge_col_idxs
            comment) print as ONE cell spanning every data row instead of
@@ -1496,7 +1496,65 @@
     var imgs=bottomRow.querySelectorAll('img[data-pan-x]');
     for(var i=0;i<imgs.length;i++){applyOne(imgs[i])}
   }
-  window.__panReady=applyAll().then(autoSizeTopRowToPicture).then(alignRsptBottomRow)})();
+  // Crafting table: no word may run past its column line (Edy, 2026-12-23).
+  // The widths from html_engine (automatic, standard or dragged) are only
+  // estimates, so measure what each column's longest unbreakable word needs
+  // and move the missing room over from columns that have some to spare:
+  // empty space first, then room that only saves a line wrap. When the whole
+  // table is too full for that, its text shrinks by up to 12%; if that is
+  // still not enough, long values may also wrap after * + / , and as a last
+  // step the table shrinks further. The measured width includes the cell's
+  // own side padding, so the gap to the line is the same in every box. A
+  // table where everything already fits is left exactly as it was.
+  function fitOrdTable(){
+    var g=document.getElementById('ord-grid');
+    if(!g)return;
+    var n=g.querySelectorAll('.ord-head').length,orig=g.style.gridTemplateColumns;
+    function tracks(t){g.style.gridTemplateColumns=t;
+      return getComputedStyle(g).gridTemplateColumns.split(' ').map(parseFloat)}
+    function needs(){return tracks('repeat('+n+',min-content)').map(function(v){return v+.5})}
+    function sum(a){return a.reduce(function(x,y){return x+y},0)}
+    // "220-240V" stays in one piece
+    g.querySelectorAll('div').forEach(function(d){
+      if(!d.children.length&&/^\S*\d-\d\S*$/.test(d.textContent.trim()))d.style.whiteSpace='nowrap'});
+    var now=tracks(orig),total=sum(now),need=needs();
+    if(need.every(function(v,i){return v<=now[i]+.5})){g.style.gridTemplateColumns=orig;return}
+    var out,k0=total/sum(need);
+    if(k0<1&&k0>=.88){
+      g.style.zoom=k0;
+      now=tracks(orig);total=sum(now);need=needs();
+      // rounding: never leave it a hair over
+      if(sum(need)>total){var k1=total/sum(need);need=need.map(function(v){return v*k1})}
+    }
+    if(sum(need)<=total+.01){
+      var heads=g.querySelectorAll('.ord-head');
+      heads.forEach(function(h){h.style.width='min-content'});
+      var oneLine=tracks('repeat('+n+',max-content)');
+      heads.forEach(function(h){h.style.width=''});
+      out=now.map(function(v,i){return Math.max(v,need[i])});
+      var soft=out.map(function(v,i){return Math.min(v,Math.max(need[i],oneLine[i]+.5))});
+      [soft,need].forEach(function(floor){
+        var over=sum(out)-total,spare=sum(out)-sum(floor);
+        if(over<=0||spare<=0)return;
+        var k=Math.min(1,over/spare);
+        out=out.map(function(v,i){return v-(v-floor[i])*k})});
+    }else{
+      var w=document.createTreeWalker(g,NodeFilter.SHOW_TEXT),nodes=[],t;
+      while(t=w.nextNode())if(!t.parentElement.closest('.ord-head')&&/[*+\/,]\S/.test(t.data))nodes.push(t);
+      nodes.forEach(function(t){
+        var f=document.createDocumentFragment();
+        t.data.split(/(?<=[*+\/,])(?=\S)/).forEach(function(part,i){
+          if(i)f.appendChild(document.createElement('wbr'));
+          f.appendChild(document.createTextNode(part))});
+        t.parentNode.replaceChild(f,t)});
+      var least=needs(),room=total-sum(least),want=sum(need)-sum(least);
+      if(room<0)g.style.zoom=total/sum(least);
+      out=least.map(function(v,i){return room>0&&want>0?v+(need[i]-v)*room/want:v});
+    }
+    var all=sum(out);
+    g.style.gridTemplateColumns=out.map(function(v){return (v/all*100).toFixed(4)+'%'}).join(' ')}
+  var ordReady=Promise.all([document.fonts.load('9px Gotham'),document.fonts.load('700 11px Gotham')]).then(fitOrdTable);
+  window.__panReady=ordReady.then(applyAll).then(autoSizeTopRowToPicture).then(alignRsptBottomRow)})();
 </script>
 </body>
 </html>

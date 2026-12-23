@@ -3454,3 +3454,8 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Header cells carry a 1px `border-right` like the cells below, in soft orange
   (#f19063) so it blends into the header (Edy),
   so each column line is one thickness from top to bottom (Edy, 2026-12-23).
+- No word may cross a column line, and the gap beside the line is the same in
+  every box (Edy). `fitOrdTable()` in `sololuce_datasheet.html` measures the
+  real words before printing and corrects the widths from `build_ordering_table`
+  (dragged ones too): borrow room from roomier columns, then shrink the table
+  text up to 12%, then wrap after * + / , . Tables that fit are not touched.
