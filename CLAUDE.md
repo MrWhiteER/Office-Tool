@@ -3436,3 +3436,8 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   (`html_engine.is_frame_only`, JS `catFrameAuto`). The **Frame only** tick
   under Fit to one page shows that and can be changed by hand. Saved as
   `frame_only`: null follows the specs, true/false is the user's own choice.
+- Frame only going on (the tick, Lamp, or Power N/A) marks Lifespan, Light
+  Source, Luminaire Efficacy, Power Factor and Ambient Temperature N/A
+  (`catFrameSpecsNA`). Not a lock: each can be filled in again. Going off
+  restores only the ones it marked (`ordering_parked.frameNA`). It runs on the
+  user's click, never when a datasheet is opened.

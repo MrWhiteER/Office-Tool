@@ -14788,8 +14788,8 @@ async function rememberCatSpecValue(label,value){
 // with the datasheet) and comes back when N/A is switched off.
 function catIsNA(v){return /^(n\s*[\/.]\s*a\.?|na)$/i.test(String(v||'').trim())}
 function catSpecIsNA(s){const v=(s&&s.values||[]).filter(x=>String(x||'').trim());return v.length>0&&v.every(catIsNA)}
-function setCatSpecNA(i,on){
-  const s=CAT_SPECS[i];if(!s)return;
+function catSpecNASet(i,on){
+  const s=CAT_SPECS[i];
   const k='na:'+catSpecKey(s.label);
   if(on){
     const keep=s.values.filter(v=>String(v||'').trim()&&!catIsNA(v));
@@ -14798,8 +14798,14 @@ function setCatSpecNA(i,on){
   else{
     const back=CAT_ORD_PARKED[k];delete CAT_ORD_PARKED[k];
     s.values=(back&&back.length)?back.slice():['']}
-  [CAT_SPEC_VALUE_CUSTOM,CAT_SPEC_POWER_CUSTOM,CAT_SPEC_AMB_RANGE].forEach(set=>[...set].forEach(x=>{if(x.startsWith(i+':'))set.delete(x)}));
-  renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
+  [CAT_SPEC_VALUE_CUSTOM,CAT_SPEC_POWER_CUSTOM,CAT_SPEC_AMB_RANGE].forEach(set=>[...set].forEach(x=>{if(x.startsWith(i+':'))set.delete(x)}))}
+function setCatSpecNA(i,on){
+  if(!CAT_SPECS[i])return;
+  const was=catFrameOn();
+  catSpecNASet(i,on);
+  catFrameSpecsNA(was);
+  catSpecsRedraw()}
+function catSpecsRedraw(){renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
 let CAT_SPEC_VALUE_CUSTOM=new Set();
 function catSpecValueCellHtml(i,vi,s){
   const key=catSpecKey(s.label);
@@ -15033,13 +15039,15 @@ function catSpecLampSwitchHtml(i,s){
 function setCatSpecLamp(i,on){
   const s=CAT_SPECS[i];
   if(!s||isCatOrdLampColumn(s.label)===on)return;
+  const was=catFrameOn();
   const keep=s.values.slice();
   const back=CAT_ORD_PARKED[on?'lampSpec':'powerSpec'];
   delete CAT_ORD_PARKED[on?'lampSpec':'powerSpec'];
   CAT_ORD_PARKED[on?'powerSpec':'lampSpec']=keep;
   s.label=on?'Lamp':'Power';
   s.values=(back&&back.length)?back.slice():[''];
-  renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
+  catFrameSpecsNA(was);
+  catSpecsRedraw()}
 function addCatSpec(){CAT_SPECS.push({label:'',values:['']});renderCatSpecs();schedulePreview()}
 function removeCatSpec(i){CAT_SPECS.splice(i,1);if(!CAT_SPECS.length)CAT_SPECS.push({label:'',values:['']});renderCatSpecs();schedulePreview()}
 
@@ -16396,8 +16404,27 @@ function catOrdParkCol(key,hide,match){
 let CAT_FRAME_ONLY=null;
 function catFrameAuto(){
   return !!catSpecLampSpec()||catSpecIsNA(CAT_SPECS.find(s=>normSpecLabel(s.label)==='power'))}
-function syncCatFrameTick(){$('cat-frame-only').checked=CAT_FRAME_ONLY===null?catFrameAuto():CAT_FRAME_ONLY}
-function setCatFrameOnly(on){CAT_FRAME_ONLY=on===catFrameAuto()?null:on;schedulePreview()}
+function catFrameOn(){return CAT_FRAME_ONLY===null?catFrameAuto():CAT_FRAME_ONLY}
+function syncCatFrameTick(){$('cat-frame-only').checked=catFrameOn()}
+function setCatFrameOnly(on){
+  const was=catFrameOn();
+  CAT_FRAME_ONLY=on===catFrameAuto()?null:on;
+  catFrameSpecsNA(was);
+  catSpecsRedraw()}
+// Frame only going on marks these specs N/A (Edy, 2026-12-23). Not a lock:
+// each can be filled in again. Going off brings back only the ones it marked
+// itself (CAT_ORD_PARKED.frameNA). Runs on the user's click, never on open.
+const CAT_FRAME_NA_SPECS=['lifespan','lightsource','luminareefficacy','powerfactor','ambienttemperature','ambienttemp'];
+function catFrameSpecsNA(was){
+  const on=catFrameOn();
+  if(on===was)return;
+  const marked=CAT_ORD_PARKED.frameNA||[];
+  delete CAT_ORD_PARKED.frameNA;
+  const now=[];
+  CAT_SPECS.forEach((s,i)=>{
+    const k=catSpecKey(s.label);
+    if(on?(CAT_FRAME_NA_SPECS.includes(k)&&!catSpecIsNA(s)):(marked.includes(k)&&catSpecIsNA(s))){catSpecNASet(i,on);now.push(k)}});
+  if(on&&now.length)CAT_ORD_PARKED.frameNA=now}
 function syncCatSpecRules(){
   syncCatFrameTick();
   const lamp=catSpecLampValues();
