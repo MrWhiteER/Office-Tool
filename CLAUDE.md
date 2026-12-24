@@ -3576,3 +3576,9 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   follows the Mounting Type (ground, surface; recessed = Accent & Effect Lights). Drafts are renamed once per PC. Form data and
   PDFs are first copied to `_datasheet_backups`. File names keep the old category until the next Generate, so All Docs shows
   the saved category, not the one in the file name.
+
+## Datasheet: Model No. always in capitals (2026-12-24, layout v29)
+
+- Edy: the crafting table's Model No. is always capitals. The box capitalises while typing; `catModelCode` (JS) and
+  `html_engine.model_no_caps` do the same for picks, presets, pins, history, old datasheets and drafts, and the Model No. part
+  of the Ordering Code Example. The optional shape text (line 2, "Box") stays as typed.

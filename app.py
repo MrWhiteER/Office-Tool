@@ -984,6 +984,9 @@ def load_cfg():
     for store in (c["cat_spec_values"], c.get("cat_pinned") or {}):
         for k in store:
             store[k] = html_engine.tidy_unit_list(k, store[k])
+    for store, k in ((c, "cat_modelno_options"), (c.get("cat_pinned") or {}, "modelno")):
+        if store.get(k):   # Model No. always in capitals (Edy, 2026-12-24)
+            store[k] = list(dict.fromkeys(str(v).upper() for v in store[k]))
     # Standard Finish Color palette — seeded from the real catalogue's own
     # AGATA options (Finish Color Options: Black/White/Mustard Yellow/Mint
     # Blue/Rose) plus "Grey". Only Black/White/Grey show directly on the DSB
@@ -3258,7 +3261,7 @@ def api_cat_modelno_options():
 
 @app.post("/api/cat-modelno-options-add")
 def api_cat_modelno_options_add():
-    value = (request.json or {}).get("value", "").strip()
+    value = (request.json or {}).get("value", "").strip().upper()
     cfg = load_cfg()
     options = cfg.get("cat_modelno_options", [])
     if value and value not in options:
@@ -14356,6 +14359,7 @@ function catHistNormOpt(kind,o){
   if(kind==='cct')return o.replace(/\s*K$/i,'').trim();
   if(kind==='voltage')return voltageShortCode(o);
   if(kind==='size')return stripCatOrdSizeMm(o);
+  if(kind==='modelno')return o.toUpperCase();
   if(kind==='power'||kind==='beamangle'||kind==='cutout')return o.replace(/\s+/g,'');
   return o}
 // Same, from a stored cell value (two-line "code\nfull" values included).
@@ -15030,6 +15034,7 @@ function catTidyUnits(v){
 const CAT_UNIT_KEYS=['power','wattage','cct','beamangle','cutout','lumen','lifespan','luminareefficacy','ambienttemperature','ambienttemp'];
 function catTidyFor(label,v){
   const k=normSpecLabel(label);
+  if(k.replace(/\.$/,'')==='modelno')return catModelJoin(catModelCode(v),catModelShape(v));
   return CAT_UNIT_KEYS.includes(k)||k.startsWith('size')?catTidyUnits(v):v}
 function appendCatSpecSuffix(v,suffix){
   v=(v||'').trim();
@@ -17103,6 +17108,7 @@ function onCatOrdValueUnitBlur(ci,vi,el){
 function catOrdCodeSegment(label,firstValue){
   const code=(firstValue||'').split('\n')[0].trim();
   const key=normSpecLabel(label);
+  if(key.startsWith('modelno'))return code.toUpperCase();
   if(key==='power')return code.replace(/\s+/g,'');
   if(key==='beamangle')return code.replace(/°/g,'').replace(/\s+/g,'');
   if(key==='inputvoltage')return voltageOrderCode(voltageFullSpecOf(firstValue||'').trim());
@@ -17796,7 +17802,7 @@ async function loadCatModelNoOptions(){
   const r=await fetch('/api/cat-modelno-options').then(r=>r.json());
   if(r.options)CAT_ORD_MODELNO_OPTIONS=r.options}
 async function rememberCatModelNoOption(value){
-  value=(value||'').trim();
+  value=catModelCode(value);
   if(!value||CAT_ORD_MODELNO_OPTIONS.includes(value))return;
   const r=await fetch('/api/cat-modelno-options-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
   if(r.options)CAT_ORD_MODELNO_OPTIONS=r.options}
@@ -17805,11 +17811,12 @@ function isCatOrdModelNoColumn(label){return normSpecLabel(label)==='modelno.'}
 // Optional shape text under the Model No. (Edy, 2026-12-23): "SLMAX\nBox".
 // Line 1 is the code (ordering code, history, repeat check), line 2 only prints.
 const CAT_SHAPES=['Box','Circle','Square','Round','Rectangle','Oval','Linear'];
-function catModelCode(v){return String(v||'').split('\n')[0].trim()}
+// Always capitals (Edy, 2026-12-24); the shape text stays as typed.
+function catModelCode(v){return String(v||'').split('\n')[0].trim().toUpperCase()}
 function catModelShape(v){return String(v||'').split('\n').slice(1).join(' ').trim()}
 function catModelJoin(code,shape){return shape?code+'\n'+shape:code}
 function setCatOrdModelCode(ci,vi,code){
-  const a=CAT_ORD_COLS[ci].values;a[vi]=catModelJoin(code,catModelShape(a[vi]))}
+  const a=CAT_ORD_COLS[ci].values;a[vi]=catModelJoin(catModelCode(code),catModelShape(a[vi]))}
 function onCatOrdModelNoInput(ci,vi,val){setCatOrdModelCode(ci,vi,val.trim());recomputeOrderingCodeExample();schedulePreview()}
 function onCatOrdShapeInput(ci,vi,val){
   const a=CAT_ORD_COLS[ci].values;a[vi]=catModelJoin(catModelCode(a[vi]),val.trim());schedulePreview()}
@@ -17827,7 +17834,7 @@ function catOrdModelNoCellHtml(ci,vi,val,canRemove,total){
   const customMode=!HV.length||CAT_ORD_MODELNO_CUSTOM.has(key)||(full&&!HV.includes(full));
   if(customMode)
     return catOrdModelNoWrap(ci,vi,val,total,
-      '<input style="width:100%;font-size:11px;box-sizing:border-box" placeholder="e.g. SLAUR" oninput="onCatOrdModelNoInput('+ci+','+vi+',this.value)" onblur="onCatOrdModelNoCustomBlur('+ci+','+vi+',this)" value="'+escHtml(full)+'">',
+      '<input style="width:100%;font-size:11px;box-sizing:border-box" placeholder="e.g. SLAUR" oninput="catUpperCaseInPlace(this);onCatOrdModelNoInput('+ci+','+vi+',this.value)" onblur="onCatOrdModelNoCustomBlur('+ci+','+vi+',this)" value="'+escHtml(full)+'">',
       canRemove);
   const opts='<option value="">— Select —</option>'+
     HV.map(o=>'<option value="'+escHtml(o)+'"'+(o===full?' selected':'')+'>'+escHtml(o)+'</option>').join('')+
@@ -28022,7 +28029,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 28  # 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 29  # 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

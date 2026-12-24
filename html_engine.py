@@ -1952,10 +1952,36 @@ def drop_empty_layout(ord_cols):
             or any(str(v or "").strip() for v in c.get("values") or [])]
 
 
+def is_model_no(label):
+    return _norm_spec_label(label).rstrip(".") == "modelno"
+
+
+def model_no_caps(v):
+    """The Model No. code in capitals (Edy, 2026-12-24); line 2, the optional
+    shape text, stays as typed. Mirrors app.py's catTidyFor."""
+    code, nl, shape = str(v or "").partition("\n")
+    return code.upper() + nl + shape
+
+
+def _code_example_caps(code_example, ord_cols):
+    """Ordering Code Example with its Model No. part in capitals."""
+    for c in ord_cols or []:
+        if is_model_no(c.get("label", "")):
+            for v in c.get("values") or []:
+                code = str(v or "").split("\n")[0].strip()
+                if code and code != code.upper():
+                    code_example = re.sub(r"(?<![^\s-])" + re.escape(code) + r"(?![^\s-])",
+                                          lambda m: m.group(0).upper(), code_example)
+    return code_example
+
+
 def tidy_unit_columns(ord_cols):
-    """Ordering Table columns with their units tidied (row count unchanged)."""
+    """Ordering Table columns with their units tidied and Model No. codes in
+    capitals (row count unchanged)."""
     return [dict(c, values=[tidy_units(v) for v in (c.get("values") or [])])
-            if has_unit(c.get("label", "")) else c
+            if has_unit(c.get("label", "")) else
+            dict(c, values=[model_no_caps(v) for v in (c.get("values") or [])])
+            if is_model_no(c.get("label", "")) else c
             for c in ord_cols or []]
 
 
@@ -2003,6 +2029,9 @@ def clean_datasheet(data):
     """A datasheet's form data as it should be saved and printed: known typos
     fixed, no space before units."""
     data = fix_typos(data)
+    if data.get("ordering_code_example"):
+        data = dict(data, ordering_code_example=_code_example_caps(
+            data["ordering_code_example"], data.get("ordering_columns")))
     for key, tidy in (("specs", tidy_unit_specs), ("ordering_columns", tidy_unit_columns)):
         if data.get(key):
             data = dict(data, **{key: tidy(data[key])})
