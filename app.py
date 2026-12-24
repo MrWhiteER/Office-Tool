@@ -8304,6 +8304,16 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 @media (hover:hover){.bpedit:hover{background:var(--seg-bg);color:var(--ink)}}
 .bpactions{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .bpactions input{flex:1;min-width:140px}
+.catoptgrp{flex:1;min-width:0;border:1px solid var(--line);border-radius:9px;padding:7px 8px}
+.catopttop{display:flex;gap:6px}
+.catoptname{flex:1;min-width:0;font-size:12px!important;font-weight:700}
+.catopttop select{width:84px;font-size:11px}
+.catoptitems{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:6px}
+.catoptchip{display:inline-flex;align-items:center;gap:5px;max-width:100%;border:1px solid var(--line);border-radius:7px;padding:3px 4px 3px 8px;font-size:12px}
+.catoptchip span{overflow-wrap:anywhere}
+.catoptchip i{flex:none;width:11px;height:11px;border-radius:50%;border:1px solid #b9b2a8}
+.catoptchip button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:2px 4px}
+.catoptadd{flex:1 1 150px;min-width:0;font-size:12px!important}
 .dspill{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:600;font-family:inherit;color:var(--amber2);background:var(--tint);border:1px solid #f0dfb8;border-radius:20px;padding:3px 8px;text-decoration:none;white-space:nowrap;cursor:pointer}
 .dspill:hover{background:var(--amber);color:var(--brand-dark)}
 .dspillicon{padding:3px 7px;font-size:12px}
@@ -14504,8 +14514,14 @@ async function toggleCatPin(kind,btn){
   const amb=btn.parentElement.querySelector('.catamb');   // two boxes, one value
   const box=amb?{value:catAmbRead(amb)}:btn.parentElement.querySelector('textarea,input');
   // A box showing text: its own text is the value (with its full unit).
-  let full=amb?(catAmbRange(box.value)?box.value:''):box?catPinTypedFull(kind,box.value):'';
-  if(typing&&(a===box||amb&&amb.contains(a))){
+  const grp=btn.parentElement.querySelector('.catoptgrp');   // an option group: name and values together
+  let full=grp?value:amb?(catAmbRange(box.value)?box.value:''):box?catPinTypedFull(kind,box.value):'';
+  if(grp){
+    if(typing)a.blur();
+    const [ci,vi]=grp.dataset.at.split(',');
+    value=full=String(CAT_ORD_COLS[ci].values[vi]||'').trim();
+    on=!(CAT_PINNED[kind]||[]).includes(value)}
+  else if(typing&&(a===box||amb&&amb.contains(a))){
     value=kind.startsWith('spec:')?full:catHistNormOpt(kind,full);
     on=!(CAT_PINNED[kind]||[]).includes(value)}
   if(typing)a.blur();   // saves what was typed there
@@ -14514,7 +14530,8 @@ async function toggleCatPin(kind,btn){
   if(!r.pinned){toast('Could not save the pin');return}
   CAT_PINNED=r.pinned;
   if(on&&full&&CAT_PIN_REMEMBER[kind])await CAT_PIN_REMEMBER[kind](full).catch(()=>{});
-  toast(on?'Pinned "'+value+'" for future datasheets':'Unpinned "'+value+'"');
+  const said=value.replace('\n',': ').replace(/\n/g,', ');
+  toast(on?'Pinned "'+said+'" for future datasheets':'Unpinned "'+said+'"');
   if(catIsTyping())return;   // already typing in another box
   renderCatOrdTable();renderCatSpecs()}
 let CAT_COL_SEQ=0;
@@ -17070,7 +17087,7 @@ function sortCatOrdVariantsBy(ci){
   const newPosOf=new Array(n);
   order.forEach((oldVi,newVi)=>{newPosOf[oldVi]=newVi});
   [CAT_ORD_SIZE_CUSTOM,CAT_ORD_CCT_CUSTOM,CAT_ORD_CONTROLS_CUSTOM,CAT_ORD_VOLTAGE_CUSTOM,
-   CAT_ORD_POWER_CUSTOM,CAT_ORD_BEAMANGLE_CUSTOM,CAT_ORD_MODELNO_CUSTOM,CAT_ORD_OPTIONS_CUSTOM,
+   CAT_ORD_POWER_CUSTOM,CAT_ORD_BEAMANGLE_CUSTOM,CAT_ORD_MODELNO_CUSTOM,
    CAT_ORD_CUTOUT_CUSTOM].forEach(set=>{
     [...set].forEach(key=>{
       const sep=key.indexOf(':');
@@ -17112,6 +17129,8 @@ function catOrdCodeSegment(label,firstValue){
   if(key==='power')return code.replace(/\s+/g,'');
   if(key==='beamangle')return code.replace(/°/g,'').replace(/\s+/g,'');
   if(key==='inputvoltage')return voltageOrderCode(voltageFullSpecOf(firstValue||'').trim());
+  // an option group's name is no code ("Reflector"); a short one is ("EM")
+  if(key==='options'&&!/^[A-Z0-9]{1,4}$/.test(code))return catOptParse(firstValue).items[0]||code;
   return code}
 // These categories default ON (matches the real catalogue's own code
 // convention — Cut Out/Options/Lumen/a fresh custom field don't normally
@@ -17890,53 +17909,64 @@ async function rememberCatOptionsOption(value){
   if(!value||CAT_ORD_OPTIONS_OPTIONS.includes(value))return;
   const r=await fetch('/api/cat-options-options-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
   if(r.options)CAT_ORD_OPTIONS_OPTIONS=r.options}
-let CAT_ORD_OPTIONS_CUSTOM=new Set();
 function isCatOrdOptionsColumn(label){return normSpecLabel(label)==='options'}
+// An option can be a group (Edy, 2026-12-24): a name with values under it, e.g.
+// Reflector: Black, White, Gold. Stored as "Reflector\nBlack\nWhite\nGold", so
+// it prints like every other shared cell (first line bold black). An option
+// without values is just its name, as before.
+function catOptParse(v){const p=String(v||'').split('\n').map(x=>x.trim());return{name:p[0]||'',items:p.slice(1).filter(Boolean)}}
+// Every step of building a group would stay in the dropdown history; only the
+// latest version is kept.
+function setCatOptGroup(ci,vi,name,items){
+  const vals=CAT_ORD_COLS[ci].values,old=String(vals[vi]||'').trim();
+  vals[vi]=[name,...items].join('\n');
+  const h=CAT_INPUT_HISTORY.options;
+  if(h&&old&&old!==vals[vi])CAT_INPUT_HISTORY.options=h.filter(x=>x!==old);
+  recomputeOrderingCodeExample();schedulePreview()}
 function catOrdOptionsCellHtml(ci,vi,val,canRemove,total){
-  const HV=catHistView('options',CAT_ORD_OPTIONS_OPTIONS);
-  const full=(val||'').trim();
-  const key=ci+':'+vi;
-  const customMode=!HV.length||CAT_ORD_OPTIONS_CUSTOM.has(key)||(full&&!HV.includes(full));
-  if(customMode)
-    return catOrdValueRowWrap(ci,vi,total,
-      '<textarea rows=1 style="width:110px;font-size:11px;resize:vertical;box-sizing:border-box" placeholder="e.g. Emergency Kit" oninput="onCatOrdValueInput('+ci+','+vi+',this.value)" onblur="onCatOrdOptionsCustomBlur('+ci+','+vi+',this)">'+escHtml(full)+'</textarea>',
-      canRemove);
-  const opts='<option value="">— Select —</option>'+
-    HV.map(o=>'<option value="'+escHtml(o)+'"'+(o===full?' selected':'')+'>'+escHtml(o)+'</option>').join('')+
-    '<option value="__empty__">Empty</option>'+
-    '<option value="__custom__">Custom…</option>';
+  const g=catOptParse(val),at=ci+','+vi;
+  const saved=g.name?[]:catHistView('options',CAT_ORD_OPTIONS_OPTIONS);
+  const chips=g.items.map((t,i)=>{
+    const c=CAT_FINISH_PRESETS.find(p=>p.label.toLowerCase()===t.toLowerCase());
+    return '<span class=catoptchip>'+(c?'<i style="background:'+escHtml(c.hex)+'"></i>':'')+'<span>'+escHtml(t)+'</span><button type=button title="Remove" onclick="removeCatOptItem('+at+','+i+')">×</button></span>'}).join('');
   return catOrdValueRowWrap(ci,vi,total,
-    '<select style="width:110px;font-size:11px" onchange="onCatOrdOptionsChange('+ci+','+vi+',this)">'+opts+'</select>',
+    '<div class=catoptgrp data-at="'+at+'">'+
+      '<div class=catopttop><input type=text class=catoptname placeholder="Name, e.g. Reflector" value="'+escHtml(g.name)+'" oninput="onCatOptName('+at+',this.value)" onchange="onCatOptNameDone()">'+
+      (saved.length?'<select data-noenter onchange="pickCatOptSaved('+at+',this.value)"><option value="">Saved ▾</option>'+
+        saved.map(o=>'<option value="'+escHtml(o)+'">'+escHtml(o.replace('\n',': ').replace(/\n/g,', '))+'</option>').join('')+'</select>':'')+'</div>'+
+      '<div class=catoptitems>'+chips+'<input type=text class=catoptadd placeholder="'+(g.items.length?'Add another, press Enter':'Add a type or color, press Enter')+'" oninput="catOptTyping('+at+')" onkeydown="onCatOptAddKey(event,'+at+')" onchange="addCatOptItems('+at+',this)"></div>'+
+    '</div>',
     canRemove)}
-function onCatOrdOptionsChange(ci,vi,sel){
-  const key=ci+':'+vi;
-  if(sel.value==='__custom__'){
-    CAT_ORD_OPTIONS_CUSTOM.add(key);
-    CAT_ORD_COLS[ci].values[vi]='';
-    renderCatOrdTable();
-    return}
-  if(sel.value==='__empty__'){
-    CAT_ORD_OPTIONS_CUSTOM.delete(key);
-    CAT_ORD_COLS[ci].values[vi]='';
-    renderCatOrdTable();
-    recomputeOrderingCodeExample();
-    schedulePreview();
-    return}
-  CAT_ORD_OPTIONS_CUSTOM.delete(key);
-  CAT_ORD_COLS[ci].values[vi]=sel.value;
-  renderCatOrdTable();
-  recomputeOrderingCodeExample();
-  schedulePreview()}
-function onCatOrdOptionsCustomBlur(ci,vi,el){
-  const key=ci+':'+vi;
-  const value=el.value.trim();
-  if(!value){CAT_ORD_OPTIONS_CUSTOM.delete(key);CAT_ORD_COLS[ci].values[vi]='';renderCatOrdTable();onCatOrdValueBlur();return}
-  const finish=()=>{
-    CAT_ORD_OPTIONS_CUSTOM.delete(key);
-    CAT_ORD_COLS[ci].values[vi]=value;
-    renderCatOrdTable();
-    onCatOrdValueBlur()};
-  rememberCatOptionsOption(value).then(finish)}
+function catOptTyping(){}   // its oninput is how the table finds the box again after a redraw
+function onCatOptName(ci,vi,name){
+  const g=catOptParse(CAT_ORD_COLS[ci].values[vi]);name=name.trim();
+  if(name||!g.items.length)setCatOptGroup(ci,vi,name,g.items)}   // a group never loses its name
+function onCatOptNameDone(){
+  // a moment later, so a click on a button next to it is not lost to the redraw
+  setTimeout(()=>{renderCatOrdTable();schedulePreview()},180)}
+function pickCatOptSaved(ci,vi,v){
+  const g=catOptParse(v);if(!g.name)return;
+  setCatOptGroup(ci,vi,g.name,g.items);renderCatOrdTable()}
+// Several at once: "Black, White, Gold".
+function addCatOptItems(ci,vi,el,now){
+  const add=el.value.split(/,\s+|[;\n]/).map(x=>x.trim().replace(/,$/,'')).filter(Boolean);
+  if(!add.length)return true;
+  const g=catOptParse(CAT_ORD_COLS[ci].values[vi]);
+  if(!g.name){toast('Type the name first, e.g. Reflector');return false}
+  add.forEach(t=>{if(!g.items.some(x=>x.toLowerCase()===t.toLowerCase()))g.items.push(t)});
+  el.value='';
+  setCatOptGroup(ci,vi,g.name,g.items);
+  if(now)renderCatOrdTable();else setTimeout(renderCatOrdTable,180);
+  return true}
+function onCatOptAddKey(e,ci,vi){
+  if(e.key!=='Enter'||e.isComposing||!e.target.value.trim())return;   // empty: Enter goes on to the next box
+  e.preventDefault();ENTER_FROM=null;
+  const at=ci+','+vi,ok=addCatOptItems(ci,vi,e.target,true);
+  const box=document.querySelector('.catoptgrp[data-at="'+at+'"] '+(ok?'.catoptadd':'.catoptname'));
+  if(box)box.focus()}
+function removeCatOptItem(ci,vi,i){
+  const g=catOptParse(CAT_ORD_COLS[ci].values[vi]);g.items.splice(i,1);
+  setCatOptGroup(ci,vi,g.name,g.items);renderCatOrdTable()}
 let CAT_ORD_CUTOUT_OPTIONS=[];
 async function loadCatCutOutOptions(){
   const r=await fetch('/api/cat-cutout-options').then(r=>r.json());
@@ -18455,7 +18485,7 @@ function renderCatOrdTable(){
           :'<div style="display:flex;flex-direction:column;gap:4px">'+
               vals.map((v,i)=>catOrdValueInput(ci,i,v||'',false,vals.length>1||!!(v||'').trim(),c.label,vals.length)).join('')+
             '</div>'+
-            '<button type=button class="dspill" style="margin-top:4px" onclick="addCatOrdSharedValue('+ci+')">+ Add '+escHtml(c.label||'value')+'</button>';
+            '<button type=button class="dspill" style="margin-top:4px" onclick="addCatOrdSharedValue('+ci+')">+ Add '+(isCatOrdOptionsColumn(c.label)?'Option or Group':escHtml(c.label||'value'))+'</button>';
         return '<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)">'+
           '<div style="flex:0 0 120px;font-size:11px;color:var(--muted);padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(c.label||'(untitled)')+'</div>'+
           '<div style="flex:1;min-width:0">'+list+'</div>'+
@@ -21126,6 +21156,7 @@ async function openProductBuilder(i,rel,name,target){
   $('productbuilder').classList.remove('hide');
   const r=await fetch('/api/product-options?rel='+encodeURIComponent(rel)).then(r=>r.json());
   if(PB_ITEM!==i)return;   // user closed/switched before this resolved
+  if(r.generated)r.columns=gpbSplitGroups(r.columns);
   PB_OPTS=r;
   if(r.generated)renderGenProductBuilderBody();else renderProductBuilderBody()}
 function closeProductBuilder(){$('productbuilder').classList.add('hide');PB_ITEM=-1;PB_OPTS=null;PB_CUSTOM={};PB_ROWS={}}
@@ -21233,7 +21264,22 @@ function insertProductBuilderDescription(){
 // its own pick. The CODE: line follows the datasheet's own Ordering Code rules
 // (catOrdCodeOn/catOrdCodeSegment), so it reads like the code printed on the sheet.
 const GPB_MERGED=['cct','beamangle','inputvoltage','controls','finishoptions','options','lamp'];
-function gpbIsMerged(label){return GPB_MERGED.includes(normSpecLabel(label))||isCatOrdLampColumn(label)}
+// Each option group (Reflector: Black, White...) gets its own pick, left out
+// until chosen, so no accessory lands on a quotation by accident. A short code
+// with its text ("EM", "Emergency Kit") is one option, not a group.
+let GPB_GROUPS=new Set();
+function gpbSplitGroups(cols){
+  GPB_GROUPS=new Set();
+  return cols.flatMap(c=>{
+    if(!isCatOrdOptionsColumn(c.label))return [c];
+    const groups=[],plain=[];
+    c.values.forEach(v=>{
+      const g=catOptParse(v);
+      if(!g.items.length||/^[A-Z0-9]{1,4}$/.test(g.name)){plain.push(v);return}
+      const label=cols.some(x=>normSpecLabel(x.label)===normSpecLabel(g.name))||GPB_GROUPS.has(g.name)?'Options: '+g.name:g.name;
+      GPB_GROUPS.add(label);groups.push({label,values:g.items,codeOn:false})});
+    return [{...c,values:plain},...groups]})}
+function gpbIsMerged(label){return GPB_GROUPS.has(label)||GPB_MERGED.includes(normSpecLabel(label))||isCatOrdLampColumn(label)}
 function gpbText(v){const p=String(v||'').split('\n').map(s=>s.trim()).filter(Boolean);return p.length>1?p.slice(1).join(' '):(p[0]||'')}
 function gpbRowCount(o){return Math.max(0,...o.columns.filter(c=>!gpbIsMerged(c.label)).map(c=>c.values.length))}
 // A per-row cell left blank inherits the nearest filled one above it — the
@@ -21302,7 +21348,7 @@ function renderGenProductBuilderBody(){
     const label=normSpecLabel(c.label)==='controls'?'Controls / Dimming':normSpecLabel(c.label)==='cct'?'Color Temperature':c.label;
     h+='<div class=f><label>'+escHtml(label)+'</label><select id=gpb-col-'+ci+' onchange=updateProductBuilderPreview()>'+
       (vals.length>1?'':'')+vals.map(([v,vi])=>'<option value='+vi+(prev===vi?' selected':'')+'>'+escHtml(gpbText(v))+'</option>').join('')+
-      '<option value=-1'+(prev===-1?' selected':'')+'>— Leave out —</option></select></div>'});
+      '<option value=-1'+(prev===-1||(prev===undefined&&GPB_GROUPS.has(c.label))?' selected':'')+'>— Leave out —</option></select></div>'});
   if(o.specs.length){
     const on=b&&b.specs?b.specs:o.specs.filter(s=>normSpecLabel(s.label)==='iprating'||pbIsVoltageSpec(s.label)).map(s=>s.label);
     h+='<div class=f><label>Add details to the description</label><div class=gpbspecs>'+
@@ -21364,7 +21410,7 @@ function composeGenProductLines(){
   const spec=key=>{const s=o.specs.find(s=>st.specs.includes(s.label)&&key(s.label));return s?s.value.replace(/\n/g,', '):''};
   const volt=by('inputvoltage')||spec(pbIsVoltageSpec);
   const specs=[by('cct'),by('beamangle'),spec(l=>normSpecLabel(l)==='iprating'),volt,by('controls')]
-    .concat(chosen.filter(x=>!isUsed(x.c.label)&&x.v.trim()).map(x=>gpbText(x.v)))
+    .concat(chosen.filter(x=>(GPB_GROUPS.has(x.c.label)||!isUsed(x.c.label))&&x.v.trim()).map(x=>(GPB_GROUPS.has(x.c.label)?x.c.label+': ':'')+gpbText(x.v)))
     .concat(o.specs.filter(s=>st.specs.includes(s.label)&&normSpecLabel(s.label)!=='iprating'&&!pbIsVoltageSpec(s.label)).map(s=>s.value.replace(/\n/g,', ')));
   const code=chosen.filter(x=>x.v.trim()&&catOrdCodeOn(x.c)).map(x=>catOrdCodeSegment(x.c.label,x.v)).filter(Boolean).join('-');
   return pbFormatLines({name:o.name,power:by('power'),finish:by('finishoptions'),specs,

@@ -3582,3 +3582,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Edy: the crafting table's Model No. is always capitals. The box capitalises while typing; `catModelCode` (JS) and
   `html_engine.model_no_caps` do the same for picks, presets, pins, history, old datasheets and drafts, and the Model No. part
   of the Ordering Code Example. The optional shape text (line 2, "Box") stays as typed.
+
+## Datasheet: option groups in the Options column (2026-12-24)
+
+- Edy: an option can be a category with several values (Reflector: Black, White, Gold; Accessories: ...). Edy picked titles
+  inside the one Options column, bold black like the BK codes. Stored as one value, `"Reflector\nBlack\nWhite"`, which the
+  PDF already printed that way, so no `CAT_LAYOUT_VERSION` bump. An option without values is only its name, as before.
+- Form: `catOrdOptionsCellHtml` is a box with the name and its values as chips. Enter adds one, "Black, White, Gold" adds
+  three, Enter on the empty box goes on. The pin keeps the whole group; a new box offers pinned and family groups under Saved.
+- Product Builder: `gpbSplitGroups` gives each group its own pick, left out until chosen, written as "Reflector: Gold". A short
+  code with its text ("EM", "Emergency") is one option, not a group.
