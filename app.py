@@ -1951,7 +1951,7 @@ def resolve_rel(rel, brand=None, need="view"):
         if not doc_access_ok(_folder_category(folder), need, brand):
             continue
         path = os.path.join(folder, rel)
-        if os.path.isdir(folder) and os.path.abspath(path).startswith(os.path.abspath(folder)) and os.path.exists(path):
+        if os.path.isdir(folder) and os.path.abspath(path).startswith(os.path.abspath(folder)) and os.path.exists(path) and not engine.is_leftover(path):
             if not own_doc_ok(_folder_category(folder), path):
                 continue
             return folder, path
@@ -5085,6 +5085,76 @@ def _delete_doc_from_cloud(path):
         except Exception:
             pass
 
+# A document open in a PDF reader can't be moved or removed on Windows
+# (WinError 32), so deleting it used to fail (Edy, 2026-12-24, TOSCA T). It is
+# now copied to the bin instead, and the open file is hidden (engine.LEFTOVERS)
+# and removed as soon as it is closed, also after a restart of the app.
+LEFTOVERS_FILE = os.path.join(engine.DATA_BASE, "_open_deleted.json")
+_LEFTOVERS_LOCK = threading.RLock()
+
+def _load_leftovers():
+    try:
+        with open(LEFTOVERS_FILE, encoding="utf-8") as f:
+            engine.LEFTOVERS.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+_load_leftovers()
+
+def _save_leftovers():
+    try:
+        tmp = LEFTOVERS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(engine.LEFTOVERS, f)
+        os.replace(tmp, LEFTOVERS_FILE)
+    except OSError:
+        traceback.print_exc()
+
+def _add_leftover(path):
+    with _LEFTOVERS_LOCK:
+        st = os.stat(path)
+        engine.LEFTOVERS[engine.leftover_key(path)] = [st.st_mtime, st.st_size]
+        _save_leftovers()
+
+def _sweep_leftovers():
+    with _LEFTOVERS_LOCK:
+        before = len(engine.LEFTOVERS)
+        for path in list(engine.LEFTOVERS):
+            try:
+                if os.path.exists(path) and engine.is_leftover(path):
+                    os.remove(path)
+            except OSError:
+                continue   # still open
+            engine.LEFTOVERS.pop(path, None)
+        if len(engine.LEFTOVERS) != before:
+            _save_leftovers()
+
+def _remove_doc_file(path):
+    """os.remove, or later when the file is open in another program."""
+    try:
+        os.remove(path)
+    except PermissionError:
+        _add_leftover(path)
+
+def _move_files_to_bin(files, dest_dir):
+    """All of them or none: a document is never left half deleted."""
+    moved, is_open = [], []
+    try:
+        for f in files:
+            dest = os.path.join(dest_dir, os.path.basename(f))
+            try:
+                os.replace(f, dest)
+                moved.append((f, dest))
+            except PermissionError:
+                shutil.copy2(f, dest)
+                is_open.append(f)
+        for f in is_open:
+            _add_leftover(f)
+    except OSError:
+        for f, dest in moved:
+            os.replace(dest, f)
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        raise
+
 # Recycle Bin — /api/alldocs-delete moves a document here instead of using
 # the permanent _delete_doc_from_cloud()+os.remove() pair above. Mirrors
 # that function's own brand/doctype/filename key construction exactly
@@ -5106,9 +5176,8 @@ def _trash_document(path, brand, meta, deleted_by):
         folder = folder_for(doctype, brand)
         inv_rel = os.path.relpath(os.path.splitext(path)[0] + ".xlsx", folder).replace(os.sep, "/")
         ledger_entry = next((e for e in load_ledger(brand) if e["rel"] == inv_rel), None)
-    for f in related:
-        filename = os.path.basename(f)
-        os.replace(f, os.path.join(dest_dir, filename))
+    _move_files_to_bin(related, dest_dir)
+    for filename in filenames:
         try:
             photo_store.move_object(
                 photo_store.DOCUMENTS_PREFIX + f"{brand}/{doctype}/{filename}",
@@ -5141,15 +5210,27 @@ def _trash_restore_document(item):
     if not filenames:
         raise FileNotFoundError("This document's trashed files are missing — it may already have been purged.")
     folder = folder_for(doctype, brand)
+    # Deleted while open and still open: that file is the document, keep it.
+    with _LEFTOVERS_LOCK:
+        still_there = {f for f in filenames if engine.is_leftover(os.path.join(folder, f))
+                       and os.path.exists(os.path.join(folder, f))}
     # Refuse rather than overwrite — same defensive pattern /api/alldocs-move
     # already uses when a same-named file already sits at the destination
     # (e.g. a new document was generated under the same name while this one
     # sat in the bin).
     for filename in filenames:
-        if os.path.exists(os.path.join(folder, filename)):
+        if filename not in still_there and os.path.exists(os.path.join(folder, filename)):
             raise FileExistsError(f'A document named "{filename}" already exists — restore refused to overwrite it.')
     for filename in filenames:
-        os.replace(os.path.join(src_dir, filename), os.path.join(folder, filename))
+        src, dest = os.path.join(src_dir, filename), os.path.join(folder, filename)
+        with _LEFTOVERS_LOCK:
+            if filename in still_there:
+                engine.LEFTOVERS.pop(engine.leftover_key(dest), None)
+                _save_leftovers()
+            if filename in still_there and os.path.exists(dest):
+                os.remove(src)
+            else:
+                os.replace(src, dest)
         try:
             photo_store.move_object(
                 photo_store.TRASH_PREFIX + f"documents/{trash_id}/{filename}",
@@ -5294,6 +5375,8 @@ def api_alldocs_delete():
                 continue
             _trash_document(path, brand, meta, deleted_by)
             deleted.append(rel)
+        except PermissionError:
+            errors.append({"rel": rel, "error": "it is open in another program. Close it there and try again."})
         except OSError as e:
             errors.append({"rel": rel, "error": str(e)})
     return jsonify({"deleted": deleted, "errors": errors})
@@ -5766,7 +5849,7 @@ def api_generate():
                 old_meta = _doc_meta_path(old_xlsx)
                 for f in (old_xlsx, old_pdf, old_meta):
                     if os.path.exists(f):
-                        os.remove(f)
+                        _remove_doc_file(f)
                 old_md = engine.markdown_path(old_xlsx)
                 if os.path.exists(old_md):
                     os.remove(old_md)
@@ -28036,6 +28119,13 @@ def _trash_sync_loop():
         _TRASH_READY.set()
         time.sleep(30)
 threading.Thread(target=_trash_sync_loop, daemon=True).start()
+
+def _leftovers_loop():
+    while True:
+        if engine.LEFTOVERS:
+            _sweep_leftovers()
+        time.sleep(5)
+threading.Thread(target=_leftovers_loop, daemon=True).start()
 
 # Permanently purges anything past its retention window. Hourly (not on
 # the fast 30s tick above) since this is genuine cleanup work, not a

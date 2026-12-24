@@ -196,12 +196,30 @@ def parse_filename(fname):
 # ----------------------------------------------------------------------------
 # Folder indexer  (gives the software its view of "all documents")
 # ----------------------------------------------------------------------------
+# Deleted documents whose file Windows would not let go of yet, because it is
+# open in another program: {normalised path: [mtime, size]}. app.py removes
+# them once they are closed; until then they count as gone everywhere.
+LEFTOVERS = {}
+
+def leftover_key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+def is_leftover(path):
+    mark = LEFTOVERS and LEFTOVERS.get(leftover_key(path))
+    if not mark:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return True
+    return [st.st_mtime, st.st_size] == list(mark)   # a new file under the same name is not one
+
 def index_folder(folder, recursive=True):
     """Scan a folder, parse every file that matches the convention, return sorted records."""
     pattern = "**/*" if recursive else "*"
     records = []
     for path in glob.glob(os.path.join(folder, pattern), recursive=recursive):
-        if not os.path.isfile(path):
+        if not os.path.isfile(path) or is_leftover(path):
             continue
         meta = parse_filename(path)
         if not meta:
@@ -972,6 +990,8 @@ def scan_all(folder):
             if ext not in DOC_EXT:
                 continue
             path = os.path.join(root, fn)
+            if is_leftover(path):
+                continue
             meta = parse_filename(fn)
             editable = bool(meta and meta["type"].upper() in FILLERS)
             if meta:

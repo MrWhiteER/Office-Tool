@@ -3520,3 +3520,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - A box is remembered by its place, not its element (`enterPlace`/`enterKeep`), because leaving a box
   redraws its list, sometimes after a server reply. New forms: add the container to `ENTER_ROOTS`; a box
   that must be skipped gets `data-noenter`.
+
+## Deleting a document that is open in another program (2026-12-24)
+
+- Windows refuses to move a file that is open in a PDF reader (WinError 32), so Edy could not delete TOSCA T.
+  `_move_files_to_bin` now copies such a file to the Recycle Bin, and the open one goes on
+  `engine.LEFTOVERS` (`DATA_BASE/_open_deleted.json`): hidden from All Docs, numbering and `resolve_rel`,
+  and removed within seconds of being closed (`_leftovers_loop`), also after a restart.
+- A delete is all or nothing: if any file can't be moved or copied, the others go back.
+- Restoring while it is still open keeps the open file. A new file under the same name is never treated as a
+  leftover (time and size are compared). Generate's clean-up of a renamed document uses `_remove_doc_file`.
