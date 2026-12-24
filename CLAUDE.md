@@ -3507,3 +3507,16 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Badges from a profile carry `pf` (the Product Type at the click). `recomputeCatAutoBadges` keeps the
   profile's Class / Indoor / Outdoor badges until the Product Type changes, and its IP badge only while
   no IP Rating is typed. The sheet remembers the clicked one as `badge_profile`.
+
+## Enter and Tab go to the next box (2026-12-24)
+
+- Edy wants to fill forms without the mouse. In Build (also Edit mode and the ribbon pop-outs), the Sample
+  DO form and the client editor, Enter and Tab go to the next box and Shift+Tab goes back. Buttons, tick
+  boxes, read-only boxes and spec names that are already filled ("Power") are skipped.
+- Big text boxes (item description, Description, Note, Notes, Address) keep Enter for a new line; Tab or
+  Ctrl+Enter moves on. Shift+Enter is always a new line.
+- Crafting table: after the last box of a row comes the next row. Tab in the last box of the last line adds
+  a new line, only when that line has something in it (line items, expenses, samples, crafting table).
+- A box is remembered by its place, not its element (`enterPlace`/`enterKeep`), because leaving a box
+  redraws its list, sometimes after a server reply. New forms: add the container to `ENTER_ROOTS`; a box
+  that must be skipped gets `data-noenter`.

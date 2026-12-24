@@ -11432,7 +11432,8 @@ function attachAutocomplete(el,listGetter){
     if(!items.length)return;
     if(e.key==='ArrowDown'){e.preventDefault();hiIdx=Math.min(hiIdx+1,items.length-1);draw()}
     else if(e.key==='ArrowUp'){e.preventDefault();hiIdx=Math.max(hiIdx-1,0);draw()}
-    else if(e.key==='Enter'&&hiIdx>=0){e.preventDefault();pick(items[hiIdx])}
+    // picks it, and Enter/Tab then goes on to the next box (see ENTER_ROOTS)
+    else if((e.key==='Enter'||e.key==='Tab')&&hiIdx>=0){if(e.key==='Enter'&&enterIsBig(el))e.preventDefault();pick(items[hiIdx])}
     else if(e.key==='Escape')close()});
   el.addEventListener('blur',()=>setTimeout(close,150))}
 const BRAND_LOGOS={ARTEMIS:'/static/logos/artemis.png',SOLOLUCE:'/static/logos/sololuce.png',ADS:'/static/logos/ads.png',WATT:'/static/logos/watt.png'};
@@ -14719,7 +14720,7 @@ function renderCatBadgeProfiles(){
   host.innerHTML='<div class=bphead>Badge profiles</div>'+
     '<div class=bplist>'+items+'</div>'+
     (CAT_BP_NAMING===null?'<div class=bpactions>'+add+upd+'</div>':
-      '<div class=bpactions><input id=cat-bp-name maxlength=40 placeholder="Profile name, e.g. Indoor Downlight" value="'+escHtml(CAT_BP_NAMING)+'" onkeydown="if(event.key===\'Enter\')saveCatBadgeProfileName();else if(event.key===\'Escape\'){CAT_BP_NAMING=null;renderCatBadgeProfiles()}">'+
+      '<div class=bpactions><input id=cat-bp-name data-noenter maxlength=40 placeholder="Profile name, e.g. Indoor Downlight" value="'+escHtml(CAT_BP_NAMING)+'" onkeydown="if(event.key===\'Enter\')saveCatBadgeProfileName();else if(event.key===\'Escape\'){CAT_BP_NAMING=null;renderCatBadgeProfiles()}">'+
       '<button type=button class=btn onclick=saveCatBadgeProfileName()>Save</button>'+
       (CAT_BP_NAMING?'<button type=button class=btn style="color:var(--danger)" onclick=removeCatBadgeProfile(this)>Delete</button>':'')+
       '<button type=button class=btn onclick="CAT_BP_NAMING=null;renderCatBadgeProfiles()">Cancel</button></div>')}
@@ -18193,7 +18194,7 @@ function renderCatOrdTable(){
       '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+(isCatOrdModelNoColumn(c.label)?catModelNoWarnHtml(catModelCode(c.values[vi])):'')+'</div>'+
     '</div>'}).join('');
   const back=catOrdFocusKeeper();
-  $('cat-ord-table').innerHTML=fieldsHtml+sharedHtml+navHtml+rowsHtml+
+  $('cat-ord-table').innerHTML=fieldsHtml+sharedHtml+navHtml+'<div id=cat-ord-row>'+rowsHtml+'</div>'+
     '<div style="margin-top:10px">'+
       '<button type=button class=btn onclick="addCatOrdVariantAndFocus()">+ Add Variant</button>'+
     '</div>';
@@ -18205,7 +18206,7 @@ function renderCatOrdTable(){
 function catOrdSortHtml(){
   const sortableCols=catOrdLockstepCols().filter(c=>c.values.some(v=>catOrdSortableValue(v)!=null));
   if(!sortableCols.length)return '';
-  return '<select style="font-size:11px;padding:6px 8px;border-radius:6px" onchange="if(this.value!==\'\'){sortCatOrdVariantsBy(parseInt(this.value,10))}this.value=\'\'">'+
+  return '<select data-noenter style="font-size:11px;padding:6px 8px;border-radius:6px" onchange="if(this.value!==\'\'){sortCatOrdVariantsBy(parseInt(this.value,10))}this.value=\'\'">'+
     '<option value="">Sort by…</option>'+
     sortableCols.map(c=>'<option value="'+CAT_ORD_COLS.indexOf(c)+'">'+escHtml(c.label||'(untitled)')+'</option>').join('')+
   '</select>'}
@@ -25189,6 +25190,102 @@ function spGoTo(it){
   it.el.scrollIntoView({block:'center'});
   setTimeout(()=>{const f=SP.fields.get(it.el);const x=f&&f.issues.find(y=>y.start===it.x.start&&y.word===it.x.word);if(x)spOpenCard(it.el,x)},60)}
 setInterval(spScan,1500);
+// ---- Enter and Tab go to the next box, Shift+Tab back (Edy, 2026-12-24) ----
+// Like Excel/Word: buttons are skipped, and Tab in the last box of the last
+// filled line adds a new line. Big text boxes keep Enter for a new line, there
+// Tab moves on. Shift+Enter is always a new line. Leaving a box often redraws its whole
+// list (sometimes after a server reply), so the next box is remembered by its
+// place, not by its element, and the cursor is put back there.
+const ENTER_ROOTS='#buildwrap,#ribbon .ribpop,#smp-new,#clientmodal';
+let ENTER_FROM=null,ENTER_KEEP=0;
+function enterBoxes(root){
+  return [...root.querySelectorAll('input,select,textarea,.richbox')].filter(el=>
+    !el.disabled&&!el.readOnly&&(el.isContentEditable||el.tabIndex>=0)&&!el.hasAttribute('data-noenter')&&
+    !/^(checkbox|radio|range|file|color|hidden|button|submit|search)$/.test(el.type||'')&&
+    !(el.getAttribute('list')==='catspeclabels'&&el.value.trim())&&   // "Power", "Lifespan"... already named
+    el.checkVisibility({visibilityProperty:true}))}
+function enterIsBig(el){
+  if(el.classList.contains('richbox'))return el.id==='customer_address'||!!el.closest('#itemslist');
+  return el.tagName==='TEXTAREA'&&el.rows!==1}
+// Where a box sits: its own id, or its place in the nearest named block.
+// fromEnd: the box before it is about to be redrawn and may change size.
+function enterPlace(root,el,fromEnd){
+  if(el.id)return ()=>$(el.id);
+  const box=el.parentElement.closest('[id]')||root,id=box.id;
+  const inBox=()=>{const b=$(id);return b?enterBoxes(root).filter(x=>b.contains(x)):[]};
+  const list=inBox(),n=fromEnd?list.indexOf(el)-list.length:list.indexOf(el);
+  return ()=>inBox().at(n)}
+function enterFocus(el){
+  el.focus({preventScroll:true});
+  el.scrollIntoView({block:'nearest'});
+  if(el.classList.contains('richbox')){
+    const s=getSelection();s.selectAllChildren(el);if(enterIsBig(el))s.collapseToEnd()}
+  else if(enterIsBig(el))el.setSelectionRange(el.value.length,el.value.length);
+  else if(el.select)el.select()}
+// For a moment, if a redraw takes the focused box away, focus the new one.
+function enterKeep(find,cur){
+  const token=++ENTER_KEEP,until=performance.now()+2500;let val,a,b,typed=false;
+  const tick=()=>{
+    if(token!==ENTER_KEEP||performance.now()>until)return;
+    const act=document.activeElement;
+    if(!act||act===document.body){
+      const el=find();
+      if(el){
+        const keep=typed&&el.value===cur.value;   // already typing: cursor back, nothing selected
+        enterFocus(el);
+        if(keep&&a!=null&&el.setSelectionRange)el.setSelectionRange(a,b);
+        cur=el;val=undefined}}
+    else if(act!==cur){if(act!==find())return;cur=act;val=undefined}
+    if(cur){if(val===undefined)val=cur.value;else if(cur.value!==val)typed=true;
+      if(cur.isConnected&&cur.tagName!=='SELECT'){a=cur.selectionStart;b=cur.selectionEnd}}
+    requestAnimationFrame(tick)};
+  tick()}
+document.addEventListener('pointerdown',()=>{ENTER_KEEP++},true);
+document.addEventListener('keydown',e=>{
+  ENTER_FROM=null;
+  const tab=e.key==='Tab';
+  if(tab)ENTER_KEEP++;
+  if(!(tab||e.key==='Enter')||e.isComposing||e.altKey||e.metaKey||(tab?e.ctrlKey:e.shiftKey)||!e.target.closest)return;
+  const el=e.target,root=el.closest(ENTER_ROOTS);if(!root)return;
+  const list=enterBoxes(root),i=list.indexOf(el);
+  if(i<0||(!tab&&enterIsBig(el)&&!e.ctrlKey))return;
+  const back=tab&&e.shiftKey;
+  ENTER_FROM={el,root,tab,back,next:list[back?i-1:i+1],inRow:!!el.closest('#cat-ord-row')}},true);
+// Tab in the last box: adds a line below when the last one has something in it.
+function enterAddLine(el){
+  const filled=x=>!!x&&Object.values(x).some(v=>String(v??'').trim()!=='');
+  const [id,ok]=el.closest('#cat-ord-row')?['cat-ord-row',catOrdLockstepCols().some(c=>normSpecLabel(c.label)!=='modelno.'&&String(c.values.at(-1)||'').trim())]
+    :el.closest('#itemslist')?['itemslist',itemHasContent(items.at(-1))]
+    :el.closest('#explist')?['explist',filled(EXP_ITEMS.at(-1))]
+    :el.closest('#smp-items')?['smp-items',!!(SMP_ITEMS.at(-1).description||'').trim()]:[];
+  if(!ok)return null;
+  const row=id==='cat-ord-row',n=row?0:enterBoxes($(id)).length;
+  el.blur();
+  if(row)addCatOrdVariantAndFocus();else $(id).parentElement.querySelector('.additembar').click();
+  return ()=>enterBoxes($(id))[n]}
+document.addEventListener('keydown',e=>{
+  const f=ENTER_FROM;ENTER_FROM=null;if(!f)return;
+  // the box used the key itself and is still open
+  if(e.defaultPrevented&&document.activeElement===f.el)return;
+  const go=find=>{e.preventDefault();const el=find();if(el)enterFocus(el);enterKeep(find,el)};
+  // past the last (or first) box of a crafting table row: on to the next (previous) row
+  const to=CAT_ORD_CURRENT_VARIANT+(f.back?-1:1);
+  if(f.inRow&&!(f.next&&f.next.closest('#cat-ord-row'))&&to>=0&&to<catOrdVariantCount()){
+    f.el.blur();setCatOrdCurrentVariant(to);
+    go(()=>enterBoxes($('cat-ord-row')).at(f.back?-1:0));return}
+  if(!f.next){
+    const added=f.tab&&!f.back&&enterAddLine(f.el);
+    if(added)go(added);
+    else if(!f.tab)e.preventDefault();   // Tab leaves the form as usual, e.g. to Generate
+    return}
+  const same=!f.back&&f.el.isConnected&&f.next.parentElement.closest('[id]')===f.el.parentElement.closest('[id]');
+  const find=enterPlace(f.root,f.next,same);
+  e.preventDefault();enterFocus(f.next);enterKeep(find,f.next)});
+// Picking from a list redraws it too: stay on it (or on the box "Custom…" opens).
+document.addEventListener('change',e=>{
+  const el=e.target;if(el.tagName!=='SELECT')return;
+  const root=el.closest(ENTER_ROOTS);
+  if(root&&enterBoxes(root).includes(el))enterKeep(enterPlace(root,el),el)},true);
 </script></body></html>"""
 
 # Best-effort sync of accounts.json from R2 — see accounts.py's own
