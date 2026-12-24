@@ -3570,3 +3570,9 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   without a tag are under Other.
 - Names are Edy's final choice: no "Outdoor" in an outdoor name (the section already says it), Strip Lights are
   indoor, Neon Flex and High Bay are outdoor.
+- Existing datasheets were renamed once with v1.1.139 (`CAT_SERIES_RENAMES`, `_rename_old_series`, layout v28): Spotlight and
+  Projector → Spotlights, Recessed Linear Downlight → Recessed Linear Lights, Linear → Suspended Linear Lights, Flood Light
+  Series → Area & Sports Floodlights, FLEXIBLE LED SERIES → Linear Wall Washers – Surface Mounted. Linear Wallwasher Series
+  follows the Mounting Type (ground, surface; recessed = Accent & Effect Lights). Drafts are renamed once per PC. Form data and
+  PDFs are first copied to `_datasheet_backups`. File names keep the old category until the next Generate, so All Docs shows
+  the saved category, not the one in the file name.

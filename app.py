@@ -740,11 +740,11 @@ def load_cfg():
     # "PENDANT LIGHTS" folder but its Series is "Lamp Suspensions", not
     # "Pendant Lights"). Grows the same way cat_spec_labels does — see
     # /api/cat-series-add.
-    c.setdefault("cat_series_labels", ["Downlight Series", "Lamp Suspensions"])
+    c.setdefault("cat_series_labels", [])
     # Auto-generated (never hand-picked) color per Series/Category value, for
     # the printed catalog's colored index tab — see _assign_series_color and
-    # engine.stamp_catalogue_page_numbers. Backfilled here so the two seeded
-    # labels above always have one, same reasoning as cat_badge_library's own
+    # engine.stamp_catalogue_page_numbers. Backfilled here so every label
+    # above always has one, same reasoning as cat_badge_library's own
     # needs_save backfill: html_engine.py reads config.json straight off disk
     # and can't call into app.py to generate one on demand.
     c.setdefault("cat_series_colors", {})
@@ -1176,8 +1176,47 @@ CAT_STANDARD_SERIES = {
         "Street Lights"],
 }
 
+# Old category names -> the standard ones (Edy, 2026-12-24: "change current
+# category names to the new one"). Used once: by the layout v28 refresh for
+# saved datasheets, once per PC for drafts and the dropdown list. Never on a
+# later save, so a category can still be called "Linear" on purpose.
+CAT_SERIES_RENAMES = {
+    "downlight": "Downlights",
+    "downlight series": "Downlights",
+    "spotlight": "Spotlights",
+    "projector": "Spotlights",
+    "recessed linear downlight": "Recessed Linear Lights",
+    "linear": "Suspended Linear Lights",
+    "lamp suspensions": "Pendant Lights",
+    "flood light series": "Area & Sports Floodlights",
+    "flexible led series": "Linear Wall Washers – Surface Mounted",
+    "linear wallwasher series": "Linear Wall Washers – Surface Mounted",
+}
+
+def _is_old_series(label):
+    return " ".join(str(label or "").split()).casefold() in CAT_SERIES_RENAMES
+
+def _rename_old_series(data):
+    """A datasheet's form data with its old category name replaced."""
+    old = " ".join(str(data.get("series") or data.get("project") or "").split()).casefold()
+    new = CAT_SERIES_RENAMES.get(old)
+    if not new:
+        return data
+    if old == "linear wallwasher series":
+        mounting = " ".join(str(x.get("value") or "") for x in data.get("specs") or []
+                            if _norm_label_key(x.get("label")) == "mountingtype").casefold()
+        if "ground" in mounting:
+            new = "Linear Wall Washers – In-Ground"
+        elif "recess" in mounting:   # CATENA: linked accent lights set into a wall or ceiling
+            new = "Accent & Effect Lights"
+    return dict(data, series=new, project=new)
+
 def _add_standard_series(cfg):
-    labels, sections = cfg["cat_series_labels"], cfg["cat_series_sections"]
+    sections = cfg["cat_series_sections"]
+    labels = cfg["cat_series_labels"] = [l for l in cfg["cat_series_labels"] if not _is_old_series(l)]
+    for store in (sections, cfg.get("cat_series_colors", {})):
+        for old in [l for l in store if _is_old_series(l)]:
+            del store[old]
     known = {" ".join(l.split()).casefold(): l for l in labels}
     for section, names in CAT_STANDARD_SERIES.items():
         for name in names:
@@ -4189,7 +4228,8 @@ def _remember_used_series(sheets):
         cfg = load_cfg()
         labels = cfg.get("cat_series_labels", [])
         known = {" ".join(l.split()).casefold() for l in labels}
-        new = [label for label in used if label.casefold() not in known]
+        # an old name is a datasheet the layout v28 refresh hasn't reached yet
+        new = [label for label in used if label.casefold() not in known and not _is_old_series(label)]
         if new:
             cfg["cat_series_labels"] = labels = labels + new
             for label in new:
@@ -4997,6 +5037,10 @@ def api_index():
                 if sc.get("po_mode") in ("list", "item_list"):
                     r["po_mode"] = "list"
                 # Datasheet family (All Docs "Family" button lists the others).
+                # The category shown is the saved one: the file name keeps the
+                # category the datasheet had when it was last generated.
+                if r.get("type", "").upper() == "CAT" and (sc.get("series") or "").strip():
+                    r["project_label"] = sc["series"].strip()
                 if (sc.get("family") or "").strip():
                     r["family"] = sc["family"].strip()
             # Who generated/scanned this, and its download history — see
@@ -27978,13 +28022,13 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 27  # 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 28  # 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
 CAT_UPLOAD_THREADS = 4
 
-def rerender_all_datasheets(backup=True):
+def rerender_all_datasheets(backup=True, rename_series=False):
     """Every PDF is updated on this PC first; the uploads run beside that,
     several at once, so a slow connection doesn't hold up the PDFs (Edy,
     2026-12-22: one at a time took ~27s each, ~4s of it the PDF). Returns
@@ -28005,8 +28049,11 @@ def rerender_all_datasheets(backup=True):
             data = engine.read_sidecar(pdf_path)
             if not data:
                 continue  # no saved payload to rebuild from — left untouched
-            fixed = html_engine.clean_datasheet(data)
+            fixed = html_engine.clean_datasheet(_rename_old_series(data) if rename_series else data)
             if fixed != data:   # e.g. "Optional Acsessories": fix the saved form data too, so Edit shows it right
+                if backup:
+                    os.makedirs(backup_dir, exist_ok=True)
+                    shutil.copy2(engine.sidecar_path(pdf_path), backup_dir)
                 data = fixed
                 engine.save_sidecar(pdf_path, data)
             try:
@@ -28041,11 +28088,16 @@ def clean_saved_datasheet_drafts(quiet_minutes=10):
         return []
     before = os.stat(path).st_mtime_ns
     recent = (datetime.datetime.now() - datetime.timedelta(minutes=quiet_minutes)).isoformat(timespec="seconds")
-    drafts, fixed = load_drafts("SOLOLUCE"), []
+    rename = not load_cfg().get("cat_series_drafts_renamed")
+    drafts, fixed, skipped = load_drafts("SOLOLUCE"), [], False
     for d in drafts:
-        if d.get("doc_type") != "CAT" or str(d.get("updated") or "") > recent:
+        if d.get("doc_type") != "CAT":
             continue
-        data = html_engine.clean_datasheet(d.get("data") or {})
+        if str(d.get("updated") or "") > recent:
+            skipped = True
+            continue
+        data = d.get("data") or {}
+        data = html_engine.clean_datasheet(_rename_old_series(data) if rename else data)
         if data != d.get("data"):
             d["data"] = data
             fixed.append(d.get("company") or d["id"])
@@ -28053,6 +28105,10 @@ def clean_saved_datasheet_drafts(quiet_minutes=10):
         if os.stat(path).st_mtime_ns != before:
             return []   # an autosave landed meanwhile; the next start does it
         save_drafts("SOLOLUCE", drafts)
+    if rename and not skipped:
+        cfg = load_cfg()
+        cfg["cat_series_drafts_renamed"] = True
+        save_cfg(cfg)
     return fixed
 
 def _read_cat_layout_marker():
@@ -28083,7 +28139,7 @@ def maybe_migrate_datasheet_layout():
         _write_cat_layout_marker(dict(marker, claim={"target": CAT_LAYOUT_VERSION, "pc": me, "at": time.time()}))
     except Exception:
         return  # can't claim it, so don't do it
-    res = rerender_all_datasheets()
+    res = rerender_all_datasheets(rename_series=int(marker.get("version") or 1) < 28)
     try:
         _write_cat_layout_marker({"version": CAT_LAYOUT_VERSION, "pc": me, "done_at": time.time(),
                                   "count": len(res["done"]), "failed": res["failed"][:50]})
