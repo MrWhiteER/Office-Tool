@@ -8973,9 +8973,20 @@ table.soatbl .r,table.soatbl th.r{text-align:right;font-variant-numeric:tabular-
 .toast{position:fixed;bottom:20px;left:50%;background:var(--brand-dark);color:#fff;padding:10px 18px;border-radius:9px;font-size:13px;opacity:0;transform:translate(-50%,6px);transition:opacity .2s ease,transform .2s cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:700}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 /* Check Now: "Checking for updates…" with a moving bar, then the answer */
-.ucnote{position:fixed;top:18px;left:50%;width:300px;max-width:calc(100vw - 32px);background:var(--brand-dark);color:#fff;padding:12px 16px 14px;border-radius:12px;box-shadow:var(--shadow-lg);font-size:13px;font-weight:600;opacity:0;transform:translate(-50%,-8px);transition:opacity .2s ease,transform .2s cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:700}
+/* Liquid glass (Edy, 2026-12-24): see-through, bright rim, and #ucglass bends
+   what is behind it near the edges. The size is fixed because the bend map is
+   drawn for exactly 340x70. */
+.ucnote{--g-tint:rgba(255,255,255,.5);--g-rim:rgba(255,255,255,.95);--g-low:rgba(255,255,255,.45);--g-ink:#15171c;--g-track:rgba(20,22,28,.14);
+  position:fixed;top:18px;left:50%;width:340px;height:70px;padding:0 24px;border-radius:26px;display:flex;flex-direction:column;justify-content:center;color:var(--g-ink);font-size:13px;font-weight:650;
+  background:linear-gradient(180deg,rgba(255,255,255,.28),rgba(255,255,255,0) 55%),var(--g-tint);
+  backdrop-filter:blur(5px) saturate(1.8);backdrop-filter:url(#ucglass) blur(3px) saturate(1.8);
+  box-shadow:inset 0 1px 1px var(--g-rim),inset 1px 0 1px var(--g-low),inset -1px 0 1px var(--g-low),inset 0 -1px 1px var(--g-low),inset 0 0 14px rgba(255,255,255,.22),0 0 0 .5px rgba(0,0,0,.14),0 14px 34px rgba(0,0,0,.24),0 3px 8px rgba(0,0,0,.1);
+  opacity:0;transform:translate(-50%,-10px) scale(.97);transition:opacity .2s ease,transform .25s cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:700}
+:root[data-theme="dark"] .ucnote{--g-tint:rgba(34,37,44,.5);--g-rim:rgba(255,255,255,.5);--g-low:rgba(255,255,255,.16);--g-ink:#fff;--g-track:rgba(255,255,255,.18)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .ucnote{--g-tint:rgba(34,37,44,.5);--g-rim:rgba(255,255,255,.5);--g-low:rgba(255,255,255,.16);--g-ink:#fff;--g-track:rgba(255,255,255,.18)}}
 .ucnote.show{opacity:1;transform:translate(-50%,0)}
-.ucnotebar{height:4px;margin-top:10px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+.ucglassdefs{position:absolute;width:0;height:0}
+.ucnotebar{height:5px;margin-top:9px;border-radius:5px;background:var(--g-track);overflow:hidden}
 .ucnotebar i{display:block;height:100%;border-radius:4px;background:var(--amber)}
 .ucnote.busy .ucnotebar i{width:35%;animation:ucslide 1.1s ease-in-out infinite!important}
 .ucnote.ok .ucnotebar i{background:#3fb56b}.ucnote.bad .ucnotebar i{background:#e5484d}
@@ -10989,6 +11000,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
   <button type=button class="btn dark" id=update-notif-btn style="width:100%" onclick="event.stopPropagation();installUpdate(this)">Install &amp; Restart</button>
 </div>
 <div class=toast id=toast></div>
+<svg class=ucglassdefs aria-hidden=true><filter id=ucglass x=0 y=0 width=340 height=70 filterUnits=userSpaceOnUse color-interpolation-filters=sRGB><feImage href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22340%22%20height%3D%2270%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22x%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f00%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23000%22/%3E%3C/linearGradient%3E%3ClinearGradient%20id%3D%22y%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%2300f%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23000%22/%3E%3C/linearGradient%3E%3Cfilter%20id%3D%22b%22%3E%3CfeGaussianBlur%20stdDeviation%3D%227%22/%3E%3C/filter%3E%3C/defs%3E%3Crect%20width%3D%22340%22%20height%3D%2270%22/%3E%3Crect%20width%3D%22340%22%20height%3D%2270%22%20rx%3D%2226%22%20fill%3D%22url%28%23x%29%22/%3E%3Crect%20width%3D%22340%22%20height%3D%2270%22%20rx%3D%2226%22%20fill%3D%22url%28%23y%29%22%20style%3D%22mix-blend-mode%3Ascreen%22/%3E%3Crect%20x%3D%2210%22%20y%3D%2210%22%20width%3D%22320%22%20height%3D%2250%22%20rx%3D%2218%22%20fill%3D%22%23800080%22%20filter%3D%22url%28%23b%29%22/%3E%3C/svg%3E" x=0 y=0 width=340 height=70 result=map></feImage><feDisplacementMap in=SourceGraphic in2=map scale=46 xChannelSelector=R yChannelSelector=B></feDisplacementMap></filter></svg>
 <div class=ucnote id=ucnote role=status aria-live=polite><div class=ucnotetxt id=ucnote-txt></div><div class=ucnotebar><i></i></div></div>
 <div class=hoverprev id=hoverprev></div>
 <div class=filemenu id=filemenu></div>

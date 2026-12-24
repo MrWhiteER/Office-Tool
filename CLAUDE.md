@@ -3550,3 +3550,5 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   of the window: "Checking for updates…" with a moving bar (at least 1 s), then the answer for 3.5 s (green =
   latest, amber = new version, red = could not check). The automatic once-a-minute check stays silent.
 - Check Now asks GitHub again (`?fresh=1`) instead of reusing the shared answer of up to 50 s ago.
+- The notification is liquid glass (Edy): see-through, bright rim, and the SVG filter `#ucglass` bends the background
+  at the edges. Its bend map is drawn for 340x70, so change the map when the size changes.
