@@ -3563,8 +3563,10 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 
 ## Datasheet: standard Series/Category list (2026-12-24)
 
-- Edy's own list is built in (`CAT_STANDARD_SERIES`: 12 indoor, 19 outdoor) and added once to every PC's list, so one
+- Edy's own list is built in (`CAT_STANDARD_SERIES`: 11 indoor, 17 outdoor) and added once to every PC's list, so one
   removed in Manage Lists stays removed. Bump `CAT_STANDARD_SERIES_VERSION` after changing the list; that only adds
   names, it does not remove or rename the old ones.
 - The dropdown shows them under Indoor / Outdoor / Striplight / Other, from `cat_series_sections`. Older categories
   without a tag are under Other.
+- Names are Edy's final choice: no "Outdoor" in an outdoor name (the section already says it), Strip Lights are
+  indoor, Neon Flex and High Bay are outdoor.

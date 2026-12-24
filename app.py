@@ -1162,17 +1162,18 @@ google_oauth.configure(load_cfg, save_cfg)
 CAT_STANDARD_SERIES_VERSION = 1
 CAT_STANDARD_SERIES = {
     "Indoor": [
-        "Downlights", "Surface Mounted Lights", "Recessed Linear Downlights",
-        "Spotlights", "Suspended Linear Lights", "Recessed Linear Lights",
-        "Panel Lights", "Pendant Lights", "Strip Lights", "Track Lights",
+        "Downlights", "Surface Mounted Downlights", "Spotlights",
+        "Recessed Linear Lights", "Suspended Linear Lights", "Panel Lights",
+        "Pendant Lights", "Strip Lights", "Track Lights",
         "Bedside Reading Lights", "Mirror Lights"],
     "Outdoor": [
-        "Accent Lights", "Light Effect", "Inground Uplights", "Step Lights",
-        "Underwater Lights", "Wall Lights", "Neon Flex", "Bollard Lights",
-        "Post Top Lights", "Flood Lights", "Linear Wall Washers - Inground",
-        "Linear Wall Washers - Surface", "Handrails", "Solar Panel LED",
-        "Surface Mounted Ceiling Lights", "Weatherproof Lights",
-        "Highbay Lights", "Street Lights", "Sports Field Lights"],
+        "Accent & Effect Lights", "In-Ground Uplights", "Step Lights",
+        "Underwater Lights", "Wall Lights", "Ceiling Lights", "Neon Flex",
+        "Bollard Lights", "Post-Top Lights", "Area & Sports Floodlights",
+        "Linear Wall Washers – In-Ground",
+        "Linear Wall Washers – Surface Mounted", "Handrail Lights",
+        "Solar Lights", "Weatherproof Battens", "High Bay Lights",
+        "Street Lights"],
 }
 
 def _add_standard_series(cfg):
