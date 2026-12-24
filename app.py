@@ -1858,7 +1858,18 @@ def _backup_doc_to_cloud_async(pdf_path, xlsx_path, brand, doctype, generated_by
     """Fire-and-forget wrapper — the one every real call site should use
     (see _backup_doc_to_cloud's own comment for why this must never block
     the request). Queues a retry (see retry_pending_cloud_uploads) on
-    failure instead of the previous behavior of just losing that outcome."""
+    failure instead of the previous behavior of just losing that outcome.
+    Every save by a user passes here, so this is where saved_at is stamped
+    (All Docs "Latest first"); the bulk layout refresh doesn't, so it never
+    makes an old document look new."""
+    main = pdf_path or xlsx_path
+    if main:
+        meta = _read_doc_meta(main)
+        now = datetime.datetime.now().isoformat()
+        meta.setdefault("generated_by", generated_by)
+        meta.setdefault("generated_at", now)
+        meta["saved_at"] = now
+        _write_doc_meta(main, meta)
     def _run():
         if not _backup_doc_to_cloud(pdf_path, xlsx_path, brand, doctype, generated_by):
             _queue_pending_cloud_upload(pdf_path, xlsx_path, brand, doctype, generated_by)
@@ -4767,6 +4778,7 @@ def _collapse_revisions(recs):
     for k in order:
         g = sorted(groups[k], key=lambda r: (int(r.get("rev") or 0), r.get("date") or ""), reverse=True)
         top = g[0]
+        top["saved_at"] = max(r.get("saved_at") or "" for r in g)
         top["revisions"] = [{f: r.get(f) for f in _REV_FIELDS if r.get(f) is not None} for r in g]
         out.append(top)
     return out
@@ -4839,6 +4851,25 @@ def _rev_label_taken(data, dtype, replace, folder, brand):
             return True
     return False
 
+def _doc_day(r):
+    day = r.get("date") or ""
+    if day > datetime.date.today().isoformat():
+        try:
+            day = datetime.date.fromtimestamp(os.path.getmtime(r["path"])).isoformat()
+        except OSError:
+            pass
+    return day
+
+def _doc_amount_aed(rtype, sc):
+    """What "Highest amount" sorts by: value before VAT, in AED."""
+    if rtype in ("QTN2", "PI", "PO"):
+        value = _net_value(sc.get("items"), sc.get("discount"))
+    elif rtype == "EXP":
+        value = sum(html_engine._f(x.get("amount")) for x in sc.get("rows") or [] if isinstance(x, dict))
+    else:
+        return None
+    return round(value * _fx_to_aed(html_engine.doc_currency(sc)), 2)
+
 @app.get("/api/index")
 def api_index():
     """Every file actually found across the QTN/INV/DO folders (recursive),
@@ -4895,6 +4926,7 @@ def api_index():
                     # Quote to Order: prefill for the Order menu's value box
                     r["net_value"] = _net_value(sc.get("items"), sc.get("discount"))
                     r["currency"] = html_engine.doc_currency(sc)
+                r["amount_aed"] = _doc_amount_aed(r.get("type", "").upper(), sc)
                 if sc.get("po_mode") in ("list", "item_list"):
                     r["po_mode"] = "list"
                 # Datasheet family (All Docs "Family" button lists the others).
@@ -4908,6 +4940,10 @@ def api_index():
             if meta.get("generated_by"):
                 r["generated_by"] = meta["generated_by"]
                 r["generated_at"] = meta.get("generated_at")
+            # When it was last saved, for "Latest first". Documents from before
+            # saved_at existed fall back to when they were made, then to the
+            # document's own date (the file's date when that lies ahead).
+            r["saved_at"] = meta.get("saved_at") or meta.get("generated_at") or _doc_day(r)
             if meta.get("downloads"):
                 r["downloads"] = meta["downloads"]
             # Send to client (see /api/send-doc): newest send, count, follow-up.
@@ -4974,6 +5010,7 @@ def api_index():
                 if i:
                     r["payment"] = i["payment"]
                     r["due"] = i["due"]
+                    r["amount_aed"] = round(i["value_aed"], 2)
                     r["job"] = {"state": i["payment"]["status"] if i["signed"] else "awaiting_do"}
     except Exception:
         traceback.print_exc()
@@ -5408,8 +5445,12 @@ def api_alldocs_clone():
                                               brand=meta.get("brand"), ext="")[:-1]
             new_path_base = os.path.join(os.path.dirname(path), new_stem)
             for f in _related_doc_files(path):
-                ext = os.path.splitext(f)[1]
-                shutil.copy2(f, new_path_base + ext)
+                if f.endswith(".meta.json"):
+                    continue   # its "extension" is .json too: it used to overwrite the form data
+                shutil.copy2(f, new_path_base + os.path.splitext(f)[1])
+            now = datetime.datetime.now().isoformat()
+            _write_doc_meta(new_path_base + os.path.splitext(path)[1],
+                            {"generated_by": session.get("user", ""), "generated_at": now, "saved_at": now, "downloads": []})
             cloned.append(os.path.relpath(new_path_base + os.path.splitext(path)[1], folder).replace(os.sep, "/"))
         except OSError as e:
             errors.append({"rel": rel, "error": str(e)})
@@ -5452,8 +5493,8 @@ def api_alldocs_move():
             old_inv_rel = (os.path.relpath(os.path.splitext(path)[0] + ".xlsx", folder).replace(os.sep, "/")
                             if meta["type"].upper() == "INV" else None)
             for f in related:
-                ext = os.path.splitext(f)[1]
-                os.rename(f, new_path_base + ext)
+                # not splitext: ".meta.json" would land on top of the form data's ".json"
+                os.rename(f, new_path_base + f[len(os.path.splitext(path)[0]):])
             if old_inv_rel:
                 new_inv_rel = os.path.relpath(new_path_base + ".xlsx", folder).replace(os.sep, "/")
                 entries = load_ledger(brand)
@@ -5844,6 +5885,12 @@ def api_generate():
                 # edit that renames a document (new number/company/date) left
                 # the OLD filename's cloud copy behind, so the next 30s sync
                 # cycle re-downloaded it right alongside the new one.
+                # The document keeps its creator when an edit renames it.
+                _old_meta, _new_main = _read_doc_meta(old_xlsx), res.get("pdf") or res.get("xlsx")
+                if _old_meta.get("generated_by"):
+                    _new_meta = _read_doc_meta(_new_main)
+                    _new_meta.update({k: _old_meta[k] for k in ("generated_by", "generated_at") if _old_meta.get(k)})
+                    _write_doc_meta(_new_main, _new_meta)
                 _delete_doc_from_cloud(old_xlsx)
                 old_pdf = os.path.splitext(old_xlsx)[0] + ".pdf"
                 old_meta = _doc_meta_path(old_xlsx)
@@ -9952,30 +9999,9 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       </select>
       <input id=ffrom type=date onchange=renderList() class=hide style="width:150px">
       <input id=fto type=date onchange=renderList() class=hide style="width:150px">
-      <!-- fsort/search remembered across sessions (localStorage, see
-           persistFilter/restoreFilter) per explicit request ("all the
-           filter in the system should always be remembered as last
-           settup filters"). fcompany/frange/fgroup deliberately stay
-           session-only — all three already have real, deliberate
-           per-tab-type default logic of their own (setAllDocsType sets
-           fgroup's default per doc type; fcompany's own option list is
-           rebuilt fresh from whatever companies exist THIS load) that a
-           blind global persisted value would fight rather than respect. -->
-      <select id=fsort onchange="persistFilter('fsort');renderList()" style="width:135px"><option value=desc>Newest first</option><option value=asc>Oldest first</option></select>
-      <!-- Folder order — which GROUP (company, or for CAT, category) comes
-           first, independent of fsort above (which only orders documents
-           WITHIN a group). Defaults per type in setAllDocsType (A-Z for
-           CAT's category folders, Recent activity for everyone else's
-           company folders — the two defaults already in place before this
-           was user-facing), but now a real option instead of a hardcoded
-           behavior — switchable per explicit request without needing a
-           code change to try the other order on any tab. -->
-      <!-- "recent" listed first so it's the value in effect if this view
-           ever renders before setAllDocsType has run even once (loadIndex
-           can be reached straight from view('all') — see that function —
-           without going through setAllDocsType) — matches the prior,
-           unconditional default every tab had before this was a choice. -->
-      <select id=fgroup onchange=onGroupOrderChange() style="width:160px"><option value=recent>Folders: Recent first</option><option value=az>Folders: A-Z</option></select>
+      <!-- One Sort box; its options follow the open tab (allDocsSortOptions)
+           and the pick is remembered per tab. -->
+      <select id=fsort onchange=onAllDocsSort() style="width:205px" title="Sort the documents"></select>
       <button class=btn onclick=loadIndex()>Refresh</button>
     </div>
     <div id=alldocsbulkbar class="itemsbulkbar hide">
@@ -21286,11 +21312,8 @@ async function loadClients(){
   return r}
 async function loadIndex(){
   // Restored, not reset — see persistFilter/restoreFilter's own comment.
-  // Only the two filters here with no per-tab-type default logic of their
-  // own (see the filter bar's own HTML comment for why fcompany/frange/
-  // fgroup stay session-only).
   restoreFilter('search','');
-  restoreFilter('fsort','desc');
+  fillAllDocsSort();
   JOB_CACHE={};const r=await loadClients();INDEX=r.records||[];
   const cl=r.companies||[...new Set(INDEX.map(x=>x.company_label))];
   const curCo=$('fcompany').value;
@@ -23016,28 +23039,81 @@ async function setAllDocsType(t){
   ALLDOCS_TYPE=t;
   document.querySelectorAll('#alldocstypeseg button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   const isDrafts=t==='DRAFTS'||t==='SOA';
-  ['fcompany','frange','fgroup'].forEach(id=>$(id).classList.toggle('hide',isDrafts));
-  // Folder order's own starting point per tab — A-Z for CAT's category
-  // folders (a fixed, known set — see allDocsGroupKey's own comment),
-  // Recent first for every other type's company folders (the original,
-  // still-standard behavior). Just the DEFAULT now, not a hardcoded rule
-  // — fgroup's own onchange (see below) lets it be switched either way on
-  // any tab, per explicit request to make this a real option.
-  if(!isDrafts)$('fgroup').value=(t==='CAT')?'az':'recent';
-  updateFsortVisibility();
+  ['fcompany','frange','fsort'].forEach(id=>$(id).classList.toggle('hide',isDrafts));
+  ALLDOCS_SHOWN=ALLDOCS_PAGE;
+  if(!isDrafts)fillAllDocsSort();
   if(isDrafts){
     $('ffrom').classList.add('hide');$('fto').classList.add('hide');
     if(t==='SOA')await loadAllDocsStatements();
     else{const res=await fetch('/api/drafts').then(r=>r.json());
     ALLDOCS_DRAFTS=res.drafts||[]}}
   renderList()}
-// fsort (date newest/oldest) only means something once rows are actually
-// ordered by date — in A-Z mode they're ordered by name instead (see
-// renderList), so fsort has nothing left to control there and stays
-// hidden rather than sitting visible but silently ignored.
-function updateFsortVisibility(){
-  $('fsort').classList.toggle('hide', ALLDOCS_TYPE==='DRAFTS'||ALLDOCS_TYPE==='SOA'||$('fgroup').value==='az')}
-function onGroupOrderChange(){updateFsortVisibility();renderList()}
+// ---- All Docs sorting (Edy, 2026-12-24). "Latest first" is one plain list by
+// when each document was last saved, never grouped by client or category.
+// key: [label, tabs it shows on ('' = every tab)]
+const ALLDOCS_SORTS=[
+  ['latest','Latest first',''],['oldest','Oldest first',''],['docdate','Document date',''],
+  ['user','Created by (user)',''],['client','Client A–Z',''],['clientrecent','Client, latest first',''],
+  ['name','Product name A–Z','CAT'],['type','Document type','all'],
+  ['status','Status','all QTN2 INV PO EXP SAMPLES'],['due','Payment due first','INV'],
+  ['amount','Highest amount','QTN2 INV PO EXP'],['number','Number, high to low','QTN2 INV DO PO EXP SAMPLES']];
+const ALLDOCS_PAGE=200;let ALLDOCS_SHOWN=ALLDOCS_PAGE;
+function allDocsSortPicks(){try{return JSON.parse(localStorage.getItem('cs_alldocs_sort')||'{}')||{}}catch(e){return {}}}
+function fillAllDocsSort(){
+  const t=ALLDOCS_TYPE,cat=t==='CAT',opts=ALLDOCS_SORTS.filter(o=>!o[2]||o[2].split(' ').includes(t));
+  $('fsort').innerHTML=opts.map(([k,l])=>'<option value='+k+'>Sort: '+(cat?l.replace('Client','Category'):t==='EXP'?l.replace('Client','Employee'):l)+'</option>').join('');
+  const pick=allDocsSortPicks()[t];
+  $('fsort').value=opts.some(o=>o[0]===pick)?pick:(cat?'client':'latest')}
+function onAllDocsSort(){
+  const p=allDocsSortPicks();p[ALLDOCS_TYPE]=$('fsort').value;
+  try{localStorage.setItem('cs_alldocs_sort',JSON.stringify(p))}catch(e){}
+  ALLDOCS_SHOWN=ALLDOCS_PAGE;renderList()}
+function allDocsStatus(r){
+  if(r.type==='EXP')return r.exp_status?(EXP_STATUS_LABEL[r.exp_status.status]||r.exp_status.label||'Unpaid'):'Unpaid';
+  if(r.sample)return SMP_STATUS_LABEL[r.sample]||r.sample;
+  if(r.job&&JOB_CHIP[r.job.state])return JOB_CHIP[r.job.state];
+  return r.status&&r.status!=='None'?r.status:'No status'}
+function allDocsTypeName(r){
+  const t=r.type==='QTN'?'QTN2':r.type,x={PI:'Proforma Invoice',RV:'Payment Receipt',CN:'Credit Note'}[t];
+  const b=document.querySelector('#alldocstypeseg button[data-t="'+t+'"]');
+  return x||(b?b.textContent:'Other')}
+function allDocsDayHead(d){
+  if(!d)return 'No date';
+  const now=new Date(),iso=x=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'),
+    y=new Date(now);y.setDate(y.getDate()-1);
+  if(d===iso(now))return 'Today';if(d===iso(y))return 'Yesterday';
+  return new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})}
+function allDocsDueLeft(r){return r.due&&r.due.due&&!(r.payment&&r.payment.status==='paid')?+r.due.left:null}
+// Sorts rows in place and returns {head(r): heading, cap: rows per heading (0 = no limit)}
+function allDocsSortRows(rows,mode){
+  const txt=(a,b)=>String(a||'').localeCompare(String(b||''),undefined,{sensitivity:'base',numeric:true}),
+    num=r=>parseInt(String(r.number||'').replace(/\D/g,''),10)||0,
+    saved=r=>r.saved_at||r.date||'',
+    latest=(a,b)=>saved(a)<saved(b)?1:saved(a)>saved(b)?-1:num(b)-num(a),
+    // headings A-Z with the "nothing known" one last, newest first inside
+    grouped=(f,none)=>{rows.sort((a,b)=>{const x=f(a),y=f(b);return ((x===none)-(y===none))||txt(x,y)||latest(a,b)});return {head:f,cap:30}};
+  if(mode==='user')return grouped(r=>r.generated_by||'Not known','Not known');
+  if(mode==='status')return grouped(allDocsStatus,'No status');
+  if(mode==='type')return grouped(allDocsTypeName,'Other');
+  if(mode==='client'){
+    rows.sort((a,b)=>txt(allDocsGroupKey(a),allDocsGroupKey(b))||(allDocsGroupKey(a)<allDocsGroupKey(b)?-1:allDocsGroupKey(a)>allDocsGroupKey(b)?1:0)||
+      (a.type==='CAT'&&b.type==='CAT'?txt(allDocsRowLabel(a),allDocsRowLabel(b)):latest(a,b)));
+    return {head:allDocsGroupKey,cap:CAP}}
+  if(mode==='clientrecent'){
+    rows.sort(latest);const rank={};
+    rows.forEach((r,i)=>{const g=allDocsGroupKey(r);if(!(g in rank))rank[g]=i});
+    rows.sort((a,b)=>rank[allDocsGroupKey(a)]-rank[allDocsGroupKey(b)]);
+    return {head:allDocsGroupKey,cap:CAP}}
+  if(mode==='docdate'){rows.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:latest(a,b));return {head:r=>allDocsDayHead(r.date),cap:0}}
+  if(mode==='due'){
+    const v=r=>{const d=allDocsDueLeft(r);return d===null?Infinity:d};
+    rows.sort((a,b)=>v(a)===v(b)?latest(a,b):v(a)-v(b));
+    return {head:r=>{const d=v(r);return d===Infinity?'Paid or no due date':d<0?'Late':d<=7?'Due in the next 7 days':'Due later'},cap:0}}
+  if(mode==='number'){rows.sort((a,b)=>num(b)-num(a)||latest(a,b));return {head:()=>'',cap:0}}
+  if(mode==='amount'){const v=r=>r.amount_aed==null?-1:+r.amount_aed;rows.sort((a,b)=>v(b)-v(a)||latest(a,b));return {head:()=>'',cap:0}}
+  if(mode==='name'){rows.sort((a,b)=>txt(allDocsRowLabel(a),allDocsRowLabel(b))||latest(a,b));return {head:()=>'',cap:0}}
+  rows.sort(latest);if(mode==='oldest')rows.reverse();
+  return {head:r=>allDocsDayHead(saved(r).slice(0,10)),cap:0}}
 // CAT (Sololuce Datasheet) records group by category/series instead of
 // product name in All Docs — every other doc type keeps grouping by its
 // own company field, unchanged, per explicit request scoped to Sololuce
@@ -23653,7 +23729,7 @@ function renderList(){
   if(ALLDOCS_TYPE==='DRAFTS')return renderDraftRows();
   if(ALLDOCS_TYPE==='SOA')return renderStatementRows();
   const q=($('search').value||'').toLowerCase(),ft=ALLDOCS_TYPE,fc=$('fcompany').value,
-    from=$('ffrom').value,to=$('fto').value,sortDir=$('fsort').value,groupOrder=$('fgroup').value;
+    from=$('ffrom').value,to=$('fto').value;
   // "Quotation" matches both QTN2 (current) and QTN (legacy Excel) records —
   // one filter tab for what's conceptually one category, even though the
   // two are generated/persisted by entirely different pipelines under the hood.
@@ -23664,35 +23740,11 @@ function renderList(){
     &&(!q||(r.company_label||'').toLowerCase().includes(q)||(r.number||'').includes(q)||(r.project_label||'').toLowerCase().includes(q))
     &&(!from||r.date>=from)&&(!to||r.date<=to)&&(!SEND_FILTER||SEND_FILTERS[SEND_FILTER].test(r)));
   if(!rows.length){$('listbox').innerHTML=emptyStateHtml(EMPTY_ICON_DOCS,'No Documents Found','No documents match the selected filters. Try expanding the date range or clearing the search.');return}
-  // fgroup ("Folders: A-Z" / "Folders: Recent first") — a real switchable
-  // option (was a hardcoded CAT-only rule at first, per explicit follow-up
-  // request to make it a real option instead) controlling BOTH levels at
-  // once: which document within a folder comes first, and which folder
-  // itself comes first.
-  //   A-Z: documents sort by their own name — allDocsRowLabel, which for
-  //   CAT IS the product name (see that function's own comment: CAT's
-  //   "company" field holds the product name) — per explicit follow-up
-  //   ("the sorting alphabetical should be reading the name of the
-  //   Product"), not by date at all; folders (categories for CAT,
-  //   companies for everyone else) then also sort A-Z by that same key.
-  //   Recent first: the original behavior, unchanged — documents sort by
-  //   date (fsort controls newest/oldest), folders order by whichever has
-  //   the most recent activity (first appearance under that date sort).
-  if(groupOrder==='az'){
-    rows.sort((a,b)=>(allDocsRowLabel(a)||'').localeCompare(allDocsRowLabel(b)||''));
-  } else {
-    rows.sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:0);          // newest first
-    if(sortDir==='asc')rows.reverse();
-  }
-  const groupRank={};
-  if(groupOrder==='az'){
-    const groups=[...new Set(rows.map(allDocsGroupKey))].sort((a,b)=>a.localeCompare(b));
-    groups.forEach((g,i)=>groupRank[g]=i);
-  } else {
-    rows.forEach(r=>{const g=allDocsGroupKey(r);if(!(g in groupRank))groupRank[g]=Object.keys(groupRank).length});
-  }
-  rows.sort((a,b)=>groupRank[allDocsGroupKey(a)]-groupRank[allDocsGroupKey(b)]);  // stable: keeps the row order set above within each group
-  const totals={};rows.forEach(r=>{const g=allDocsGroupKey(r);totals[g]=(totals[g]||0)+1});
+  // Paste here needs the client headings, so cut documents bring them back.
+  const mode=ALLDOCS_CUT.length?'client':$('fsort').value||'latest',byClient=mode==='client'||mode==='clientrecent',
+    timed=mode==='latest'||mode==='oldest',{head,cap}=allDocsSortRows(rows,mode);
+  const totals={};rows.forEach(r=>{const g=head(r);totals[g]=(totals[g]||0)+1});
+  const allCount=rows.length;if(!cap)rows=rows.slice(0,ALLDOCS_SHOWN);
   // Rows for one group render inside a single rounded .rowgroup cluster
   // (iOS grouped-table style) rather than each being its own bordered card —
   // opened lazily on the first visible row of a group, closed when the group
@@ -23706,27 +23758,27 @@ function renderList(){
   // stays in the tooltip and in search (Edy, 2026-12-05).
   let html='',lastCo=null,coCount=0,groupOpen=false,catSeq=0;
   rows.forEach(r=>{
-    const g=allDocsGroupKey(r);
+    const g=head(r);
     if(g!==lastCo){
       if(groupOpen){html+='</div>';groupOpen=false}
       // CAT groups by project, and its "company" field actually holds the
       // product name (see allDocsGroupKey's own special-case) — pasting a
       // cut document there would rename a PRODUCT, not organize by
       // customer, so Paste-here never shows for a CAT group.
-      const pasteHere=(ALLDOCS_CUT.length&&r.type!=='CAT'&&!ALLDOCS_CUT_GROUPS.has(g))
+      const pasteHere=(ALLDOCS_CUT.length&&byClient&&r.type!=='CAT'&&!ALLDOCS_CUT_GROUPS.has(g))
         ?'<button type=button class=btn style="margin-left:10px;font-size:11px;padding:4px 10px;font-weight:600;text-transform:none;letter-spacing:0" onclick="event.stopPropagation();pasteAllDocsHere(\''+g.replace(/'/g,"\\'")+'\')">📋 Paste '+ALLDOCS_CUT.length+' here</button>':'';
-      html+='<div class=cogroup>'+g+' <span class=muted style="font-weight:400;text-transform:none;letter-spacing:0">('+totals[g]+')</span>'+pasteHere+'</div>';
+      if(g)html+='<div class=cogroup>'+escHtml(g)+' <span class=muted style="font-weight:400;text-transform:none;letter-spacing:0">('+totals[g]+')</span>'+pasteHere+'</div>';
       lastCo=g;coCount=0}
     coCount++;
     // Datasheet number counts every row, shown or tucked under "+N more",
     // so it runs on across categories and never changes when a group is
     // expanded (Downlights 1-30, then Flood Lights 31...).
     const catNo=r.type==='CAT'?++catSeq:0;
-    if(!q&&!expanded.has(g)&&coCount>CAP){
-      if(coCount===CAP+1){
+    if(cap&&!q&&!expanded.has(g)&&coCount>cap){
+      if(coCount===cap+1){
         if(groupOpen){html+='</div>';groupOpen=false}
         const co=g.replace(/'/g,"\\'");
-        html+='<div class=more onclick="expandCo(\''+co+'\')">+'+(totals[g]-CAP)+' more for '+g+' — click to show all</div>'}
+        html+='<div class=more onclick="expandCo(\''+co+'\')">+'+(totals[g]-cap)+' more for '+escHtml(g)+' — click to show all</div>'}
       return}
     if(!groupOpen){html+='<div class=rowgroup>';groupOpen=true}
     const formats=r.formats||[],hasXlsx=formats.includes('xlsx'),hasPdf=formats.includes('pdf'),
@@ -23800,18 +23852,20 @@ function renderList(){
       '<input type=checkbox class=adsel onclick="event.stopPropagation()" onchange="toggleAllDocsSelect(\''+rel+'\',this.checked)"'+(ALLDOCS_SELECTED.has(rel)?' checked':'')+'>'+
       '<span class=rowchev aria-hidden=true>▶</span>'+
       '<span class="pill'+(xs?' xspill':'')+'"'+(xs?' title="Expense Report — '+escHtml(xs.label)+'"':'')+'>'+pillText+'</span>'+(r.type==='CAT'?'<span class=mono style=width:70px title="File number '+escHtml(r.number||'—')+'">'+String(catNo).padStart(2,'0')+'</span>':'<span class=mono style=width:70px>'+(r.number||'—')+'</span>')+
-      '<span style=flex:1>'+allDocsRowLabel(r)+'</span>'+
+      '<span style=flex:1>'+allDocsRowLabel(r)+(byClient||!allDocsGroupKey(r)||allDocsGroupKey(r)===allDocsRowLabel(r)?'':' <span class=muted>· '+escHtml(allDocsGroupKey(r))+'</span>')+'</span>'+
+      (mode==='amount'&&r.amount_aed!=null?'<b style="white-space:nowrap;font-size:12px" title="Before VAT">AED '+Number(r.amount_aed).toLocaleString('en-US',{maximumFractionDigits:0})+'</b>':'')+
       (xs&&(xs.paid_to||xs.note)?'<span class=xsnote title="'+escHtml(xs.label+' — set by '+(xs.by||'?')+' on '+(xs.at||'').slice(0,10)+(xs.note?' — '+xs.note:''))+'">'+escHtml(xs.paid_to?'Paid to '+xs.paid_to:xs.note)+'</span>':'')+
       jobChip+dueBar+sentChipHtml(r)+
       (!jobChip&&r.status&&r.status!=='None'?'<span class="statuspill '+escHtml(r.status.replace(/\s+/g,'-'))+'">'+escHtml(r.status)+'</span>':'')+
       (r.sample?'<span class="statuspill smp '+escHtml(r.sample)+'" title="Sample DO — see Samples">Sample · '+escHtml(SMP_STATUS_LABEL[r.sample]||r.sample)+'</span>':'')+
       (r.in_progress?'<span class="pill inprogresspill">In Progress</span>':'')+
       attrib+
-      '<span class=muted style=width:100px>'+r.date+'</span>'+
+      (timed&&(r.saved_at||'').length>10?'<span class=muted style="width:100px" title="Last saved. Document date: '+escHtml(r.date||'')+'">Saved '+escHtml(r.saved_at.slice(11,16))+'</span>':'<span class=muted style=width:100px>'+r.date+'</span>')+
       '<span class=rowactions>'+actions+'</span></div>'+
       (isOpen?jobPanelHtml(r,rowFull):'')
   });
   if(groupOpen)html+='</div>';
+  if(rows.length<allCount)html+='<div class=more onclick="ALLDOCS_SHOWN+=ALLDOCS_PAGE;renderList()">+'+(allCount-rows.length)+' more — click to show the next '+Math.min(ALLDOCS_PAGE,allCount-rows.length)+'</div>';
   $('listbox').innerHTML=html}
 function renderDraftRows(){
   const q=($('search').value||'').toLowerCase();

@@ -3530,3 +3530,16 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - A delete is all or nothing: if any file can't be moved or copied, the others go back.
 - Restoring while it is still open keeps the open file. A new file under the same name is never treated as a
   leftover (time and size are compared). Generate's clean-up of a renamed document uses `_remove_doc_file`.
+
+## All Docs: one Sort box, "Latest first" is a plain list (2026-12-24)
+
+- "Newest first" only sorted inside each client folder, so new files sat under old ones. One **Sort** box
+  (`#fsort`, `ALLDOCS_SORTS`, `allDocsSortRows`) replaced it and the Folders box. Latest first is one list
+  under day headings (Today, Yesterday...), never by client. The others: Oldest, Document date, Created by
+  (user), Client A–Z, Client latest first, Document type, Status, Payment due, Highest amount (AED, before
+  VAT), Number, Product name. Each tab offers what fits it and remembers its pick; default is Latest first,
+  datasheets Category A–Z. Cut documents bring the client headings back, since Paste here needs them.
+- "Latest" is `saved_at` in the `.meta.json`, stamped in `_backup_doc_to_cloud_async` on every save by a
+  user. The bulk layout refresh does not touch it. Older documents use `generated_at`, then their own date.
+- An edit that renames a document keeps its creator. Clone and Move used `splitext`, which put `.meta.json`
+  on top of the `.json` form data; both are fixed.
