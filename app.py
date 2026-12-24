@@ -758,6 +758,9 @@ def load_cfg():
     # this changes nothing about the actual build. Absent = shows in that
     # screen's own "Unassigned" group until the user tags it.
     c.setdefault("cat_series_sections", {})
+    if c.get("cat_series_standard") != CAT_STANDARD_SERIES_VERSION:
+        _add_standard_series(c)
+        needs_save = True
     # Family Tree — remembered family names, grows the same "type it once,
     # reuse it after" way cat_series_labels does (see /api/cat-family-add).
     # No color needed (unlike Series/Category): a family shows up in the
@@ -1153,6 +1156,37 @@ def save_cfg(c):
 
 photo_store.configure(load_cfg, save_cfg)
 google_oauth.configure(load_cfg, save_cfg)
+
+# Edy's standard Series/Category list (2026-12-24). Added to every PC's list
+# once per version, so a category removed in Manage Lists stays removed.
+CAT_STANDARD_SERIES_VERSION = 1
+CAT_STANDARD_SERIES = {
+    "Indoor": [
+        "Downlights", "Surface Mounted Lights", "Recessed Linear Downlights",
+        "Spotlights", "Suspended Linear Lights", "Recessed Linear Lights",
+        "Panel Lights", "Pendant Lights", "Strip Lights", "Track Lights",
+        "Bedside Reading Lights", "Mirror Lights"],
+    "Outdoor": [
+        "Accent Lights", "Light Effect", "Inground Uplights", "Step Lights",
+        "Underwater Lights", "Wall Lights", "Neon Flex", "Bollard Lights",
+        "Post Top Lights", "Flood Lights", "Linear Wall Washers - Inground",
+        "Linear Wall Washers - Surface", "Handrails", "Solar Panel LED",
+        "Surface Mounted Ceiling Lights", "Weatherproof Lights",
+        "Highbay Lights", "Street Lights", "Sports Field Lights"],
+}
+
+def _add_standard_series(cfg):
+    labels, sections = cfg["cat_series_labels"], cfg["cat_series_sections"]
+    known = {" ".join(l.split()).casefold(): l for l in labels}
+    for section, names in CAT_STANDARD_SERIES.items():
+        for name in names:
+            label = known.get(name.casefold())
+            if label is None:
+                label = name
+                labels.append(label)
+            _assign_series_color(cfg, label)
+            sections.setdefault(label, section)
+    cfg["cat_series_standard"] = CAT_STANDARD_SERIES_VERSION
 
 def _assign_series_color(cfg, label):
     """Deterministically assigns (and persists into cfg) a distinct color for
@@ -14470,15 +14504,18 @@ async function rememberCatSpecLabel(label){
 
 // Series/Category: a select of remembered labels + "Custom…" that swaps to a
 // text input, same pattern as the Unit dropdown (onUnitChange/itemUnitFieldHtml).
-let CAT_SERIES_LABELS=[];
+let CAT_SERIES_LABELS=[],CAT_SERIES_SECTIONS={};
 async function loadCatSeriesLabels(){
   const r=await fetch('/api/cat-series').then(r=>r.json());
-  if(r.labels)CAT_SERIES_LABELS=r.labels;}
+  if(r.labels)CAT_SERIES_LABELS=r.labels;
+  CAT_SERIES_SECTIONS=r.sections||{};}
 function renderCatSeriesField(value){
   const v=value||'';
   const wrap=$('cat-series-wrap');if(!wrap)return;
   const opts='<option value="">— Select —</option>'+
-    CAT_SERIES_LABELS.map(l=>'<option'+(l===v?' selected':'')+'>'+escHtml(l)+'</option>').join('')+
+    ['Indoor','Outdoor','Striplight','Other'].map(g=>{
+      const ls=CAT_SERIES_LABELS.filter(l=>(CAT_SERIES_SECTIONS[l]||'Other')===g);
+      return ls.length?'<optgroup label="'+g+'">'+ls.map(l=>'<option'+(l===v?' selected':'')+'>'+escHtml(l)+'</option>').join('')+'</optgroup>':''}).join('')+
     (v&&!CAT_SERIES_LABELS.includes(v)?'<option selected>'+escHtml(v)+'</option>':'')+
     '<option value="__custom__">Custom…</option>';
   wrap.innerHTML='<select id=cat-series onchange="onCatSeriesChange(this)">'+opts+'</select>'}

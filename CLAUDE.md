@@ -3560,3 +3560,11 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   saved datasheet, whichever PC made it, each time a datasheet form or the Full Catalog Builder opens.
 - The same name in other capitals or spacing is not added twice. A category removed in Manage Lists comes back while
   a datasheet still uses it.
+
+## Datasheet: standard Series/Category list (2026-12-24)
+
+- Edy's own list is built in (`CAT_STANDARD_SERIES`: 12 indoor, 19 outdoor) and added once to every PC's list, so one
+  removed in Manage Lists stays removed. Bump `CAT_STANDARD_SERIES_VERSION` after changing the list; that only adds
+  names, it does not remove or rename the old ones.
+- The dropdown shows them under Indoor / Outdoor / Striplight / Other, from `cat_series_sections`. Older categories
+  without a tag are under Other.
