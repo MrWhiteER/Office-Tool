@@ -1172,7 +1172,7 @@ CAT_STANDARD_SERIES = {
         "Bollard Lights", "Post-Top Lights", "Area & Sports Floodlights",
         "Linear Wall Washers – In-Ground",
         "Linear Wall Washers – Surface Mounted", "Handrail Lights",
-        "Solar Lights", "Weatherproof Battens", "High Bay Lights",
+        "Solar Lights", "Linear Weatherproof", "High Bay Lights",
         "Street Lights"],
 }
 
