@@ -3552,3 +3552,11 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Check Now asks GitHub again (`?fresh=1`) instead of reusing the shared answer of up to 50 s ago.
 - The notification is liquid glass (Edy): see-through, bright rim, and the SVG filter `#ucglass` bends the background
   at the edges. Its bend map is drawn for 340x70, so change the map when the size changes.
+
+## Datasheet: Series/Category offers every category in use (2026-12-24)
+
+- Edy: categories of existing datasheets were missing from the dropdown. The list (`cat_series_labels`) is saved per
+  PC and only grew when someone typed a category on that PC. `_remember_used_series` now adds the category of every
+  saved datasheet, whichever PC made it, each time a datasheet form or the Full Catalog Builder opens.
+- The same name in other capitals or spacing is not added twice. A category removed in Manage Lists comes back while
+  a datasheet still uses it.

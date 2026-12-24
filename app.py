@@ -4,7 +4,7 @@ Run:  python app.py   then open the browser link it prints.
 Because it runs on your own PC it can read your documents folder and save
 Excel + PDF files there. The on-screen preview is the generated PDF.
 """
-import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, hashlib, colorsys, random, functools, threading, queue, time, subprocess, concurrent.futures
+import os, io, re, sys, json, glob, shutil, datetime, traceback, base64, mimetypes, uuid, hashlib, collections, colorsys, random, functools, threading, queue, time, subprocess, concurrent.futures
 from flask import Flask, request, jsonify, send_file, Response, session
 from openpyxl import load_workbook
 import engine
@@ -2208,6 +2208,8 @@ def api_cat_spec_labels_add():
 
 @app.get("/api/cat-series")
 def api_cat_series():
+    if request.args.get("used") == "1":
+        _remember_used_series(_scan_saved_datasheets())
     cfg = load_cfg()
     return jsonify({"labels": cfg.get("cat_series_labels", []), "colors": cfg.get("cat_series_colors", {}),
                      "sections": cfg.get("cat_series_sections", {})})
@@ -4133,6 +4135,35 @@ def api_cat_modelno_used():
     """Model No. codes of every saved datasheet, so the editor can say when
     one is already used on another product (Edy, 2026-12-22). Read from the
     sidecars, cached by file time: they carry the photos, so they are big."""
+    sheets = _scan_saved_datasheets()
+    return jsonify({"datasheets": [{"file": s["file"], "name": s["name"], "codes": s["codes"]}
+                                   for s in sheets if s["codes"]],
+                    "series_labels": _remember_used_series(sheets)})
+
+def _remember_used_series(sheets):
+    """The Series/Category list lives in this PC's settings and only knew what
+    was typed on this PC, so categories of datasheets made elsewhere were
+    missing from the dropdown (Edy, 2026-12-24). Adds the missing ones and
+    returns the whole list."""
+    count = collections.Counter(" ".join(s["series"].split()) for s in sheets if s["series"].strip())
+    best = {}   # one spelling per category: the one most datasheets use
+    for label, _n in count.most_common():
+        best.setdefault(label.casefold(), label)
+    used = [best[k] for k in sorted(best)]
+    with CFG_LOCK:
+        cfg = load_cfg()
+        labels = cfg.get("cat_series_labels", [])
+        known = {" ".join(l.split()).casefold() for l in labels}
+        new = [label for label in used if label.casefold() not in known]
+        if new:
+            cfg["cat_series_labels"] = labels = labels + new
+            for label in new:
+                _assign_series_color(cfg, label)
+            save_cfg(cfg)
+    return labels
+
+def _scan_saved_datasheets():
+    """[{file, name, codes, series}] of every saved datasheet."""
     folder = _gen_ds_folder()
     out = []
     for root, dirs, files in os.walk(folder or ""):
@@ -4154,10 +4185,11 @@ def api_cat_modelno_used():
                         # line 2 is the optional shape text, not part of the code
                         codes += [k for k in (str(v or "").split("\n")[0].strip() for v in (c.get("values") or [])) if k]
                 name = (data.get("product_name") or data.get("company") or "").strip() or os.path.splitext(fn)[0]
-                hit = _GEN_DS_CODES_CACHE[pdf_path] = (mtime, name, list(dict.fromkeys(codes)))
-            if hit[2]:
-                out.append({"file": fn, "name": hit[1], "codes": hit[2]})
-    return jsonify({"datasheets": out})
+                hit = _GEN_DS_CODES_CACHE[pdf_path] = (
+                    mtime, name, list(dict.fromkeys(codes)),
+                    str(data.get("series") or data.get("project") or "").strip())
+            out.append({"file": fn, "name": hit[1], "codes": hit[2], "series": hit[3]})
+    return out
 
 def list_generated_datasheets():
     folder = _gen_ds_folder()
@@ -12623,7 +12655,7 @@ async function actuallyEmptyTrashBin(btn){
 async function loadFullCatalogView(){
   const [summary,series,sectionOrder,extras,families,lastBuild,settings]=await Promise.all([
     fetch('/api/full-catalog/summary').then(r=>r.json()),
-    fetch('/api/cat-series').then(r=>r.json()),
+    fetch('/api/cat-series?used=1').then(r=>r.json()),
     fetch('/api/full-catalog/section-order').then(r=>r.json()),
     fetch('/api/full-catalog/extras').then(r=>r.json()),
     fetch('/api/cat-family').then(r=>r.json()),
@@ -14450,6 +14482,13 @@ function renderCatSeriesField(value){
     (v&&!CAT_SERIES_LABELS.includes(v)?'<option selected>'+escHtml(v)+'</option>':'')+
     '<option value="__custom__">Custom…</option>';
   wrap.innerHTML='<select id=cat-series onchange="onCatSeriesChange(this)">'+opts+'</select>'}
+// Categories found on saved datasheets go into the open dropdown without
+// redrawing it, so a pick being made is never lost.
+function addCatSeriesOptions(labels){
+  CAT_SERIES_LABELS=labels;
+  const sel=$('cat-series');if(!sel||sel.tagName!=='SELECT')return;
+  const have=new Set([...sel.options].map(o=>o.value)),custom=[...sel.options].find(o=>o.value==='__custom__');
+  labels.filter(l=>!have.has(l.replace(/\s+/g,' ').trim())).forEach(l=>sel.insertBefore(new Option(l),custom))}
 function onCatSeriesChange(sel){
   if(sel.value!=='__custom__'){schedulePreview();return}
   const wrap=$('cat-series-wrap');
@@ -14613,6 +14652,7 @@ async function loadCatModelNoUsed(){
   const r=await fetch('/api/cat-modelno-used').then(r=>r.json()).catch(()=>({}));
   if(token!==CAT_MODELNO_TOKEN||!r.datasheets)return;
   CAT_MODELNO_USED=r.datasheets;
+  if(r.series_labels)addCatSeriesOptions(r.series_labels);
   if(TYPE==='CAT'&&!catIsTyping())renderCatOrdTable()}
 function catModelNoUsedOn(code){
   const n=catCodeNorm(code);if(!n||n==='—'||catIsNA(n))return [];
