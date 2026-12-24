@@ -3592,7 +3592,7 @@ def api_add_unit():
 # update_checker.py for the one-time repo setup this needs.
 @app.get("/api/check-update")
 def api_check_update():
-    return jsonify(update_checker.check_for_update())
+    return jsonify(update_checker.check_for_update(fresh=request.args.get("fresh") == "1"))
 
 # Update Center prefs (Settings top bar, everyone — not admin-only) —
 # whether the app checks for updates automatically on launch, and whether
@@ -8972,6 +8972,14 @@ table.soatbl .r,table.soatbl th.r{text-align:right;font-variant-numeric:tabular-
 .muted{color:var(--muted)}.hide{display:none}
 .toast{position:fixed;bottom:20px;left:50%;background:var(--brand-dark);color:#fff;padding:10px 18px;border-radius:9px;font-size:13px;opacity:0;transform:translate(-50%,6px);transition:opacity .2s ease,transform .2s cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:700}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+/* Check Now: "Checking for updates…" with a moving bar, then the answer */
+.ucnote{position:fixed;top:18px;left:50%;width:300px;max-width:calc(100vw - 32px);background:var(--brand-dark);color:#fff;padding:12px 16px 14px;border-radius:12px;box-shadow:var(--shadow-lg);font-size:13px;font-weight:600;opacity:0;transform:translate(-50%,-8px);transition:opacity .2s ease,transform .2s cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:700}
+.ucnote.show{opacity:1;transform:translate(-50%,0)}
+.ucnotebar{height:4px;margin-top:10px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+.ucnotebar i{display:block;height:100%;border-radius:4px;background:var(--amber)}
+.ucnote.busy .ucnotebar i{width:35%;animation:ucslide 1.1s ease-in-out infinite!important}
+.ucnote.ok .ucnotebar i{background:#3fb56b}.ucnote.bad .ucnotebar i{background:#e5484d}
+@keyframes ucslide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
 .updatedot{position:absolute;top:-2px;right:-3px;width:8px;height:8px;border-radius:50%;background:#e0464f;box-shadow:0 0 0 2px var(--brand-dark);animation:updatePulse 1.8s ease-in-out 3}
 @keyframes updatePulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.3);opacity:.7}}
 /* Shared "Apple-style" circular loading spinner for any button doing
@@ -10910,12 +10918,12 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
       </div>
       <div id=uc-status class=muted style="font-size:12.5px;text-align:center;margin-bottom:6px">Checking…</div>
       <div id=uc-notes class="muted hide" style="font-size:11.5px;max-height:120px;overflow:auto;margin-bottom:10px;padding:8px;border:1px solid var(--line);border-radius:8px;white-space:pre-wrap"></div>
-      <button type=button class=btn style="width:100%" onclick=checkForAppUpdate(true)>Check Now</button>
+      <button type=button class=btn style="width:100%" id=uc-check-btn onclick=checkUpdatesNow()>Check Now</button>
       <button type=button class="btn dark hide" id=uc-install-btn style="width:100%;margin-top:8px" onclick=installUpdate(this)>Install &amp; Restart</button>
       <div style="border-top:1px solid var(--line);margin:16px 0 12px"></div>
       <label class=dvcheck style="text-transform:none;font-size:12.5px;display:block;margin-bottom:8px"><input type=checkbox id=uc-check-on-start onchange=saveUpdatePrefs()> Check for updates on each start</label>
-      <label class=dvcheck style="text-transform:none;font-size:12.5px;display:block"><input type=checkbox id=uc-auto-update onchange=saveUpdatePrefs()> Install updates automatically when found (asks you to save first)</label>
-      <p class=muted style="font-size:11px;margin:8px 0 0">With auto-install on, a found update installs itself (the app briefly restarts) without asking first.</p>
+      <label class=dvcheck style="text-transform:none;font-size:12.5px;display:block;white-space:normal"><input type=checkbox id=uc-auto-update onchange=saveUpdatePrefs()> Install updates automatically when found (asks you to save first)</label>
+      <p class=muted style="font-size:11px;margin:8px 0 0">The app restarts to install an update. It always asks you first, so you can save your work.</p>
     </div>
   </div>
 </div>
@@ -10981,6 +10989,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
   <button type=button class="btn dark" id=update-notif-btn style="width:100%" onclick="event.stopPropagation();installUpdate(this)">Install &amp; Restart</button>
 </div>
 <div class=toast id=toast></div>
+<div class=ucnote id=ucnote role=status aria-live=polite><div class=ucnotetxt id=ucnote-txt></div><div class=ucnotebar><i></i></div></div>
 <div class=hoverprev id=hoverprev></div>
 <div class=filemenu id=filemenu></div>
 <div class=richtoolbar id=richtoolbar>
@@ -11716,9 +11725,24 @@ async function updateAskNow(btn){
   $('updateaskmodal').classList.add('hide');
   btn.disabled=false;btn.textContent='Update now';
   runTrayUpdate(info.download_url,info.latest)}
-async function checkForAppUpdate(manual){
+// Check Now (Edy, 2026-12-24): show that it is working, then what it found.
+// Shown for at least a second, or a quick answer would only flash by.
+let UC_NOTE_T=0;
+async function checkUpdatesNow(){
+  const n=$('ucnote'),b=$('uc-check-btn'),say=(cls,t)=>{n.className='ucnote show '+cls;$('ucnote-txt').textContent=t};
+  clearTimeout(UC_NOTE_T);b.disabled=true;b.textContent='Checking…';$('uc-status').textContent='Checking for updates…';
+  say('busy','Checking for updates…');
+  await new Promise(ok=>setTimeout(ok,900));   // first, so the window doesn't show the answer early
+  const r=await checkForAppUpdate(true,true);
+  b.disabled=false;b.textContent='Check Now';
+  if(!r)$('uc-status').textContent='Could not check for updates right now.';
+  if(r&&r.available)say('new','Version '+r.latest+' is available');
+  else if(r&&!r.error)say('ok',"You're on the latest version"+(r.current?' ('+r.current+')':''));
+  else say('bad','Could not check. Try again in a few minutes.');
+  UC_NOTE_T=setTimeout(()=>n.classList.remove('show'),3500)}
+async function checkForAppUpdate(manual,fresh){
   try{
-    const r=await fetch('/api/check-update').then(r=>r.json());
+    const r=await fetch('/api/check-update'+(fresh?'?fresh=1':'')).then(r=>r.json());
     // Nothing new since the last automatic check: leave the screen alone, so
     // a button waiting for its second click is not reset every minute.
     const k=x=>x?[x.available,x.latest,x.error||'',x.notes||''].join('|'):null;
@@ -11739,7 +11763,8 @@ async function checkForAppUpdate(manual){
     // saved. It asks first (askBeforeUpdate) and only starts on "Update
     // now"; "Later" snoozes the question for an hour.
     if(r.available&&UPDATE_PREFS.auto_update&&!manual&&Date.now()>=UPDATE_SNOOZE_UNTIL&&$('updateaskmodal').classList.contains('hide'))
-      askBeforeUpdate({download_url:r.download_url,latest:r.latest})
+      askBeforeUpdate({download_url:r.download_url,latest:r.latest});
+    return r
   }catch(e){/* offline or GitHub unreachable — silently skip, try again later */}}
 function openUpdateMenu(){
   if(!UPDATE_INFO)return;

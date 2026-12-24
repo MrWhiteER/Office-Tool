@@ -94,11 +94,12 @@ _CHECK_LOCK = threading.Lock()
 _CHECK = {"at": None, "result": None, "tag": None, "api_at": None, "details": None}
 
 
-def check_for_update(timeout=6):
-    """Is there a newer version? See _ask_github() for what comes back."""
+def check_for_update(timeout=6, fresh=False):
+    """Is there a newer version? See _ask_github() for what comes back.
+    fresh (Check Now) does not settle for an answer from up to 50 s ago."""
     with _CHECK_LOCK:
         now = time.monotonic()
-        if _CHECK["at"] is None or now - _CHECK["at"] >= CHECK_SHARE_SECS:
+        if _CHECK["at"] is None or now - _CHECK["at"] >= (3 if fresh else CHECK_SHARE_SECS):
             _CHECK["result"] = _ask_github(timeout)
             _CHECK["at"] = time.monotonic()
         return dict(_CHECK["result"])

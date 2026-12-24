@@ -3543,3 +3543,10 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   user. The bulk layout refresh does not touch it. Older documents use `generated_at`, then their own date.
 - An edit that renames a document keeps its creator. Clone and Move used `splitext`, which put `.meta.json`
   on top of the `.json` form data; both are fixed.
+
+## Check Now shows that it is checking (2026-12-24)
+
+- Edy: Update Center > Check Now looked like nothing happened. `checkUpdatesNow()` shows `#ucnote` at the top
+  of the window: "Checking for updates…" with a moving bar (at least 1 s), then the answer for 3.5 s (green =
+  latest, amber = new version, red = could not check). The automatic once-a-minute check stays silent.
+- Check Now asks GitHub again (`?fresh=1`) instead of reusing the shared answer of up to 50 s ago.
