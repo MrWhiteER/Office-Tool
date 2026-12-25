@@ -17270,32 +17270,41 @@ function catOrdHeaderOf(c){
   if(kinds.size>1)return 'Size (Ø×H / L×W×H)';
   return label}
 // Custom measurement (Edy, 2026-12-25): with "Custom" ticked, Ø / L / W / H
-// are picked one after the other and joined with * ("Ø*L"), or any text is
-// typed. Saved as the column's own `dim`, so its label stays "Size..." /
+// are picked and joined with * ("Ø*L"), always in that standard order, or any
+// text is typed. Saved as the column's own `dim`, so its label stays "Size..." /
 // "Cut Out"; a custom one is never changed by the app. `dim` '' = ticked but
 // nothing picked yet, undefined = automatic (Cut Out then has no ( )).
 function catOrdHasDim(label){return isCatOrdSizeColumn(label)||isCatOrdCutOutColumn(label)}
 function catOrdDimParts(dim){return String(dim||'').split('*').map(x=>x.trim()).filter(Boolean)}
+const CAT_DIM_ORDER=['Ø','L','W','H'];
+// Letters go in the standard order whatever was picked first; other text stays
+// where it was typed, so a text with any other word in it is left alone.
+function catOrdDimSorted(parts){
+  return parts.every(x=>CAT_DIM_ORDER.includes(x))?parts.slice().sort((a,b)=>CAT_DIM_ORDER.indexOf(a)-CAT_DIM_ORDER.indexOf(b)):parts}
 function catOrdDimHtml(c,ci){
   const on=c.dim!=null,parts=catOrdDimParts(c.dim);
   return (on
     ?'<div style="display:flex;align-items:center;gap:3px">'+escHtml(c.label.replace(/\s*\(.*$/,''))+' ('+
-      '<input id=cat-dim-'+ci+' data-noenter style="flex:1;min-width:0;width:0;font-size:11px;padding:3px 5px;box-sizing:border-box;text-align:center" aria-label="Text inside the ( ) of the header" title="Pick below, or type anything. It stays as it is." value="'+escHtml(c.dim)+'" oninput="onCatOrdDimInput('+ci+',this)">)</div>'
+      '<input id=cat-dim-'+ci+' data-noenter style="flex:1;min-width:0;width:0;font-size:11px;padding:3px 5px;box-sizing:border-box;text-align:center" aria-label="Text inside the ( ) of the header" title="Pick below, or type anything. It stays as it is." value="'+escHtml(c.dim)+'" oninput="onCatOrdDimInput('+ci+',this)" onchange="sortCatOrdDim('+ci+',this)">)</div>'
     :escHtml(catOrdHeaderOf(c)))+
     '<label style="display:flex;align-items:center;gap:5px;margin:5px 0 0;font-size:11px;font-weight:400;text-transform:none;letter-spacing:0;cursor:pointer"><input type=checkbox data-noenter style="width:auto;margin:0" '+(on?'checked ':'')+'onchange="setCatOrdDimCustom('+ci+',this.checked)">Custom</label>'+
-    (on?'<div style="display:flex;gap:4px;margin-top:5px">'+['Ø','L','W','H'].map(x=>
+    (on?'<div style="display:flex;gap:4px;margin-top:5px">'+CAT_DIM_ORDER.map(x=>
       '<button type=button data-dim="'+x+'" aria-pressed='+parts.includes(x)+' style="'+catOrdDimBtnCss(parts.includes(x))+'" onclick="toggleCatOrdDim('+ci+',\''+x+'\')">'+x+'</button>').join('')+'</div>':'')}
 function catOrdDimBtnCss(on){
   return 'flex:1;padding:3px 0;font-size:11px;font-weight:600;border-radius:6px;cursor:pointer;border:1px solid '+(on?'var(--amber)':'var(--line)')+';background:'+(on?'var(--amber)':'transparent')+';color:'+(on?'#fff':'inherit')}
 function setCatOrdDimCustom(ci,on){
   CAT_ORD_COLS[ci].dim=on?'':undefined;
   renderCatOrdTable();schedulePreview()}
-// Picking adds the letter at the end, picking it again takes it out.
+// Picking adds the letter, picking it again takes it out.
 function toggleCatOrdDim(ci,x){
   const parts=catOrdDimParts(CAT_ORD_COLS[ci].dim),at=parts.indexOf(x);
   if(at>=0)parts.splice(at,1);else parts.push(x);
-  const el=$('cat-dim-'+ci);el.value=parts.join('*');
+  const el=$('cat-dim-'+ci);el.value=catOrdDimSorted(parts).join('*');
   onCatOrdDimInput(ci,el)}
+// Typed letters are put in order on leaving the box, not while typing.
+function sortCatOrdDim(ci,el){
+  const v=catOrdDimSorted(catOrdDimParts(el.value)).join('*');
+  if(v!==el.value){el.value=v;onCatOrdDimInput(ci,el)}}
 function onCatOrdDimInput(ci,el){
   if(/^[wlhø](\s*\*\s*[wlhø])*$/i.test(el.value))el.value=el.value.toUpperCase();
   const dim=CAT_ORD_COLS[ci].dim=el.value.replace(/[()<>]/g,'').trim(),parts=catOrdDimParts(dim);
