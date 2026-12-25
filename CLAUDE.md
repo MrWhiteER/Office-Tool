@@ -3639,5 +3639,5 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   decides which colors exist: typing one in "Custom / add a color…" adds it to the list (`cat_cct_special`, also in Manage Lists).
 - A CCT value with a word in it is a special color (`cctIsSpecial` in JS, `cct_is_special` in html_engine). Stored like the
   temperatures, code then name ("R\nRed", "TW\nTunable White"); an all-capitals one is only its name ("RGB").
-- Form and PDF both put temperatures first, then a line (Edy: short, not touching the edges of the box), then the colors, whatever order they were picked in.
+- Form and PDF both put temperatures first, then a line (Edy: short, not touching the edges of the box, ends pointed and fading), then the colors, whatever order they were picked in.
 - "RedK", saved while every typed value got a K, is cleaned by `cctTidy` / `tidy_cct`, for known color words only (never "Pink").
