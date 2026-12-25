@@ -17269,19 +17269,39 @@ function catOrdHeaderOf(c){
   if(kinds.size===1)return kinds.has('lwh')?'Size (L×W×H)':'Size (Ø×H)';
   if(kinds.size>1)return 'Size (Ø×H / L×W×H)';
   return label}
-// The text inside the ( ) of the Size / Cut Out header can be typed (Edy,
-// 2026-12-25): Ø, W, H, L or any word. Saved as the column's own `dim`, so its
-// label stays "Size..." / "Cut Out"; a typed one is never changed by the app.
-// Empty: Size follows the values as before, Cut Out has no ( ).
+// Custom measurement (Edy, 2026-12-25): with "Custom" ticked, Ø / L / W / H
+// are picked one after the other and joined with * ("Ø*L"), or any text is
+// typed. Saved as the column's own `dim`, so its label stays "Size..." /
+// "Cut Out"; a custom one is never changed by the app. `dim` '' = ticked but
+// nothing picked yet, undefined = automatic (Cut Out then has no ( )).
 function catOrdHasDim(label){return isCatOrdSizeColumn(label)||isCatOrdCutOutColumn(label)}
+function catOrdDimParts(dim){return String(dim||'').split('*').map(x=>x.trim()).filter(Boolean)}
 function catOrdDimHtml(c,ci){
-  const auto=(/\((.*)\)/.exec(catOrdHeaderOf({label:c.label,values:c.values}))||[])[1]||'';
-  return '<div style="display:flex;align-items:center;gap:3px;white-space:nowrap">'+escHtml(c.label.replace(/\s*\(.*$/,''))+' ('+
-    '<input data-noenter list=cat-dim-list style="flex:1;min-width:0;width:0;font-size:11px;padding:3px 5px;box-sizing:border-box;text-align:center" aria-label="Text inside the ( ) of the header" title="Type what goes inside the ( ): Ø, W, H, L or anything. It stays as you typed it. Empty = automatic." placeholder="'+escHtml(auto)+'" value="'+escHtml(c.dim||'')+'" oninput="onCatOrdDimInput('+ci+',this)">)</div>'+
-    '<datalist id=cat-dim-list>'+['Ø','W','H','L'].map(x=>'<option value="'+x+'"></option>').join('')+'</datalist>'}
+  const on=c.dim!=null,parts=catOrdDimParts(c.dim);
+  return (on
+    ?'<div style="display:flex;align-items:center;gap:3px">'+escHtml(c.label.replace(/\s*\(.*$/,''))+' ('+
+      '<input id=cat-dim-'+ci+' data-noenter style="flex:1;min-width:0;width:0;font-size:11px;padding:3px 5px;box-sizing:border-box;text-align:center" aria-label="Text inside the ( ) of the header" title="Pick below, or type anything. It stays as it is." value="'+escHtml(c.dim)+'" oninput="onCatOrdDimInput('+ci+',this)">)</div>'
+    :escHtml(catOrdHeaderOf(c)))+
+    '<label style="display:flex;align-items:center;gap:5px;margin:5px 0 0;font-size:11px;font-weight:400;text-transform:none;letter-spacing:0;cursor:pointer"><input type=checkbox data-noenter style="width:auto;margin:0" '+(on?'checked ':'')+'onchange="setCatOrdDimCustom('+ci+',this.checked)">Custom</label>'+
+    (on?'<div style="display:flex;gap:4px;margin-top:5px">'+['Ø','L','W','H'].map(x=>
+      '<button type=button data-dim="'+x+'" aria-pressed='+parts.includes(x)+' style="'+catOrdDimBtnCss(parts.includes(x))+'" onclick="toggleCatOrdDim('+ci+',\''+x+'\')">'+x+'</button>').join('')+'</div>':'')}
+function catOrdDimBtnCss(on){
+  return 'flex:1;padding:3px 0;font-size:11px;font-weight:600;border-radius:6px;cursor:pointer;border:1px solid '+(on?'var(--amber)':'var(--line)')+';background:'+(on?'var(--amber)':'transparent')+';color:'+(on?'#fff':'inherit')}
+function setCatOrdDimCustom(ci,on){
+  CAT_ORD_COLS[ci].dim=on?'':undefined;
+  renderCatOrdTable();schedulePreview()}
+// Picking adds the letter at the end, picking it again takes it out.
+function toggleCatOrdDim(ci,x){
+  const parts=catOrdDimParts(CAT_ORD_COLS[ci].dim),at=parts.indexOf(x);
+  if(at>=0)parts.splice(at,1);else parts.push(x);
+  const el=$('cat-dim-'+ci);el.value=parts.join('*');
+  onCatOrdDimInput(ci,el)}
 function onCatOrdDimInput(ci,el){
-  if(/^[wlhø]$/.test(el.value))el.value=el.value.toUpperCase();
-  CAT_ORD_COLS[ci].dim=el.value.replace(/[()<>]/g,'').trim();
+  if(/^[wlhø](\s*\*\s*[wlhø])*$/i.test(el.value))el.value=el.value.toUpperCase();
+  const dim=CAT_ORD_COLS[ci].dim=el.value.replace(/[()<>]/g,'').trim(),parts=catOrdDimParts(dim);
+  el.parentElement.parentElement.querySelectorAll('[data-dim]').forEach(b=>{
+    const on=parts.includes(b.dataset.dim);
+    b.style.cssText=catOrdDimBtnCss(on);b.setAttribute('aria-pressed',on)});
   schedulePreview()}
 function findCatOrdSizeCol(){return CAT_ORD_COLS.find(c=>isCatOrdSizeColumn(c.label))}
 function sizeFullSpecOf(val){

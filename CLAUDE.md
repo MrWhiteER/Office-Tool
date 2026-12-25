@@ -3601,11 +3601,12 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Space, arrows and a click still use the list. While a list is open by mouse, the browser keeps the keys (type-to-find).
 - New drop-downs get this for free if they have a `__custom__` option whose change handler puts a text box in the same place.
 
-## Datasheet: typed text inside the ( ) of Size and Cut Out (2026-12-25)
+## Datasheet: custom measurement in the ( ) of Size and Cut Out (2026-12-25)
 
-- Edy sometimes needs one dimension only (Ø, W, H or L). In the crafting table form the ( ) after Size and Cut Out is a
-  small box: type anything or pick Ø / W / H / L. It prints as "Size (Ø)" and is never changed by the automatic header.
-  Empty = as before (Size follows the values, Cut Out has no brackets).
+- Edy sometimes needs only some dimensions (Ø, or Ø*L, or L*W). In the crafting table form Size and Cut Out have a
+  **Custom** tick. Ticked: buttons Ø / L / W / H, joined with * in the order they are picked (again = taken out), and a
+  box where anything can be typed. It prints as "Size (Ø*L)" and is never changed by the automatic header.
+- Not ticked, or ticked with nothing picked = as before (Size follows the values, Cut Out has no brackets).
 - Saved as `dim` on the ordering column, not in the label, so every check on "Size" / "Cut Out" keeps working. Copy it
   along wherever a column is copied. `catOrdHeaderOf` (JS) and `html_engine.column_header` build the header. Datasheets
-  without it print the same, so no `CAT_LAYOUT_VERSION` bump. Enter/Tab skip the box.
+  without it print the same, so no `CAT_LAYOUT_VERSION` bump. Enter/Tab skip these boxes.
