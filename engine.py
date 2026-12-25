@@ -327,7 +327,7 @@ def _md_table(headers, rows):
     rows = [r for r in rows if any(str(c or "").strip() for c in r)]
     if not rows:
         return "_(none)_"
-    esc = lambda v: str(v if v is not None else "").replace("|", "\\|").replace("\n", "<br>")
+    esc = lambda v: str(v if v is not None else "").replace("|", "\\|").replace("\u2028", "<br>").replace("\n", "<br>")
     lines = ["| " + " | ".join(headers) + " |", "|" + "|".join([" --- "] * len(headers)) + "|"]
     for r in rows:
         lines.append("| " + " | ".join(esc(c) for c in r) + " |")

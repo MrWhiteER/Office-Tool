@@ -1792,11 +1792,13 @@ def _norm_spec_label(label):
 
 def _one_line_spec(value):
     """A specification's values one after the other on the same line; it only
-    wraps at the end of the underline (Edy, 2026-12-25)."""
+    wraps at the end of the underline (Edy, 2026-12-25). A line break or extra
+    spaces the user typed inside a value stay as typed; the form saves such a
+    break as U+2028 (app.py's catSpecPack)."""
     out = ""
     for v in (value or "").split("\n"):
-        v = v.strip()
-        if v:
+        if v.strip():
+            v = v.replace("\u2028", "\n").rstrip()
             out += (" " if out[-1] in ",;/&+-–:" else ", ") + v if out else v
     return out
 
@@ -2222,7 +2224,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
         "badges": badge_layout(badges_for(data.get("badges"))),
         "specs": [{
             "label": s.get("label", ""),
-            "value": _compact_multivalue_spec_line(s.get("value", ""))
+            "value": _compact_multivalue_spec_line(s.get("value", "")).replace("\u2028", "\n")
                 if _norm_spec_label(s.get("label", "")) == "luminareefficacy" or is_lamp_label(s.get("label"))
                 else ("N/A" if is_na(s.get("value")) else _one_line_spec(s.get("value", ""))),
             "na": is_na(s.get("value")),

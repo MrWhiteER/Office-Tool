@@ -4305,7 +4305,7 @@ def generated_product_options(pdf_path):
         "name": (data.get("product_name") or "").strip(),
         "series": (data.get("series") or "").strip(),
         "description": (data.get("description") or "").strip(),
-        "specs": [{"label": (s.get("label") or "").strip(), "value": str(s.get("value") or "").strip()}
+        "specs": [{"label": (s.get("label") or "").strip(), "value": str(s.get("value") or "").replace("\u2028", " ").strip()}
                   for s in html_engine.tidy_unit_specs(data.get("specs")) if (s.get("label") or "").strip() and str(s.get("value") or "").strip()
                   and not html_engine.is_na(s.get("value"))],
         "columns": cols,
@@ -14451,7 +14451,7 @@ async function loadCatFamilyHistory(){
     if(token!==CAT_FAMILY_HIST_TOKEN)return;
     (r.members||[]).forEach(m=>{
       Object.entries(m.input_history||{}).forEach(([k,vals])=>(Array.isArray(vals)?vals:[]).forEach(v=>catHistAddTo(next,k,String(v||''))));
-      catHistCollectInto(next,m.ordering_columns,(m.specs||[]).map(s=>({label:s.label,values:String(s.value||'').split('\n')})))});
+      catHistCollectInto(next,m.ordering_columns,(m.specs||[]).map(s=>({label:s.label,values:catSpecUnpack(s.value)})))});
     catHistPruneTyping(next)}
   const changed=JSON.stringify(next)!==JSON.stringify(CAT_FAMILY_HISTORY);
   CAT_FAMILY_HISTORY=next;
@@ -15099,6 +15099,8 @@ function catSpecPowerUnitHtml(){
 function appendCatSpecSuffix(v,suffix){
   v=(v||'').trim();
   if(!v)return '';
+  if(v.includes('\n'))   // broken into lines by the user: the unit goes only on lines that are just a number
+    return v.split('\n').map(l=>/^[\d\s.,*x×–-]*\d\s*$/i.test(l)?appendCatSpecSuffix(l,suffix):l).join('\n');
   if(suffix==='W')return catTidyWatt(v.replace(CAT_PER_METRE_END,'').replace(/[\s\u00a0]*W$/i,'').trim()+CAT_POWER_UNIT);
   const re=new RegExp('\\s*'+suffix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','i');
   return catTidyUnits(v.replace(re,'').trim()+suffix)}
@@ -15204,13 +15206,21 @@ function setCatSpecNA(i,on){
   catSpecsRedraw()}
 function catSpecsRedraw(){renderCatSpecs();renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()}
 let CAT_SPEC_VALUE_CUSTOM=new Set();
+// A line the user broke with Shift+Enter, and extra spaces, print as typed
+// (Edy, 2026-12-25). Saved specs keep one value per '\n', so a break INSIDE a
+// value is saved as U+2028; html_engine._one_line_spec prints it as a new line.
+const CAT_SPEC_BREAK='\u2028';
+function catSpecPack(v){return String(v||'').replace(/\n/g,CAT_SPEC_BREAK)}
+function catSpecUnpack(value){return String(value||'').split('\n').map(v=>v.split(CAT_SPEC_BREAK).join('\n'))}
+function catSpecKeepTyped(v){return String(v||'').trim()?String(v).replace(/^\n+|\s+$/g,''):''}
+function catSpecRows(v){return Math.min(8,String(v||'').split('\n').length)}
 function catSpecValueCellHtml(i,vi,s){
   const key=catSpecKey(s.label);
   if(key==='power')return catSpecPowerCellHtml(i,vi,s);
   const known=catSpecHistView(key,CAT_SPEC_VALUES[key]||[]);
   const v=s.values[vi]||'';
   const ckey=i+':'+vi;
-  const customMode=(!known.length&&key!=='ambienttemperature')||CAT_SPEC_VALUE_CUSTOM.has(ckey)||(v&&!known.includes(v));
+  const customMode=(!known.length&&key!=='ambienttemperature')||CAT_SPEC_VALUE_CUSTOM.has(ckey)||(v&&!known.includes(v))||v.includes('\n');
   if(!customMode){
     const opts='<option value="">— Select —</option>'+
       catPinnedOptionsHtml('spec:'+key,known,o=>o,o=>o===v)+
@@ -15320,7 +15330,7 @@ async function onCatSpecCustomBlur(i,vi,el){
   else if(CAT_SPEC_PREFIX[key])formatted=formatCatSpecPrefix(key,el.value);
   else{
     const suffix=CAT_SPEC_SUFFIX[key];
-    formatted=suffix?appendCatSpecSuffix(el.value,suffix):el.value.trim()}
+    formatted=suffix?appendCatSpecSuffix(el.value,suffix):catSpecKeepTyped(el.value)}
   CAT_SPECS[i].values[vi]=formatted;
   if(!formatted){
     CAT_SPEC_VALUE_CUSTOM.delete(i+':'+vi);
@@ -15354,8 +15364,8 @@ function catSpecCustomInputHtml(i,vi,s,key){
     '</div>';
   const suffix=CAT_SPEC_SUFFIX[key];
   if(suffix)
-    return '<textarea rows=1 style="flex:1;resize:vertical;font:inherit;padding:8px 10px;box-sizing:border-box" placeholder="Value, e.g. 3 - 18" oninput="CAT_SPECS['+i+'].values['+vi+']=this.value;renderCatOrdTable();schedulePreview()" onblur="onCatSpecCustomBlur('+i+','+vi+',this)">'+escHtml(v)+'</textarea>';
-  return '<textarea rows=1 style="flex:1;resize:vertical;font:inherit;padding:8px 10px;box-sizing:border-box" placeholder="Value" oninput="CAT_SPECS['+i+'].values['+vi+']=this.value;renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()" onblur="onCatSpecCustomBlur('+i+','+vi+',this)">'+escHtml(v)+'</textarea>'}
+    return '<textarea rows='+catSpecRows(v)+' style="flex:1;resize:vertical;font:inherit;padding:8px 10px;box-sizing:border-box" placeholder="Value, e.g. 3 - 18" oninput="this.rows=catSpecRows(this.value);CAT_SPECS['+i+'].values['+vi+']=this.value;renderCatOrdTable();schedulePreview()" onblur="onCatSpecCustomBlur('+i+','+vi+',this)">'+escHtml(v)+'</textarea>';
+  return '<textarea rows='+catSpecRows(v)+' style="flex:1;resize:vertical;font:inherit;padding:8px 10px;box-sizing:border-box" placeholder="Value" oninput="this.rows=catSpecRows(this.value);CAT_SPECS['+i+'].values['+vi+']=this.value;renderCatOrdTable();recomputeCatAutoBadges();renderCatBadges();schedulePreview()" onblur="onCatSpecCustomBlur('+i+','+vi+',this)">'+escHtml(v)+'</textarea>'}
 // Stacks one cell per value vertically (move up/down + remove-line, same
 // affordances catOrdValueRowWrap already gives the Ordering Table) plus an
 // "+ Add Value" pill below — so any spec that legitimately has more than
@@ -18878,7 +18888,7 @@ function collectCatData(){
     // The compact "like Power" print styling the user asked for is instead
     // applied read-only at PDF-render time — see html_engine.py's
     // render_datasheet_pdf, which never writes back to the saved draft.
-    specs:CAT_SPECS.filter(s=>(s.label||'').trim()||(s.values||[]).some(v=>(v||'').trim())).map(s=>({label:s.label,value:normSpecLabel(s.label)==='power'?formatCatSpecPowerValue(s.values):(s.values||['']).join('\n')})),
+    specs:CAT_SPECS.filter(s=>(s.label||'').trim()||(s.values||[]).some(v=>(v||'').trim())).map(s=>({label:s.label,value:normSpecLabel(s.label)==='power'?catSpecPack(formatCatSpecPowerValue(s.values)):(s.values||['']).map(catSpecPack).join('\n')})),
     finish_colors:CAT_FINISH,
     ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,dim:c.dim||undefined,values:c.values,width:c.width||undefined})),
     ordering_manual_widths:catOrdHasManualWidths(),
@@ -20725,7 +20735,7 @@ function populateCatForm(data){
   CAT_BADGES=(data.badges&&data.badges.length)?data.badges:CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
   CAT_BADGE_PROFILE=data.badge_profile||'';CAT_BP_NAMING=null;
   CAT_SPECS=(data.specs&&data.specs.length)
-    ?data.specs.map(s=>({label:s.label,values:(s.value||'').split('\n').map(v=>catTidyFor(s.label,v))}))
+    ?data.specs.map(s=>({label:s.label,values:catSpecUnpack(s.value).map(v=>catTidyFor(s.label,v))}))
     :CAT_DEFAULT_SPEC_LABELS.map(label=>({label,values:['']}));
   CAT_FINISH=data.finish_colors||[];
   CAT_INPUT_HISTORY=(data.input_history&&typeof data.input_history==='object')?JSON.parse(JSON.stringify(data.input_history)):{};

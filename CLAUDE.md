@@ -3615,6 +3615,8 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 
 - Several values of one specification print one after the other ("IP65, IP67") and wrap only at the end of the underline
   (`html_engine._one_line_spec`). The saved data keeps one value per line.
+- A line broken with Shift+Enter, and extra spaces, inside one value print exactly as typed (Edy, 2026-12-25). In the saved data
+  that break is U+2028, since a newline separates two values: go through `catSpecPack` / `catSpecUnpack` (JS).
 - Each row has a ⠿ grip (`specRowDragStart`/`specRowDrop`); the PDF follows the order of `specs`. A new datasheet always
   starts in the standard order. Change the row order only through `changeCatSpecRows`, which moves the "typing mode" marks along.
 - Outdoor (Product Type, or a category in the Outdoor group) gets an IK Rating row under IP Rating, wherever that is
