@@ -16649,12 +16649,12 @@ function ordFieldEnterRename(ci){
   setTimeout(()=>{const inp=$('catordfieldpopover-rename');if(inp){inp.focus();inp.select()}},0)}
 function ordColCopy(ci){
   const c=CAT_ORD_COLS[ci];
-  CAT_ORD_COL_CLIPBOARD={label:c.label,values:c.values.slice(),width:c.width,codeOn:c.codeOn};
+  CAT_ORD_COL_CLIPBOARD={label:c.label,dim:c.dim,values:c.values.slice(),width:c.width,codeOn:c.codeOn};
   closeFileMenu();
   toast('Copied "'+(c.label||'field')+'" — click "+ Add Field" then Paste to add it')}
 function ordColCut(ci){
   const c=CAT_ORD_COLS[ci];
-  CAT_ORD_COL_CLIPBOARD={label:c.label,values:c.values.slice(),width:c.width,codeOn:c.codeOn};
+  CAT_ORD_COL_CLIPBOARD={label:c.label,dim:c.dim,values:c.values.slice(),width:c.width,codeOn:c.codeOn};
   closeFileMenu();
   toast('Cut "'+(c.label||'field')+'" — click "+ Add Field" then Paste to place it');
   removeCatOrdCol(ci)}
@@ -16673,7 +16673,7 @@ function ordColDelete(el,ev,ci){
 function ordColPaste(){
   if(!CAT_ORD_COL_CLIPBOARD)return;
   const key='col'+(CAT_COL_SEQ++);
-  CAT_ORD_COLS.push({key,label:CAT_ORD_COL_CLIPBOARD.label,values:CAT_ORD_COL_CLIPBOARD.values.slice(),width:CAT_ORD_COL_CLIPBOARD.width,codeOn:CAT_ORD_COL_CLIPBOARD.codeOn});
+  CAT_ORD_COLS.push({key,label:CAT_ORD_COL_CLIPBOARD.label,dim:CAT_ORD_COL_CLIPBOARD.dim,values:CAT_ORD_COL_CLIPBOARD.values.slice(),width:CAT_ORD_COL_CLIPBOARD.width,codeOn:CAT_ORD_COL_CLIPBOARD.codeOn});
   closeFileMenu();
   renderCatOrdTable();schedulePreview();
   toast('Pasted "'+(CAT_ORD_COL_CLIPBOARD.label||'field')+'"')}
@@ -16741,7 +16741,7 @@ function catOrdParkCol(key,hide,match){
   const i=CAT_ORD_COLS.findIndex(c=>match(c.label));
   if(hide&&i>=0){
     const c=CAT_ORD_COLS[i];
-    CAT_ORD_PARKED[key]={label:c.label,values:c.values.slice(),width:c.width||null,at:i,before:CAT_ORD_COLS.slice(0,i).map(x=>x.label)};
+    CAT_ORD_PARKED[key]={label:c.label,dim:c.dim,values:c.values.slice(),width:c.width||null,at:i,before:CAT_ORD_COLS.slice(0,i).map(x=>x.label)};
     CAT_ORD_COLS.splice(i,1);return true}
   if(!hide&&i<0&&CAT_ORD_PARKED[key]){
     const p=CAT_ORD_PARKED[key];delete CAT_ORD_PARKED[key];
@@ -16749,7 +16749,7 @@ function catOrdParkCol(key,hide,match){
     // have been taken out or put back since, so its old position can be off.
     let at=Math.min(p.at,CAT_ORD_COLS.length);
     for(const l of (p.before||[]).slice().reverse()){const j=CAT_ORD_COLS.findIndex(c=>c.label===l);if(j>=0){at=j+1;break}}
-    CAT_ORD_COLS.splice(at,0,{key:'col'+(CAT_COL_SEQ++),label:p.label,values:(p.values&&p.values.length)?p.values:[''],width:p.width});
+    CAT_ORD_COLS.splice(at,0,{key:'col'+(CAT_COL_SEQ++),label:p.label,dim:p.dim,values:(p.values&&p.values.length)?p.values:[''],width:p.width});
     return true}
   return false}
 // "Frame only" (Edy, 2026-12-23): null = follow the specs, true/false = the
@@ -17257,6 +17257,7 @@ function isCatOrdSizeColumn(label){return normSpecLabel(label).startsWith('size'
 // what was typed (3 numbers = L×W×H, 2 = Ø×H, mixed = both).
 function catOrdHeaderOf(c){
   const label=c.label||'';
+  if(c.dim&&catOrdHasDim(label))return label.replace(/\s*\(.*$/,'')+' ('+c.dim+')';
   const n=(label||'').trim().toLowerCase().replace(/\s+/g,'');
   if(!['size(ø×h)','size(l×w×h)','size'].includes(n))return label;
   const kinds=new Set();
@@ -17268,6 +17269,20 @@ function catOrdHeaderOf(c){
   if(kinds.size===1)return kinds.has('lwh')?'Size (L×W×H)':'Size (Ø×H)';
   if(kinds.size>1)return 'Size (Ø×H / L×W×H)';
   return label}
+// The text inside the ( ) of the Size / Cut Out header can be typed (Edy,
+// 2026-12-25): Ø, W, H, L or any word. Saved as the column's own `dim`, so its
+// label stays "Size..." / "Cut Out"; a typed one is never changed by the app.
+// Empty: Size follows the values as before, Cut Out has no ( ).
+function catOrdHasDim(label){return isCatOrdSizeColumn(label)||isCatOrdCutOutColumn(label)}
+function catOrdDimHtml(c,ci){
+  const auto=(/\((.*)\)/.exec(catOrdHeaderOf({label:c.label,values:c.values}))||[])[1]||'';
+  return '<div style="display:flex;align-items:center;gap:3px;white-space:nowrap">'+escHtml(c.label.replace(/\s*\(.*$/,''))+' ('+
+    '<input data-noenter list=cat-dim-list style="flex:1;min-width:0;width:0;font-size:11px;padding:3px 5px;box-sizing:border-box;text-align:center" aria-label="Text inside the ( ) of the header" title="Type what goes inside the ( ): Ø, W, H, L or anything. It stays as you typed it. Empty = automatic." placeholder="'+escHtml(auto)+'" value="'+escHtml(c.dim||'')+'" oninput="onCatOrdDimInput('+ci+',this)">)</div>'+
+    '<datalist id=cat-dim-list>'+['Ø','W','H','L'].map(x=>'<option value="'+x+'"></option>').join('')+'</datalist>'}
+function onCatOrdDimInput(ci,el){
+  if(/^[wlhø]$/.test(el.value))el.value=el.value.toUpperCase();
+  CAT_ORD_COLS[ci].dim=el.value.replace(/[()<>]/g,'').trim();
+  schedulePreview()}
 function findCatOrdSizeCol(){return CAT_ORD_COLS.find(c=>isCatOrdSizeColumn(c.label))}
 function sizeFullSpecOf(val){
   const nl=(val||'').indexOf('\n');
@@ -18496,7 +18511,7 @@ function renderCatOrdTable(){
     if(isCatOrdSharedColumn(c.label)||(c.label||'').trim()==='Finish Options')return '';
     const isSpecial=CAT_ORD_SPECIAL_LABELS.includes((c.label||'').trim());
     return '<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)">'+
-      '<div style="flex:0 0 120px;font-size:11px;color:var(--muted);padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+escHtml(catOrdHeaderOf(c)||'(untitled)')+'</div>'+
+      '<div style="flex:0 0 120px;font-size:11px;color:var(--muted);padding-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(catOrdHasDim(c.label)?catOrdDimHtml(c,ci):escHtml(catOrdHeaderOf(c)||'(untitled)'))+'</div>'+
       '<div style="flex:1;min-width:0">'+catOrdValueInput(ci,vi,c.values[vi]||'',isSpecial,false,c.label,1)+(isCatOrdModelNoColumn(c.label)?catModelNoWarnHtml(catModelCode(c.values[vi])):'')+'</div>'+
     '</div>'}).join('');
   const back=catOrdFocusKeeper();
@@ -18589,7 +18604,7 @@ function refreshCatOrdAutoWidths(){
   if(CAT_ORD_DRAG||!CAT_ORD_COLS.length)return;
   clearTimeout(CAT_ORD_AUTO_WEIGHTS_TIMER);
   CAT_ORD_AUTO_WEIGHTS_TIMER=setTimeout(async()=>{
-    const body=JSON.stringify({ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined})),ordering_manual_widths:catOrdHasManualWidths()});
+    const body=JSON.stringify({ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,dim:c.dim||undefined,values:c.values,width:c.width||undefined})),ordering_manual_widths:catOrdHasManualWidths()});
     if(body===CAT_ORD_WIDTHS_ASKED)return;
     CAT_ORD_WIDTHS_ASKED=body;
     try{
@@ -18744,7 +18759,7 @@ function collectCatData(){
     // render_datasheet_pdf, which never writes back to the saved draft.
     specs:CAT_SPECS.filter(s=>(s.label||'').trim()||(s.values||[]).some(v=>(v||'').trim())).map(s=>({label:s.label,value:normSpecLabel(s.label)==='power'?formatCatSpecPowerValue(s.values):(s.values||['']).join('\n')})),
     finish_colors:CAT_FINISH,
-    ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,values:c.values,width:c.width||undefined})),
+    ordering_columns:CAT_ORD_COLS.map(c=>({label:c.label,dim:c.dim||undefined,values:c.values,width:c.width||undefined})),
     ordering_manual_widths:catOrdHasManualWidths(),
     ordering_align_rows:!!CAT_ORD_ALIGN_ROWS,
     ordering_parked:CAT_ORD_PARKED,
@@ -20603,7 +20618,7 @@ function populateCatForm(data){
   // widths saved before 2026-12-23 were on another scale: the template replaces them
   if(!data.ordering_manual_widths)Object.values(CAT_ORD_PARKED).forEach(p=>{if(p)delete p.width});
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
-    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(data.ordering_manual_widths&&c.width>0)?c.width:null}))
+    ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,dim:c.dim||undefined,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(data.ordering_manual_widths&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
   CAT_IMG={
     // placeholder: data.X_placeholder??true — a saved draft from before this

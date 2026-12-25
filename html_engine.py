@@ -1479,6 +1479,18 @@ def size_header_for(label, values):
     return label
 
 
+def column_header(col):
+    """A column's printed header. Text the user typed inside the ( ) of Size
+    or Cut Out (`dim`, Edy 2026-12-25) is printed as it is; otherwise Size
+    follows its values. Mirrors catOrdHeaderOf in app.py."""
+    label = col.get("label", "")
+    dim = re.sub(r"[()<>]", "", str(col.get("dim") or "")).strip()
+    key = _norm_spec_label(label)
+    if dim and (key.startswith("size") or key == "cutout"):
+        return "%s (%s)" % (re.sub(r"\s*\(.*$", "", label), dim)
+    return size_header_for(label, col.get("values"))
+
+
 # The printed Ordering Table is this wide, and a cell keeps 6.2px on each
 # side of its text (sololuce_datasheet.html) plus the 1px column line.
 ORD_TABLE_PX = 696
@@ -1585,7 +1597,7 @@ def build_ordering_table(raw_cols, align_rows=False, manual_widths=False):
     hiding real content) baked into every DATA cell (never the header
     row), pulling short rows UP to a shared "standard" height without
     ever compressing a genuinely-tall row's own content."""
-    labels = [size_header_for(c.get("label", ""), c.get("values")) for c in raw_cols]
+    labels = [column_header(c) for c in raw_cols]
     col_values = [c.get("values") or [] for c in raw_cols]
     # CCT and Beam Angle print as ONE shared cell spanning every data row,
     # not one value per row like every other column — per explicit
