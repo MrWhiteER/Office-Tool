@@ -3632,3 +3632,12 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Values are stored with their unit, so PDF, Ordering Table and Product Builder just follow. The Ordering Code keeps "14.4W" (no "/").
 - Datasheets saved before this have no `power_unit`: `html_engine.per_metre_power` (inside `clean_datasheet`) converts them once by
   category. The numbers are not changed, so a sheet that held the watts of a whole roll must be corrected by hand.
+
+## Datasheet: special colors in the CCT column (2026-12-25, layout v32)
+
+- Edy: Red, Green, Blue, tunable color and similar go under the temperatures, after a separator, and never get a K. The user
+  decides which colors exist: typing one in "Custom / add a color…" adds it to the list (`cat_cct_special`, also in Manage Lists).
+- A CCT value with a word in it is a special color (`cctIsSpecial` in JS, `cct_is_special` in html_engine). Stored like the
+  temperatures, code then name ("R\nRed", "TW\nTunable White"); an all-capitals one is only its name ("RGB").
+- Form and PDF both put temperatures first, then a line (Edy: short, not touching the edges of the box), then the colors, whatever order they were picked in.
+- "RedK", saved while every typed value got a K, is cleaned by `cctTidy` / `tidy_cct`, for known color words only (never "Pink").

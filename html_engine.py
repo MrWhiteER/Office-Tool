@@ -1708,9 +1708,14 @@ def build_ordering_table(raw_cols, align_rows=False, manual_widths=False):
             if raw and raw not in seen:
                 seen.append(raw)
         options = []
+        special = _norm_spec_label(labels[c_idx]) == "cct"
+        if special:   # temperatures first, special colors under a line
+            seen.sort(key=cct_is_special)
         for raw in seen:
             lines = [_ord_glue_unit(l) for l in raw.split("\n")]
-            options.append({"first": lines[0], "rest": lines[1:]})
+            options.append({"first": lines[0], "rest": lines[1:],
+                            "line_above": bool(special and options and cct_is_special(raw)
+                                               and not cct_is_special(seen[len(options) - 1]))})
         # col is 1-based (CSS grid-column line numbering) — matches
         # col_template's own track order below, position c_idx+1.
         # "options", not "items" — a dict's own .items() bound method
@@ -1999,10 +2004,37 @@ def _code_example_caps(code_example, ord_cols):
     return code_example
 
 
+# Special colors in the CCT column (Edy, 2026-12-25): anything with a word in
+# it (Red, RGB, Tunable White). They print under the temperatures, without a
+# K. Mirrors app.py's cctIsSpecial / cctTidy.
+_CCT_WORD_K_RE = re.compile(r"^((?:.*[\s+/])?(?:red|green|blue|amber|yellow|orange|purple|violet|cyan|magenta|white|rgb\w*?|colou?r))\s*K$", re.I)
+
+
+def cct_is_special(v):
+    full = str(v or "").split("\n", 1)[-1]
+    return re.search(r"[a-z]", re.sub(r"(\d)\s*K(?![a-z])", r"\1", full, flags=re.I), re.I) is not None
+
+
+def tidy_cct(v):
+    """ "RedK", saved while every typed value got a K, becomes "R" / "Red"."""
+    m = _CCT_WORD_K_RE.match(str(v or "").split("\n", 1)[-1].strip())
+    if not m:
+        return tidy_units(v)
+    full = m.group(1).strip()
+    words = re.findall(r"[^\W_]+", full)
+    code = "".join(str(round(int(re.sub(r"\D", "", w)) / 100)) if re.fullmatch(r"\d+K?", w, re.I)
+                   else w if w == w.upper()
+                   else (w[0] if len(words) > 1 or w.lower() in ("red", "green", "blue") else w[:2]).upper()
+                   for w in words)
+    return full if code == full else code + "\n" + full
+
+
 def tidy_unit_columns(ord_cols):
     """Ordering Table columns with their units tidied and Model No. codes in
     capitals (row count unchanged)."""
-    return [dict(c, values=[tidy_units(v) for v in (c.get("values") or [])])
+    return [dict(c, values=[tidy_cct(v) for v in (c.get("values") or [])])
+            if _norm_spec_label(c.get("label", "")) == "cct" else
+            dict(c, values=[tidy_units(v) for v in (c.get("values") or [])])
             if has_unit(c.get("label", "")) else
             dict(c, values=[model_no_caps(v) for v in (c.get("values") or [])])
             if is_model_no(c.get("label", "")) else c

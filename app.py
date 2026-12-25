@@ -887,6 +887,9 @@ def load_cfg():
     # too (see /api/cat-cct-options-add), same "remember what was typed"
     # pattern as cat_spec_labels/cat_ordering_categories above.
     c.setdefault("cat_cct_options", ["2700", "3000", "3500", "4000", "5000", "6000", "6500"])
+    # Special colors (Edy, 2026-12-25): offered in the CCT dropdown under a
+    # separator, printed without a K. Users add their own; removed in Manage Lists.
+    c.setdefault("cat_cct_special", ["Red", "Green", "Blue", "Amber", "RGB", "RGBW", "Tunable White", "Tunable Color"])
     # Standard dimming/control protocols for the Ordering Table's Controls
     # column dropdown — any custom value the user types gets appended here
     # too (see /api/cat-controls-options-add), same "remember what was
@@ -1273,6 +1276,7 @@ MANAGED_STRING_LISTS = {
     "cat_ordering_categories": "Ordering Table Column Names",
     "cat_modelno_options": "Model No. Presets",
     "cat_cct_options": "CCT Presets",
+    "cat_cct_special": "CCT Special Colors",
     "cat_controls_options": "Controls Presets",
     "cat_voltage_options": "Input Voltage Presets",
     "cat_power_options": "Power Presets",
@@ -3022,7 +3026,20 @@ def api_cat_ordering_categories_add():
 
 @app.get("/api/cat-cct-options")
 def api_cat_cct_options():
-    return jsonify({"options": load_cfg().get("cat_cct_options", [])})
+    cfg = load_cfg()
+    return jsonify({"options": cfg.get("cat_cct_options", []), "special": cfg.get("cat_cct_special", [])})
+
+@app.post("/api/cat-cct-special-add")
+def api_cat_cct_special_add():
+    value = (request.json or {}).get("value", "").strip()
+    cfg = load_cfg()
+    special = cfg.get("cat_cct_special", [])
+    if value and value.lower() not in [str(v).lower() for v in special]:
+        special.append(value)
+        cfg["cat_cct_special"] = special
+        _log_change(cfg, "add", "cat_cct_special", MANAGED_STRING_LISTS["cat_cct_special"], value)
+        save_cfg(cfg)
+    return jsonify({"special": special})
 
 @app.post("/api/cat-cct-options-add")
 def api_cat_cct_options_add():
@@ -13272,6 +13289,7 @@ const MANAGED_LISTS=[
   ['cat_ordering_categories','Ordering Table Column Names'],
   ['cat_modelno_options','Model No. Presets'],
   ['cat_cct_options','CCT Presets'],
+  ['cat_cct_special','CCT Special Colors'],
   ['cat_controls_options','Controls Presets'],
   ['cat_voltage_options','Input Voltage Presets'],
   ['cat_power_options','Power Presets'],
@@ -13291,7 +13309,7 @@ const MANAGE_LIST_REFRESH={
   units:loadUnits,cat_spec_labels:loadCatSpecLabels,cat_series_labels:loadCatSeriesLabels,
   cat_family_labels:loadCatFamilyLabels,
   cat_ordering_categories:loadCatOrdCategories,cat_modelno_options:loadCatModelNoOptions,
-  cat_cct_options:loadCatCctOptions,
+  cat_cct_options:loadCatCctOptions,cat_cct_special:loadCatCctOptions,
   cat_controls_options:loadCatControlsOptions,cat_voltage_options:loadCatVoltageOptions,
   cat_power_options:loadCatPowerOptions,cat_beamangle_options:loadCatBeamAngleOptions,
   cat_cutout_options:loadCatCutOutOptions,cat_options_options:loadCatOptionsOptions,
@@ -13311,7 +13329,7 @@ const MANAGE_LIST_REFRESH={
 // touches nothing already generated" contract every other preset list
 // here already has — no special warning needed anymore.
 const MANAGE_LIST_WARN={};
-let MANAGE_LISTS_COLLAPSED=new Set(['units','cat_spec_labels','cat_series_labels','cat_family_labels','cat_ordering_categories','cat_modelno_options','cat_cct_options','cat_controls_options','cat_voltage_options','cat_power_options','cat_beamangle_options','cat_cutout_options','cat_options_options','cat_size_index','cat_finish_colors']);
+let MANAGE_LISTS_COLLAPSED=new Set(['units','cat_spec_labels','cat_series_labels','cat_family_labels','cat_ordering_categories','cat_modelno_options','cat_cct_options','cat_cct_special','cat_controls_options','cat_voltage_options','cat_power_options','cat_beamangle_options','cat_cutout_options','cat_options_options','cat_size_index','cat_finish_colors']);
 // Live client-side cache of each list's current items, keyed by list_key —
 // lets a drag-drop's dragReorder() steps (and the ◀▶ buttons) resolve
 // "index of this value right now" without a round-trip per step, same
@@ -14373,7 +14391,7 @@ const CAT_HIST_KINDS=['cct','controls','voltage','power','beamangle','modelno','
 // builder compares it with a cell value.
 function catHistNormOpt(kind,o){
   o=String(o||'').trim();
-  if(kind==='cct')return o.replace(/\s*K$/i,'').trim();
+  if(kind==='cct')return cctNorm(o);
   if(kind==='voltage')return voltageShortCode(o);
   if(kind==='size')return stripCatOrdSizeMm(o);
   if(kind==='modelno')return o.toUpperCase();
@@ -14502,6 +14520,7 @@ function catPinBtnHtml(kind,norm){
   if(!kind||norm==='—')return '';
   const spec=kind.startsWith('spec:')||kind==='specpower';
   if(kind==='specpower')kind='power';
+  if(kind==='cct'&&CAT_CCT_SPECIAL.includes(norm))return '';   // always offered
   if(!spec&&(!norm||(CAT_HIST_SEEDS[kind]||[]).some(o=>catHistNormOpt(kind,o)===norm)))return '';
   const on=!!norm&&(CAT_PINNED[kind]||[]).includes(norm);
   // mousedown is held back so the box being typed in keeps its focus: leaving
@@ -14513,9 +14532,10 @@ function catPinTypedFull(kind,v){
   v=String(v||'').trim();if(!v)return '';
   if(kind==='spec:ambienttemperature')return formatAmbientTemp(stripAmbientTemp(v));
   if(kind.startsWith('spec:')&&CAT_SPEC_PREFIX[kind.slice(5)])return formatCatSpecPrefix(kind.slice(5),v);
-  const suffix=kind.startsWith('spec:')?CAT_SPEC_SUFFIX[kind.slice(5)]:({power:'W',beamangle:'°',cutout:'mm',size:'mm',cct:'K'})[kind];
+  if(kind==='cct')return cctFormat(v);
+  const suffix=kind.startsWith('spec:')?CAT_SPEC_SUFFIX[kind.slice(5)]:({power:'W',beamangle:'°',cutout:'mm',size:'mm'})[kind];
   return suffix?appendCatSpecSuffix(v,suffix):v}
-const CAT_PIN_REMEMBER={cct:v=>rememberCatCctOption(v.replace(/\s*K$/i,'').trim()),controls:v=>rememberCatControlsOption(v),voltage:v=>rememberCatVoltageOption(v),
+const CAT_PIN_REMEMBER={cct:v=>rememberCatCctOption(v),controls:v=>rememberCatControlsOption(v),voltage:v=>rememberCatVoltageOption(v),
   power:v=>rememberCatPowerOption(v),beamangle:v=>rememberCatBeamAngleOption(v),modelno:v=>rememberCatModelNoOption(v),
   options:v=>rememberCatOptionsOption(v),cutout:v=>rememberCatCutOutOption(v),size:v=>rememberCatSizeOption(v)};
 async function toggleCatPin(kind,btn){
@@ -15062,6 +15082,7 @@ const CAT_UNIT_KEYS=['power','wattage','cct','beamangle','cutout','lumen','lifes
 function catTidyFor(label,v){
   const k=normSpecLabel(label);
   if(k.replace(/\.$/,'')==='modelno')return catModelJoin(catModelCode(v),catModelShape(v));
+  if(k==='cct')return cctTidy(v);
   return CAT_UNIT_KEYS.includes(k)||k.startsWith('size')?catTidyUnits(v):v}
 // Power per metre (Edy, 2026-12-25): strip lights and neon flex are sold by the
 // metre, so their Power is W/m and their Lumen lm/m. Picking such a Product
@@ -16914,6 +16935,10 @@ function tidyCatOrdSharedCols(){
       if(!k)return i===vals.length-1;
       if(seen.has(k))return false;
       seen.add(k);return true});
+    // temperatures first, special colors under them, as printed
+    if(isCatOrdCctColumn(c.label)&&!CAT_ORD_CCT_CUSTOM.size&&!catIsTyping()){
+      const rank=v=>!(v||'').trim()?2:cctIsSpecial(cctFullSpecOf(v))?1:0;
+      kept.sort((a,b)=>rank(a)-rank(b))}
     c.values=kept.length?kept:['']})}
 function addCatOrdSharedValue(ci){
   const c=CAT_ORD_COLS[ci];if(!c)return;
@@ -17511,10 +17536,30 @@ async function onCatOrdSizeBlur(ci,vi,el){
 let CAT_ORD_CCT_OPTIONS=['2700','3000','3500','4000','5000','6000','6500'];
 async function loadCatCctOptions(){
   const r=await fetch('/api/cat-cct-options').then(r=>r.json());
-  if(r.options)CAT_ORD_CCT_OPTIONS=r.options}
+  if(r.options)CAT_ORD_CCT_OPTIONS=r.options;
+  if(r.special)CAT_CCT_SPECIAL=r.special}
+// Special colors (Edy, 2026-12-25): Red, RGB, Tunable White... sit under the
+// temperatures and never get a K. Anything with a word in it is one, so a
+// typed color is added to the list by itself. Mirrored in html_engine.
+let CAT_CCT_SPECIAL=['Red','Green','Blue','Amber','RGB','RGBW','Tunable White','Tunable Color'];
+function cctIsSpecial(v){return /[a-z]/i.test(String(v||'').replace(/(\d)\s*K(?![a-z])/gi,'$1'))}
+// Color words saved before this, when every typed value got a K ("RedK").
+const CCT_WORD_K=/^((?:.*[\s+\/])?(?:red|green|blue|amber|yellow|orange|purple|violet|cyan|magenta|white|rgb\w*|colou?r))\s*K$/i;
+function cctNorm(v){return String(v||'').trim().replace(CCT_WORD_K,'$1').replace(/(\d)\s*K$/i,'$1')}
+function cctFormat(v){
+  v=cctNorm(v);
+  if(!cctIsSpecial(v))return appendCatSpecSuffix(v,'K');
+  return CAT_CCT_SPECIAL.find(o=>o.toLowerCase()===v.toLowerCase())||catTidyUnits(v[0].toUpperCase()+v.slice(1))}
+function cctStored(full){const c=cctShortCode(full);return c&&c!==full?c+'\n'+full:full}
+function cctTidy(v){const f=cctFullSpecOf(v).trim();return CCT_WORD_K.test(f)?cctStored(cctNorm(f)):catTidyUnits(v)}
 async function rememberCatCctOption(value){
-  value=(value||'').trim();
+  value=cctNorm(value);
   if(!value)return;
+  if(cctIsSpecial(value)){
+    if(CAT_CCT_SPECIAL.some(o=>o.toLowerCase()===value.toLowerCase()))return;
+    const r=await fetch('/api/cat-cct-special-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
+    if(r.special)CAT_CCT_SPECIAL=r.special;
+    return}
   // Same trailing-K/whitespace-insensitive compare as the cell builder's own
   // digits extraction (full.replace(/\s*K$/i,'')) — see rememberCatPowerOption.
   const norm=value.replace(/\s*K$/i,'').trim();
@@ -17532,24 +17577,32 @@ function cctFullSpecOf(val){
   const nl=(val||'').indexOf('\n');
   return nl>=0?val.slice(nl+1):(val||'')}
 function cctShortCode(fullSpec){
+  if(cctIsSpecial(fullSpec)){   // Red -> R, Amber -> AM, Tunable White -> TW, RGB+3000K -> RGB30
+    const w=fullSpec.split(/[^\p{L}\d]+/u).filter(Boolean);
+    return w.map(x=>/^\d+K?$/i.test(x)?String(Math.round(parseInt(x,10)/100)):x===x.toUpperCase()?x:
+      (w.length>1||/^(red|green|blue)$/i.test(x)?x[0]:x.slice(0,2)).toUpperCase()).join('')}
   const m=(fullSpec||'').match(/(\d+)/);
   return m?String(Math.round(parseInt(m[1],10)/100)):''}
 function catOrdCctCellHtml(ci,vi,val,canRemove,total){
   const HV=catHistView('cct',CAT_ORD_CCT_OPTIONS);
+  const temps=HV.filter(o=>!cctIsSpecial(o));
+  const special=[...new Set(CAT_CCT_SPECIAL.concat(HV,CAT_INPUT_HISTORY.cct||[]).filter(cctIsSpecial))];
   const full=cctFullSpecOf(val).trim();
-  const digits=full.replace(/\s*K$/i,'').trim();
+  const norm=cctNorm(full);
   const key=ci+':'+vi;
-  const customMode=CAT_ORD_CCT_CUSTOM.has(key)||(full&&!HV.includes(digits));
+  const customMode=CAT_ORD_CCT_CUSTOM.has(key)||(full&&!temps.includes(norm)&&!special.includes(norm));
   if(customMode)
     return catOrdValueRowWrap(ci,vi,total,
-      '<textarea rows=1 style="width:110px;font-size:11px;resize:vertical;box-sizing:border-box" placeholder="e.g. 3450K" oninput="onCatOrdValueInput('+ci+','+vi+',this.value)" onblur="onCatOrdCctCustomBlur('+ci+','+vi+',this)">'+escHtml(full)+'</textarea>',
+      '<textarea rows=1 style="width:156px;font-size:11px;resize:vertical;box-sizing:border-box" placeholder="e.g. 3450K or Pink" oninput="onCatOrdValueInput('+ci+','+vi+',this.value)" onblur="onCatOrdCctCustomBlur('+ci+','+vi+',this)">'+escHtml(full)+'</textarea>',
       canRemove);
+  const opt=(v,o)=>'<option value="'+escHtml(v)+'"'+(norm===o?' selected':'')+'>'+escHtml(v)+'</option>';
   const opts='<option value="">— Select —</option>'+
-    HV.map(o=>'<option value="'+o+'K"'+(digits===o?' selected':'')+'>'+o+'K</option>').join('')+
-    '<option value="__empty__">Empty</option>'+
-    '<option value="__custom__">Custom…</option>';
+    temps.map(o=>opt(o+'K',o)).join('')+
+    (special.length?'<hr><optgroup label="Special colors">'+special.map(o=>opt(o,o)).join('')+'</optgroup>':'')+
+    '<hr><option value="__empty__">Empty</option>'+
+    '<option value="__custom__">Custom / add a color…</option>';
   return catOrdValueRowWrap(ci,vi,total,
-    '<select style="width:110px;font-size:11px" onchange="onCatOrdCctChange('+ci+','+vi+',this)">'+opts+'</select>',
+    '<select style="width:156px;font-size:11px" onchange="onCatOrdCctChange('+ci+','+vi+',this)">'+opts+'</select>',
     canRemove)}
 function onCatOrdCctChange(ci,vi,sel){
   const key=ci+':'+vi;
@@ -17566,8 +17619,7 @@ function onCatOrdCctChange(ci,vi,sel){
     schedulePreview();
     return}
   CAT_ORD_CCT_CUSTOM.delete(key);
-  const fullSpec=sel.value;
-  CAT_ORD_COLS[ci].values[vi]=cctShortCode(fullSpec)+'\n'+fullSpec;
+  CAT_ORD_COLS[ci].values[vi]=cctStored(sel.value);
   renderCatOrdTable();
   recomputeOrderingCodeExample();
   schedulePreview()}
@@ -17579,14 +17631,14 @@ function onCatOrdCctCustomBlur(ci,vi,el){
   const raw=el.value.trim();
   const key=ci+':'+vi;
   if(!raw){CAT_ORD_CCT_CUSTOM.delete(key);CAT_ORD_COLS[ci].values[vi]='';renderCatOrdTable();onCatOrdValueBlur();return}
-  const fullSpec=appendCatSpecSuffix(raw,'K');
-  const digits=fullSpec.replace(/\s*K$/i,'').trim();
+  const fullSpec=cctFormat(raw);
+  const digits=cctNorm(fullSpec);
   const finish=()=>{
     CAT_ORD_CCT_CUSTOM.delete(key);
-    CAT_ORD_COLS[ci].values[vi]=cctShortCode(fullSpec)+'\n'+fullSpec;
+    CAT_ORD_COLS[ci].values[vi]=cctStored(fullSpec);
     renderCatOrdTable();
     onCatOrdValueBlur()};
-  if(digits&&/^\d+$/.test(digits))rememberCatCctOption(digits).then(finish);
+  if(/^\d+$/.test(digits)||cctIsSpecial(digits))rememberCatCctOption(digits).then(finish);
   else finish()}
 // Controls gets the same dropdown-of-presets-plus-Custom… treatment as CCT,
 // stored as the same two-line "shortcode\nfull spec" convention (Controls is
@@ -18630,7 +18682,7 @@ function renderCatOrdTable(){
           ?'<div style="display:flex;flex-wrap:wrap;gap:4px">'+(CAT_FINISH.length?vals.map(v=>catOrdValueInput(ci,0,v,true,false,c.label,1)).join(''):'<span class=muted style="font-size:11px">No finish colors picked yet</span>')+'</div>'+
             '<button type=button class=btn style="font-size:11px;padding:4px 9px;margin-top:4px" onclick="openCatFinishMenu(event)">Edit Finish Colors ▾</button>'
           :'<div style="display:flex;flex-direction:column;gap:4px">'+
-              vals.map((v,i)=>catOrdValueInput(ci,i,v||'',false,vals.length>1||!!(v||'').trim(),c.label,vals.length)).join('')+
+              vals.map((v,i)=>(isCatOrdCctColumn(c.label)&&i&&cctIsSpecial(cctFullSpecOf(v))&&!cctIsSpecial(cctFullSpecOf(vals[i-1]))?'<div style="border-top:1px solid var(--line);margin-top:3px;padding-top:5px;font-size:10px;font-weight:700;color:var(--muted)">Special colors</div>':'')+catOrdValueInput(ci,i,v||'',false,vals.length>1||!!(v||'').trim(),c.label,vals.length)).join('')+
             '</div>'+
             '<button type=button class="dspill" style="margin-top:4px" onclick="addCatOrdSharedValue('+ci+')">+ Add '+(isCatOrdOptionsColumn(c.label)?'Option or Group':escHtml(c.label||'value'))+'</button>';
         return '<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--line)">'+
@@ -28268,7 +28320,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 31  # 31: strip lights and neon flex in W/m and lm/m (2026-12-25); 30: several values of one specification print on one line (2026-12-25); 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 32  # 32: special colors under the temperatures in the CCT column, no K (2026-12-25); 31: strip lights and neon flex in W/m and lm/m (2026-12-25); 30: several values of one specification print on one line (2026-12-25); 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
