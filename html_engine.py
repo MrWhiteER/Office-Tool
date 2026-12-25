@@ -1790,6 +1790,16 @@ def _norm_spec_label(label):
     # "Luminare" was a typo (2026-12-19); both spellings share the old key.
     return "luminareefficacy" if k == "luminaireefficacy" else k
 
+def _one_line_spec(value):
+    """A specification's values one after the other on the same line; it only
+    wraps at the end of the underline (Edy, 2026-12-25)."""
+    out = ""
+    for v in (value or "").split("\n"):
+        v = v.strip()
+        if v:
+            out += (" " if out[-1] in ",;/&+-–:" else ", ") + v if out else v
+    return out
+
 def _compact_multivalue_spec_line(value):
     """Collapse a '\\n'-joined multi-value spec (e.g. Luminare Efficacy's
     "100 lm/W\\n120 lm/W", one figure per Power tier) into one tidy printed
@@ -2187,7 +2197,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
             "label": s.get("label", ""),
             "value": _compact_multivalue_spec_line(s.get("value", ""))
                 if _norm_spec_label(s.get("label", "")) == "luminareefficacy" or is_lamp_label(s.get("label"))
-                else ("N/A" if is_na(s.get("value")) else s.get("value", "")),
+                else ("N/A" if is_na(s.get("value")) else _one_line_spec(s.get("value", ""))),
             "na": is_na(s.get("value")),
         } for s in spec_power_totals(data.get("specs") or [], ord_cols)],
         "note": _bold_by_request(data.get("note", "")),

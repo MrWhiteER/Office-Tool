@@ -46,7 +46,7 @@ _SCALAR_SOURCE_FIELDS = ["product_name", "series", "description", "ordering_code
 _SPEC_KEYWORDS = [
     "Wattage", "Lifespan", "Life Span", "Light Source", "Luminaire Efficacy",
     "Luminare Efficacy", "Lamp Efficacy", "Power Factor", "Ambient Temperature",
-    "Body Material", "Material", "Diffuser", "Mounting Type", "IP Rating",
+    "Body Material", "Material", "Diffuser", "Mounting Type", "IP Rating", "IK Rating",
     "Driver", "CCT", "Beam Angle", "Input Voltage", "Voltage", "Color Temperature",
     "Dimensions", "Size", "Cut Out", "Lumen", "Lumens", "CRI", "Controls", "Finish",
 ]

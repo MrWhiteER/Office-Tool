@@ -3610,3 +3610,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Saved as `dim` on the ordering column, not in the label, so every check on "Size" / "Cut Out" keeps working. Copy it
   along wherever a column is copied. `catOrdHeaderOf` (JS) and `html_engine.column_header` build the header. Datasheets
   without it print the same, so no `CAT_LAYOUT_VERSION` bump. Enter/Tab skip these boxes.
+
+## Datasheet: Technical Specifications on one line, drag order, IK Rating (2026-12-25, layout v30)
+
+- Several values of one specification print one after the other ("IP65, IP67") and wrap only at the end of the underline
+  (`html_engine._one_line_spec`). The saved data keeps one value per line.
+- Each row has a ⠿ grip (`specRowDragStart`/`specRowDrop`); the PDF follows the order of `specs`. A new datasheet always
+  starts in the standard order. Change the row order only through `changeCatSpecRows`, which moves the "typing mode" marks along.
+- Outdoor (Product Type, or a category in the Outdoor group) gets an IK Rating row under IP Rating, wherever that is
+  (`syncCatIkSpec`). It runs when one of the two is picked, not when a saved datasheet is opened. Leaving Outdoor takes the row
+  out only while it is empty. IP and IK share `CAT_SPEC_PREFIX`.

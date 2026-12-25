@@ -672,15 +672,9 @@
              below it instead of pushing that border down to clear it. -->
         <div style="display:grid;grid-template-columns:60% 40%;align-items:start;padding:2px 0;border-bottom:1px solid #d6d6d6;font-size:10px;">
           <span class="spec-label" style="color:{% if s.na %}#b9bdc3{% else %}#231f20{% endif %};font-weight:400;white-space:nowrap;">{{ s.label }}</span>
-          <!-- Each \n-separated line (see the multi-value Technical Specs
-               feature) renders as its own block so it can wrap
-               independently; a single-value spec is just one line here,
-               same as always. -->
-          <div style="font-weight:400;text-align:left;min-width:0;{% if s.na %}color:#b9bdc3;{% endif %}">
-            {% for line in s.value.split('\n') %}
-            <div style="white-space:normal;word-break:normal;line-height:1.3;">{{ line }}</div>
-            {% endfor %}
-          </div>
+          <!-- Several values follow each other on one line (_one_line_spec in
+               html_engine.py) and wrap only at the end of the underline. -->
+          <div style="font-weight:400;text-align:left;min-width:0;line-height:1.3;overflow-wrap:anywhere;{% if s.na %}color:#b9bdc3;{% endif %}">{{ s.value }}</div>
         </div>
         {% endfor %}
       </div>
