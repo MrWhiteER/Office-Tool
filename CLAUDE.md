@@ -3592,3 +3592,11 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   three, Enter on the empty box goes on. The pin keeps the whole group; a new box offers pinned and family groups under Saved.
 - Product Builder: `gpbSplitGroups` gives each group its own pick, left out until chosen, written as "Reflector: Gold". A short
   code with its text ("EM", "Emergency") is one option, not a group.
+
+## Typing on a focused drop-down writes into it (2026-12-25)
+
+- Edy: Enter moves to the next box, but on a drop-down nothing could be typed. Now the first key (or a paste) turns any
+  drop-down that has "Custom…" into its text box (`selType`, next to the Enter/Tab code), with the matching choices under it
+  (`attachAutocomplete`, arrow down + Enter picks one). Text equal to a choice becomes that choice ("mtr" → "MTR").
+- Space, arrows and a click still use the list. While a list is open by mouse, the browser keeps the keys (type-to-find).
+- New drop-downs get this for free if they have a `__custom__` option whose change handler puts a text box in the same place.

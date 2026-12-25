@@ -11676,9 +11676,10 @@ function attachAutocomplete(el,listGetter){
     box.querySelectorAll('.acitem').forEach(node=>{
       node.onmousedown=e=>e.preventDefault();
       node.onclick=()=>pick(items[+node.dataset.i])})}
-  function pick(v){setBoxText(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));close()}
+  const plain='value' in el;   // a normal box, or a rich one
+  function pick(v){if(plain)el.value=v;else setBoxText(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));close()}
   el.addEventListener('input',()=>{
-    const q=(el.textContent||'').trim().toLowerCase();
+    const q=((plain?el.value:el.textContent)||'').trim().toLowerCase();
     if(!q){close();return}
     items=listGetter().filter(v=>v.toLowerCase().includes(q)&&v.toLowerCase()!==q).slice(0,8);
     hiIdx=-1;draw()});
@@ -21184,7 +21185,13 @@ function onPbSelectChange(id){
   // other Custom… field in the app — see onTermsDeliveryCustomBlur's own
   // comment for the full "why". Only reverts when left genuinely empty; a
   // typed value stays exactly as free text either way.
-  inp.addEventListener('blur',()=>{if(!inp.value.trim())revertPbCustom(id)})}
+  // Text that is on the list becomes that choice, so it keeps its order code.
+  inp.addEventListener('blur',()=>{
+    const v=inp.value.trim().toLowerCase(),{list,fmt}=PB_ROWS[id];
+    const at=v?list.findIndex(x=>String(fmt?fmt(x):x).trim().toLowerCase()===v):-1;
+    if(v&&at<0)return;
+    revertPbCustom(id);
+    if(at>=0){$(id).value=at;updateProductBuilderPreview()}})}
 function revertPbCustom(id){
   delete PB_CUSTOM[id];
   $(id).closest('.f').innerHTML=pbSelectInner(id);
@@ -25635,6 +25642,42 @@ document.addEventListener('change',e=>{
   const el=e.target;if(el.tagName!=='SELECT')return;
   const root=el.closest(ENTER_ROOTS);
   if(root&&enterBoxes(root).includes(el))enterKeep(enterPlace(root,el),el)},true);
+// ---- Typing on a focused drop-down writes into it (Edy, 2026-12-25) ----
+// Any drop-down with "Custom…" turns into its text box on the first key, or on
+// paste, with the list's matching choices under it. Text equal to a choice
+// becomes that choice ("mtr" -> "MTR"). Space, the arrows and a click still
+// use the list; lists without "Custom…" keep the browser's own type-to-find.
+let SEL_TYPED=null;
+function selType(sel,text){
+  const opts=[...sel.options].filter(o=>o.value&&!o.value.startsWith('__')).map(o=>o.text.trim());
+  const find=enterPlace(sel.closest(ENTER_ROOTS)||document.body,sel);
+  sel.value='__custom__';
+  sel.dispatchEvent(new Event('change',{bubbles:true}));
+  const el=find();
+  if(!el||el.tagName==='SELECT')return;
+  SEL_TYPED={find,opts,el:null};
+  el.focus();selTypedAttach(el);
+  document.execCommand('insertText',false,text)}
+function selTypedAttach(el){
+  if(!SEL_TYPED||SEL_TYPED.el===el||el.tagName==='SELECT'||SEL_TYPED.find()!==el)return;
+  SEL_TYPED.el=el;
+  const opts=SEL_TYPED.opts;
+  attachAutocomplete(el,()=>opts)}
+const selTypable=el=>el.tagName==='SELECT'&&!el.disabled&&[...el.options].some(o=>o.value==='__custom__');
+document.addEventListener('keydown',e=>{
+  if(e.key.length!==1||e.key===' '||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||!selTypable(e.target))return;
+  e.preventDefault();selType(e.target,e.key)});
+document.addEventListener('paste',e=>{
+  if(!selTypable(e.target))return;
+  const t=e.clipboardData.getData('text').trim();
+  if(t){e.preventDefault();selType(e.target,t)}});
+// the box was redrawn while typing: keep the choices under the new one
+document.addEventListener('focusin',e=>selTypedAttach(e.target));
+document.addEventListener('blur',e=>{
+  const t=SEL_TYPED,el=e.target;if(!t||t.el!==el||!el.isConnected)return;
+  SEL_TYPED=null;
+  const v=el.value.trim().toLowerCase(),hit=v&&t.opts.find(o=>o.toLowerCase()===v);
+  if(hit&&hit!==el.value){el.value=hit;el.dispatchEvent(new Event('input',{bubbles:true}))}},true);
 </script></body></html>"""
 
 # Best-effort sync of accounts.json from R2 — see accounts.py's own
