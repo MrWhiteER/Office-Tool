@@ -3641,3 +3641,10 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   temperatures, code then name ("R\nRed", "TW\nTunable White"); an all-capitals one is only its name ("RGB").
 - Form and PDF both put temperatures first, then a line (Edy: short, not touching the edges of the box, ends pointed and fading, same color as the other table lines), then the colors, whatever order they were picked in.
 - "RedK", saved while every typed value got a K, is cleaned by `cctTidy` / `tidy_cct`, for known color words only (never "Pink").
+
+## Datasheet: separate wattages kept when a datasheet is opened again (2026-12-25)
+
+- Edy (SLCEL): 15+ wattages became one "4.5-19.2W/m" in row 1 of the crafting table. The Power specification is saved as its
+  printed text; opened again it was one value, and the next change on that row copied it over the whole Power column.
+- `catSpecPowerUnpack` (run by `populateCatForm`, so also on tab switches and drafts) takes the separate wattages back from the
+  table. If the text and the table differ, `CAT_POWER_APART` stops the copy from the specification to the table.

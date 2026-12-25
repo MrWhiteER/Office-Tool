@@ -13878,7 +13878,7 @@ function resetCatForm(){
   $('cat-producttype').value='';
   renderCatSeriesField('');
   $('cat-fit-one-page').checked=false;
-  CAT_FRAME_ONLY=null;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;
+  CAT_FRAME_ONLY=null;CAT_POWER_APART=false;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;
   setCatPhotoRows(0,70);
   $('cat-family-enabled').checked=false;
   $('cat-family-details').classList.add('hide');
@@ -17923,14 +17923,27 @@ function onCatOrdPowerCustomBlur(ci,vi,el){
 // silently overwritten.
 function findCatOrdPowerCol(){return CAT_ORD_COLS.find(c=>isCatOrdPowerColumn(c.label))}
 function findCatSpecPowerIndex(){return CAT_SPECS.findIndex(s=>normSpecLabel(s.label)==='power')}
+// The Power specification is saved as its printed text ("4.5-19.2W/m"). Opened
+// again it was one value, and the next click on that row copied it over every
+// row's own wattage (Edy, SLCEL, 2026-12-25). So opening takes the separate
+// wattages back from the table. When the text says something else than the
+// table, the two stay apart until the table's own Power is changed.
+let CAT_POWER_APART=false;
+function catSpecPowerUnpack(){
+  const c=findCatOrdPowerCol(),i=findCatSpecPowerIndex(),sq=v=>String(v||'').replace(/\s+/g,'').toLowerCase();
+  CAT_POWER_APART=false;
+  if(!c||i<0||c.values.filter(v=>(v||'').trim()).length<2)return;
+  if(sq(formatCatSpecPowerValue(CAT_SPECS[i].values))===sq(formatCatSpecPowerValue(c.values)))CAT_SPECS[i].values=c.values.slice();
+  else CAT_POWER_APART=true}
 function syncSpecPowerFromOrdering(values){
+  CAT_POWER_APART=false;
   const i=findCatSpecPowerIndex();
   if(i<0)return;
   CAT_SPECS[i].values=values.slice();
   renderCatSpecs()}
 function syncOrderingPowerFromSpec(values){
   const c=findCatOrdPowerCol();
-  if(!c)return;
+  if(!c||CAT_POWER_APART)return;
   c.values=values.slice();
   renderCatOrdTable();
   recomputeOrderingCodeExample()}
@@ -20807,6 +20820,7 @@ function populateCatForm(data){
   CAT_WAS_PER_METRE=catIsPerMetre();
   CAT_POWER_UNIT=data.power_unit||(CAT_WAS_PER_METRE?'W/m':'W');
   if(CAT_POWER_UNIT==='W/m')catPowerConvert();
+  catSpecPowerUnpack();
   CAT_IMG={
     // placeholder: data.X_placeholder??true — a saved draft from before this
     // checkbox existed has no such field at all (undefined), which must
