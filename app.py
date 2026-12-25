@@ -4294,7 +4294,7 @@ def list_generated_datasheets():
 def generated_product_options(pdf_path):
     """The crafting table for one app-made datasheet: everything the
     Product Builder needs, straight from the sidecar (no PDF parsing)."""
-    data = engine.read_sidecar(pdf_path)
+    data = html_engine.per_metre_power(engine.read_sidecar(pdf_path) or {})
     cols = html_engine.tidy_unit_columns(html_engine.apply_spec_rules(
         [{"label": (c.get("label") or "").strip(),
           "values": [str(v or "") for v in (c.get("values") or [])]}
@@ -13860,7 +13860,7 @@ function resetCatForm(){
   $('cat-producttype').value='';
   renderCatSeriesField('');
   $('cat-fit-one-page').checked=false;
-  CAT_FRAME_ONLY=null;
+  CAT_FRAME_ONLY=null;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;
   setCatPhotoRows(0,70);
   $('cat-family-enabled').checked=false;
   $('cat-family-details').classList.add('hide');
@@ -14457,6 +14457,9 @@ async function loadCatFamilyHistory(){
   CAT_FAMILY_HISTORY=next;
   if(changed&&TYPE==='CAT'){renderCatOrdTable();renderCatSpecs()}}
 function catHistView(kind,list){
+  const perM=v=>/W\/m$/i.test(v);
+  if(kind==='power'&&CAT_POWER_UNIT==='W/m')
+    return [...new Set(CAT_PER_METRE_PRESETS.concat([CAT_INPUT_HISTORY,CAT_FAMILY_HISTORY,CAT_PINNED].flatMap(h=>h.power||[]).filter(perM)))];
   const seeds=(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
   const hist=CAT_INPUT_HISTORY[kind]||[];
   const fam=CAT_FAMILY_HISTORY[kind]||[];
@@ -14465,7 +14468,7 @@ function catHistView(kind,list){
   // A family or pinned value may not be in this PC's lists: typed on another
   // PC, imported, or (Power) pushed out by the 5-custom-wattages cap.
   const have=new Set((list||[]).map(o=>catHistNormOpt(kind,o)));
-  fam.concat(pin).forEach(n=>{if(!have.has(n)){out.push(n);have.add(n)}});
+  fam.concat(pin).forEach(n=>{if(!have.has(n)&&!(kind==='power'&&perM(n))){out.push(n);have.add(n)}});
   return out}
 function catSpecHistView(key,list){
   const seeds=CAT_SPEC_HIST_SEEDS[key]||[];
@@ -14600,7 +14603,7 @@ function addCatSeriesOptions(labels){
   const have=new Set([...sel.options].map(o=>o.value)),custom=[...sel.options].find(o=>o.value==='__custom__');
   labels.filter(l=>!have.has(l.replace(/\s+/g,' ').trim())).forEach(l=>sel.insertBefore(new Option(l),custom))}
 function onCatSeriesChange(sel){
-  if(sel.value!=='__custom__'){syncCatIkSpec();schedulePreview();return}
+  if(sel.value!=='__custom__'){syncCatIkSpec();syncCatPowerUnit();schedulePreview();return}
   const wrap=$('cat-series-wrap');
   wrap.innerHTML='<input id=cat-series type=text placeholder="Type a series/category, press Enter…">';
   const inp=$('cat-series');
@@ -14612,7 +14615,7 @@ function onCatSeriesChange(sel){
     if(!v){renderCatSeriesField('');return}
     const r=await fetch('/api/cat-series-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:v})}).then(r=>r.json());
     if(r.labels)CAT_SERIES_LABELS=r.labels;
-    renderCatSeriesField(v);syncCatIkSpec();schedulePreview()};
+    renderCatSeriesField(v);syncCatIkSpec();syncCatPowerUnit();schedulePreview()};
   inp.addEventListener('keydown',e=>{
     if(e.key==='Enter'){e.preventDefault();inp.blur()}
     else if(e.key==='Escape'){done=true;renderCatSeriesField('')}});
@@ -14887,7 +14890,7 @@ function recomputeCatAutoBadges(){
   if(!desiredIp.length)CAT_BADGES.forEach(b=>{if(b.pf!==undefined&&allIpKeys.includes(b.key))desiredIp.push(b.key)});
   CAT_BADGES=CAT_BADGES.filter(b=>!allIpKeys.includes(b.key)||desiredIp.includes(b.key));
   desiredIp.forEach(k=>{if(!CAT_BADGES.some(b=>b.key===k))CAT_BADGES.push({key:k})})}
-function onCatProductTypeChange(){syncCatIkSpec();recomputeCatAutoBadges();renderCatBadges()}
+function onCatProductTypeChange(){syncCatIkSpec();syncCatPowerUnit();recomputeCatAutoBadges();renderCatBadges()}
 // Grouped by real-world meaning rather than one flat alphabetical list, so
 // the picker reads like a spec sheet's own badge legend — matched by KEY
 // (stable across the label renames done for IP/Indoor/Outdoor) rather than
@@ -15060,10 +15063,43 @@ function catTidyFor(label,v){
   const k=normSpecLabel(label);
   if(k.replace(/\.$/,'')==='modelno')return catModelJoin(catModelCode(v),catModelShape(v));
   return CAT_UNIT_KEYS.includes(k)||k.startsWith('size')?catTidyUnits(v):v}
+// Power per metre (Edy, 2026-12-25): strip lights and neon flex are sold by the
+// metre, so their Power is W/m and their Lumen lm/m. Picking such a Product
+// Type or category sets it; the W | W/m buttons on the Power row (or typing
+// "14.4W/m") change it by hand. Saved as power_unit. A datasheet without it is
+// converted by html_engine.per_metre_power, which mirrors catIsPerMetre.
+let CAT_POWER_UNIT='W';
+const CAT_PER_METRE_END=/[\s\u00a0]*(?:\/|per)[\s\u00a0]*m(?:et(?:er|re))?$/i;
+const CAT_PER_METRE_PRESETS=['4.8','7.2','9.6','12','14.4','19.2','24','5','6','8','10','15','18','20'].map(n=>n+'W/m');
+function catIsPerMetre(){
+  const s=$('cat-series'),v=s?s.value:'';
+  return $('cat-producttype').value==='Striplight'||/\b(strip|neon)/i.test(v)||CAT_SERIES_SECTIONS[v]==='Striplight'}
+function catPowerConvert(){
+  const u=CAT_POWER_UNIT,lm=u==='W/m'?'lm/m':'lm';
+  const w=v=>String(v||'').replace(/(\d)[\s\u00a0]*W(?:\/m)?(?![a-z\/])/gi,'$1'+u);
+  const l=v=>String(v||'').replace(/(\d)[\s\u00a0]*lm(?:\/m)?(?![a-z\/])/gi,'$1'+lm);
+  CAT_SPECS.forEach(s=>{if(normSpecLabel(s.label)==='power')s.values=s.values.map(w)});
+  CAT_ORD_COLS.forEach(c=>{const k=normSpecLabel(c.label);if(k==='power')c.values=c.values.map(w);else if(k==='lumen')c.values=c.values.map(l)});
+  ['powerSpec','na:power','power','powercol','lumen'].forEach(k=>{
+    const p=CAT_ORD_PARKED[k],f=k==='lumen'?l:w;
+    if(Array.isArray(p))CAT_ORD_PARKED[k]=p.map(f);else if(p&&Array.isArray(p.values))p.values=p.values.map(f)})}
+function setCatPowerUnit(u){
+  if(u===CAT_POWER_UNIT)return;
+  CAT_POWER_UNIT=u;catPowerConvert();
+  recomputeCatSpecialOrdColumns();recomputeOrderingCodeExample();catSpecsRedraw()}
+// Runs when Product Type or category is picked; a unit chosen by hand stays
+// until the datasheet really becomes, or stops being, a per metre product.
+let CAT_WAS_PER_METRE=false;
+function syncCatPowerUnit(){
+  const pm=catIsPerMetre();
+  if(pm===CAT_WAS_PER_METRE)return;
+  CAT_WAS_PER_METRE=pm;setCatPowerUnit(pm?'W/m':'W')}
+function catSpecPowerUnitHtml(){
+  return ['W','W/m'].map(u=>'<button type=button class="catna'+(u===CAT_POWER_UNIT?' on':'')+'" aria-pressed="'+(u===CAT_POWER_UNIT)+'" onclick="setCatPowerUnit(\''+u+'\')" title="'+(u==='W'?'Watts of the whole fitting':'Watts per metre: strip lights and neon flex')+'">'+u+'</button>').join(' ')}
 function appendCatSpecSuffix(v,suffix){
   v=(v||'').trim();
   if(!v)return '';
-  if(suffix==='W')return catTidyWatt(v.replace(/[\s\u00a0]*W$/i,'').trim()+'W');
+  if(suffix==='W')return catTidyWatt(v.replace(CAT_PER_METRE_END,'').replace(/[\s\u00a0]*W$/i,'').trim()+CAT_POWER_UNIT);
   const re=new RegExp('\\s*'+suffix.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$','i');
   return catTidyUnits(v.replace(re,'').trim()+suffix)}
 function stripAmbientTemp(v){const m=(v||'').match(/^±\s*(.*?)\s*°\s*C\s*$/);return m?m[1]:(v||'')}
@@ -15194,10 +15230,10 @@ function catSpecValueCellHtml(i,vi,s){
 // Ordering Table keeps the "2*9W" form. Mirrors html_engine.spec_power_totals.
 function catPowerTotalText(v){
   const s=(v||'').trim();
-  const m=s.match(/^([\d.]+)\s*[x×*]\s*([\d.]+)\s*([a-z]*)$/i);
+  const m=s.match(/^([\d.]+)\s*[x×*]\s*([\d.]+)\s*([a-z\/]*)$/i);
   if(!m)return s;
   const t=Math.round(parseFloat(m[1])*parseFloat(m[2])*100)/100;
-  return t+(m[3]||'W')}
+  return t+(m[3]||CAT_POWER_UNIT)}
 function formatCatSpecPowerValue(values){
   let vals=(values||[]).map(v=>catTidyWatt(v).trim()).filter(Boolean);
   if(!vals.length)return '';
@@ -15208,7 +15244,7 @@ function formatCatSpecPowerValue(values){
   if(vals.length<=3)return vals.join(', ');
   const nums=vals.map(v=>{const m=v.match(/[\d.]+/);return m?parseFloat(m[0]):null});
   if(nums.some(n=>n==null))return vals.join(', ');
-  const unit=(vals[0].match(/[^\d.]+$/)||[''])[0].trim()||'W';
+  const unit=(vals[0].match(/[^\d.]+$/)||[''])[0].trim()||CAT_POWER_UNIT;
   return Math.min(...nums)+'-'+Math.max(...nums)+unit}
 // Power is the one Technical Spec label that shares its preset list AND its
 // current values with the Ordering Table's Power column (see
@@ -15242,6 +15278,7 @@ function onCatSpecPowerChange(i,vi,sel){
   schedulePreview()}
 async function onCatSpecPowerCustomBlur(i,vi,el){
   if(catIsNA(el.value)){setCatSpecNA(i,true);return}
+  if(CAT_PER_METRE_END.test(el.value.trim()))setCatPowerUnit('W/m');
   const formatted=appendCatSpecSuffix(el.value,'W');
   CAT_SPECS[i].values[vi]=formatted;
   if(!formatted){CAT_SPEC_POWER_CUSTOM.delete(i+':'+vi);renderCatSpecs();syncOrderingPowerFromSpec(CAT_SPECS[i].values);schedulePreview();return}
@@ -15341,7 +15378,7 @@ function renderCatSpecValueStack(i,s){
     const pin=!sk?'':sk==='power'?catPinBtnHtml('specpower',catHistNormOpt('power',s.values[vi])):catPinBtnHtml('spec:'+sk,String(s.values[vi]||'').trim());
     return '<div class=dragrow draggable="'+(total>1)+'" ondragstart="dragRowStart(event,{i:'+i+',vi:'+vi+'})" ondragover="if(!catSpecDragging())dragRowOver(event)" ondragleave="dragRowLeave(event)" ondrop="specValueDrop(event,'+i+','+vi+')" ondragend="dragRowEnd(event)" style="display:flex;gap:3px;align-items:flex-start;margin-bottom:3px">'+handle+moves+cell+pin+rm+'</div>'}).join('');
   return '<div style="flex:1.5;min-width:0">'+lines+
-    '<button type=button class="dspill" onclick="addCatSpecValue('+i+')">+ Add Value</button> '+catSpecNABtnHtml(i,s)+
+    '<button type=button class="dspill" onclick="addCatSpecValue('+i+')">+ Add Value</button> '+(normSpecLabel(s.label)==='power'?catSpecPowerUnitHtml()+' ':'')+catSpecNABtnHtml(i,s)+
   '</div>'}
 function addCatSpecValue(i){
   CAT_SPECS[i].values.push('');
@@ -15425,7 +15462,7 @@ function renderCatSpecs(){
     '<div class="dragrow specrow" ondragover="if(catSpecDragging())dragRowOver(event)" ondragleave="if(!this.contains(event.relatedTarget))dragRowLeave(event)" ondrop="specRowDrop(event,'+i+')" style="display:flex;gap:6px;align-items:flex-start;padding:3px 0">'+
       (CAT_SPECS.length>1?'<span class="draghandle itemgrip" style="align-self:flex-start;padding-top:9px" draggable=true title="Drag to move this specification" ondragstart="specRowDragStart(event,'+i+')" ondragend="specRowDragEnd(event)">⠿</span>':'')+
       ((normSpecLabel(s.label)==='power'||isCatOrdLampColumn(s.label))?catSpecLampSwitchHtml(i,s):'')+
-      '<input style="flex:1" list=catspeclabels placeholder="Label, e.g. Power" value="'+escHtml(s.label||'')+'" oninput="CAT_SPECS['+i+'].label=this.value;recomputeCatAutoBadges();renderCatBadges();schedulePreview()" onblur="rememberCatSpecLabel(this.value);renderCatSpecs();renderCatOrdTable();schedulePreview()">'+
+      '<input style="flex:'+(normSpecLabel(s.label)==='power'?'.5;min-width:0':'1')+'" list=catspeclabels placeholder="Label, e.g. Power" value="'+escHtml(s.label||'')+'" oninput="CAT_SPECS['+i+'].label=this.value;recomputeCatAutoBadges();renderCatBadges();schedulePreview()" onblur="rememberCatSpecLabel(this.value);renderCatSpecs();renderCatOrdTable();schedulePreview()">'+
       renderCatSpecValueStack(i,s)+
       (CAT_SPECS.length>1?'<button type=button class=rm onclick="removeCatSpec('+i+')" title="Remove row">×</button>':'')+
     '</div>').join('')}
@@ -17180,7 +17217,7 @@ function catOrdCodeSegment(label,firstValue){
   const code=(firstValue||'').split('\n')[0].trim();
   const key=normSpecLabel(label);
   if(key.startsWith('modelno'))return code.toUpperCase();
-  if(key==='power')return code.replace(/\s+/g,'');
+  if(key==='power')return code.replace(/\s+/g,'').replace(/\/m$/i,'');   // "14.4W", no / inside a code
   if(key==='beamangle')return code.replace(/°/g,'').replace(/\s+/g,'');
   if(key==='inputvoltage')return voltageOrderCode(voltageFullSpecOf(firstValue||'').trim());
   // an option group's name is no code ("Reflector"); a short one is ("EM")
@@ -17275,7 +17312,7 @@ function recomputeCatSpecialOrdColumns(){
       lum.values=pow.values.map(v=>{
         const p=parseCatPowerWatts(v);
         if(p==null)return '';
-        return effs.map(eff=>Math.round(p*eff)+'lm').join('\n')})}
+        return effs.map(eff=>Math.round(p*eff)+(CAT_POWER_UNIT==='W/m'?'lm/m':'lm')).join('\n')})}
     else lum.values=['']}}
 // Size gets a short "D{n}" index (D for Dimension) instead of the raw
 // dimensions in the code — same two-line "shortcode\nfull spec" storage as
@@ -17730,7 +17767,7 @@ async function loadCatPowerOptions(){
   if(r.options)CAT_ORD_POWER_OPTIONS=r.options}
 async function rememberCatPowerOption(value){
   value=(value||'').trim();
-  if(!value)return;
+  if(!value||/\/m$/i.test(value))return;   // W/m has its own list, see catHistView
   const norm=catOrdPowerNorm(value);
   // Normalized compare (not plain .includes()) — a custom-typed "9" glues to
   // "9\xa0W" (non-breaking space) via appendCatSpecSuffix, which would
@@ -17746,6 +17783,7 @@ let CAT_ORD_POWER_CUSTOM=new Set();
 // concern — doesn't change what's actually stored in CAT_ORD_POWER_OPTIONS.
 const CAT_POWER_PINNED=['5W','10W','15W','20W'];
 function catPowerOptionsOrdered(){
+  if(CAT_POWER_UNIT==='W/m')return catHistView('power',[]);
   const pinnedNorm=CAT_POWER_PINNED.map(catOrdPowerNorm);
   const rest=CAT_ORD_POWER_OPTIONS.filter(o=>!pinnedNorm.includes(catOrdPowerNorm(o)));
   return CAT_POWER_PINNED.concat(rest)}
@@ -17800,6 +17838,7 @@ function onCatOrdPowerChange(ci,vi,sel){
 // back into dropdown mode showing what it just learned.
 function onCatOrdPowerCustomBlur(ci,vi,el){
   const key=ci+':'+vi;
+  if(CAT_PER_METRE_END.test(el.value.trim()))setCatPowerUnit('W/m');
   const formatted=appendCatSpecSuffix(el.value,'W');
   if(!formatted){CAT_ORD_POWER_CUSTOM.delete(key);CAT_ORD_COLS[ci].values[vi]='';renderCatOrdTable();syncSpecPowerFromOrdering(CAT_ORD_COLS[ci].values);onCatOrdValueBlur();return}
   const finish=()=>{
@@ -18847,6 +18886,7 @@ function collectCatData(){
     ordering_parked:CAT_ORD_PARKED,
     fit_one_page:!!($('cat-fit-one-page')&&$('cat-fit-one-page').checked),
     frame_only:CAT_FRAME_ONLY,
+    power_unit:CAT_POWER_UNIT,
     photo_rows_split:catPhotoRowsSplit(),
     photo_rows_bottom:parseInt($('cat-photo-rows-bottom').value,10)||70,
   }}
@@ -20702,6 +20742,9 @@ function populateCatForm(data){
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
     ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,dim:c.dim||undefined,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(data.ordering_manual_widths&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
+  CAT_WAS_PER_METRE=catIsPerMetre();
+  CAT_POWER_UNIT=data.power_unit||(CAT_WAS_PER_METRE?'W/m':'W');
+  if(CAT_POWER_UNIT==='W/m')catPowerConvert();
   CAT_IMG={
     // placeholder: data.X_placeholder??true — a saved draft from before this
     // checkbox existed has no such field at all (undefined), which must
@@ -28215,7 +28258,7 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 30  # 30: several values of one specification print on one line (2026-12-25); 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 31  # 31: strip lights and neon flex in W/m and lm/m (2026-12-25); 30: several values of one specification print on one line (2026-12-25); 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 

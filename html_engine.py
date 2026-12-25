@@ -2047,10 +2047,37 @@ def fix_typos(obj):
     return fix_typos_text(obj)
 
 
+_WATT_UNIT_RE = re.compile(r"(\d)[\s\u00a0]*W(?![a-z/])", re.I)
+_LUMEN_UNIT_RE = re.compile(r"(\d)[\s\u00a0]*lm(?![a-z/])", re.I)
+
+
+def per_metre_power(data):
+    """Strip lights and neon flex are sold by the metre: Power in W/m, Lumen in
+    lm/m (Edy, 2026-12-25). Only for datasheets saved before the form had the
+    unit (power_unit); after that the user's own choice counts. Mirrors
+    app.py's catIsPerMetre."""
+    if data.get("power_unit") or not (
+            data.get("product_type") == "Striplight"
+            or re.search(r"\b(strip|neon)", str(data.get("series") or data.get("project") or ""), re.I)):
+        return data
+
+    def conv(label, v):
+        k = _norm_spec_label(label)
+        if k in ("power", "wattage"):
+            return _WATT_UNIT_RE.sub(r"\1W/m", str(v or ""))
+        return _LUMEN_UNIT_RE.sub(r"\1lm/m", str(v or "")) if k == "lumen" else v
+
+    return dict(
+        data, power_unit="W/m",
+        specs=[dict(s, value=conv(s.get("label"), s.get("value"))) for s in data.get("specs") or []],
+        ordering_columns=[dict(c, values=[conv(c.get("label"), v) for v in c.get("values") or []])
+                          for c in data.get("ordering_columns") or []])
+
+
 def clean_datasheet(data):
     """A datasheet's form data as it should be saved and printed: known typos
-    fixed, no space before units."""
-    data = fix_typos(data)
+    fixed, no space before units, strip lights and neon flex in W/m."""
+    data = per_metre_power(fix_typos(data))
     if data.get("ordering_code_example"):
         data = dict(data, ordering_code_example=_code_example_caps(
             data["ordering_code_example"], data.get("ordering_columns")))
@@ -2060,7 +2087,7 @@ def clean_datasheet(data):
     return data
 
 
-_MULTI_POWER_RE = re.compile(r"^([\d.]+)\s*[x\u00d7*]\s*([\d.]+)\s*([a-z]*)$", re.I)
+_MULTI_POWER_RE = re.compile(r"^([\d.]+)\s*[x\u00d7*]\s*([\d.]+)\s*([a-z/]*)$", re.I)
 
 
 def power_total_text(v):

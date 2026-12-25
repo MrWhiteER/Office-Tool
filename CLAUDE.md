@@ -3620,3 +3620,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Outdoor (Product Type, or a category in the Outdoor group) gets an IK Rating row under IP Rating, wherever that is
   (`syncCatIkSpec`). It runs when one of the two is picked, not when a saved datasheet is opened. Leaving Outdoor takes the row
   out only while it is empty. IP and IK share `CAT_SPEC_PREFIX`.
+
+## Datasheet: W/m for strip lights and neon flex (2026-12-25, layout v31)
+
+- They are sold by the metre: Power prints as W/m and Lumen as lm/m (W/m × lm/W). Everything else keeps W.
+- Picking Product Type "Striplight / Neon Flex", or a category with strip/neon in its name, switches the whole datasheet
+  (`syncCatPowerUnit`, `catIsPerMetre`); leaving it switches back. The **W | W/m** buttons on the Power row, or typing "14.4W/m",
+  change it by hand. One unit per datasheet, `CAT_POWER_UNIT`, saved as `power_unit`. The dropdown then offers `CAT_PER_METRE_PRESETS`.
+- Values are stored with their unit, so PDF, Ordering Table and Product Builder just follow. The Ordering Code keeps "14.4W" (no "/").
+- Datasheets saved before this have no `power_unit`: `html_engine.per_metre_power` (inside `clean_datasheet`) converts them once by
+  category. The numbers are not changed, so a sheet that held the watts of a whole roll must be corrected by hand.
