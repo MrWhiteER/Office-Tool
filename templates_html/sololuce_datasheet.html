@@ -1202,7 +1202,7 @@
            first value sits lower than the first row. -->
       <div style="grid-column:{{ m.col }};grid-row:2 / span {{ n_rows + 1 }};background:#fbfaf8;font-size:9px;padding:3px 6.2px 6px;min-width:0;display:flex;flex-direction:column;justify-content:flex-start;gap:5px;{% if m.col < ordering_table.labels|length %}border-right:1px solid {{ ord_line }};{% endif %}">
         {% for opt in m.options %}
-        {% if opt.line_above %}<div style="height:1.5px;flex-shrink:0;background:linear-gradient(90deg,#fbfaf8,#cbb9aa 30%,#cbb9aa 70%,#fbfaf8);clip-path:polygon(0 50%,35% 0,65% 0,100% 50%,65% 100%,35% 100%);"></div>{% endif %}
+        {% if opt.line_above %}<div style="height:1px;flex-shrink:0;margin:0 -3.5px;background:linear-gradient(90deg,#fbfaf8,{{ ord_line }} 20%,{{ ord_line }} 80%,#fbfaf8);clip-path:polygon(0 50%,20% 0,80% 0,100% 50%,80% 100%,20% 100%);"></div>{% endif %}
         <div>
           <div style="font-weight:700;white-space:normal;word-break:normal;line-height:1.3;">{{ opt.first|safe }}</div>
           {% for line in opt.rest %}<div style="color:#5a5a5a;white-space:normal;word-break:normal;line-height:1.3;">{{ line|safe }}</div>{% endfor %}
