@@ -9972,6 +9972,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
             <button type=button class="dspill" onclick="fillCatOrdStandardInfo()" title="Fills each configured field with every one of its own remembered preset values, one per row">Fill Standard Information</button>
             <button type=button class=btn style="font-size:11px;padding:6px 10px" onclick="openCatStandardFillConfig(event)">Configure…</button>
           </div>
+          <div id=cat-strip-bar class=hide></div>
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;gap:6px">
             <label style="margin:0">Column widths</label>
             <div style="display:flex;gap:6px">
@@ -13878,7 +13879,7 @@ function resetCatForm(){
   $('cat-producttype').value='';
   renderCatSeriesField('');
   $('cat-fit-one-page').checked=false;
-  CAT_FRAME_ONLY=null;CAT_POWER_APART=false;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;
+  CAT_FRAME_ONLY=null;CAT_POWER_APART=false;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;CAT_STRIP='';CAT_WAS_STRIP=CAT_STRIP_SET_TYPE=false;syncCatStripBar();
   setCatPhotoRows(0,70);
   $('cat-family-enabled').checked=false;
   $('cat-family-details').classList.add('hide');
@@ -14623,7 +14624,7 @@ function addCatSeriesOptions(labels){
   const have=new Set([...sel.options].map(o=>o.value)),custom=[...sel.options].find(o=>o.value==='__custom__');
   labels.filter(l=>!have.has(l.replace(/\s+/g,' ').trim())).forEach(l=>sel.insertBefore(new Option(l),custom))}
 function onCatSeriesChange(sel){
-  if(sel.value!=='__custom__'){syncCatIkSpec();syncCatPowerUnit();schedulePreview();return}
+  if(sel.value!=='__custom__'){syncCatStrip();syncCatIkSpec();syncCatPowerUnit();schedulePreview();return}
   const wrap=$('cat-series-wrap');
   wrap.innerHTML='<input id=cat-series type=text placeholder="Type a series/category, press Enter…">';
   const inp=$('cat-series');
@@ -14635,7 +14636,7 @@ function onCatSeriesChange(sel){
     if(!v){renderCatSeriesField('');return}
     const r=await fetch('/api/cat-series-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:v})}).then(r=>r.json());
     if(r.labels)CAT_SERIES_LABELS=r.labels;
-    renderCatSeriesField(v);syncCatIkSpec();syncCatPowerUnit();schedulePreview()};
+    renderCatSeriesField(v);syncCatStrip();syncCatIkSpec();syncCatPowerUnit();schedulePreview()};
   inp.addEventListener('keydown',e=>{
     if(e.key==='Enter'){e.preventDefault();inp.blur()}
     else if(e.key==='Escape'){done=true;renderCatSeriesField('')}});
@@ -14910,7 +14911,7 @@ function recomputeCatAutoBadges(){
   if(!desiredIp.length)CAT_BADGES.forEach(b=>{if(b.pf!==undefined&&allIpKeys.includes(b.key))desiredIp.push(b.key)});
   CAT_BADGES=CAT_BADGES.filter(b=>!allIpKeys.includes(b.key)||desiredIp.includes(b.key));
   desiredIp.forEach(k=>{if(!CAT_BADGES.some(b=>b.key===k))CAT_BADGES.push({key:k})})}
-function onCatProductTypeChange(){syncCatIkSpec();syncCatPowerUnit();recomputeCatAutoBadges();renderCatBadges()}
+function onCatProductTypeChange(){syncCatStrip();syncCatIkSpec();syncCatPowerUnit();recomputeCatAutoBadges();renderCatBadges()}
 // Grouped by real-world meaning rather than one flat alphabetical list, so
 // the picker reads like a spec sheet's own badge legend — matched by KEY
 // (stable across the label renames done for IP/Indoor/Outdoor) rather than
@@ -15115,6 +15116,69 @@ function syncCatPowerUnit(){
   const pm=catIsPerMetre();
   if(pm===CAT_WAS_PER_METRE)return;
   CAT_WAS_PER_METRE=pm;setCatPowerUnit(pm?'W/m':'W')}
+// Strip Lights layout (Edy, 2026-12-26): one datasheet per type of strip, and
+// everything that differs between the strips is a column of its own, with the
+// lumen of every color temperature (or color) as the supplier printed it.
+// These are ordinary typed columns: nothing here is ever calculated.
+const CAT_STRIP_LUMEN={
+  white:['2700K (lm/m)','3000K (lm/m)','4000K (lm/m)','6000K (lm/m)'],
+  color:['Color','Red (lm/m)','Green (lm/m)','Blue (lm/m)','White (lm/m)','Other (lm/m)'],
+  tunable:['CCT Range','Warm (lm/m)','Cool (lm/m)','Warm + Cool (lm/m)','RGB (lm/m)']};
+const CAT_STRIP_KIND_NAME={white:'White',color:'Color / RGB',tunable:'Tunable'};
+const CAT_STRIP_SPECS=['LED Type','CRI','Beam Angle','Input Voltage','Dimming','Roll Length'];
+let CAT_STRIP='';            // '' = the standard table, else the kind of strip
+let CAT_WAS_STRIP=false;
+let CAT_STRIP_SET_TYPE=false;   // Product Type was filled in by the category, so leaving it clears it again
+function catIsStrip(){
+  const s=$('cat-series'),v=s?s.value:'';
+  return /\bstrip/i.test(v)||($('cat-producttype').value==='Striplight'&&!/neon/i.test(v))}
+function catStripCols(kind){return ['Model No.','Power','LED Type','Chips/m','Size (Ø×H)','Cut Length','CRI',...CAT_STRIP_LUMEN[kind],'Voltage','IP Rating']}
+function catColEmpty(c){return !(c.values||[]).some(v=>String(v||'').trim())}
+function catStripLabelKey(l){return isCatOrdSizeColumn(l)?'size':normSpecLabel(l)}
+// Puts the table and the specifications in the strip layout ('' = back to the
+// standard one). A column or row with something typed in it always stays; only
+// empty ones are taken out, and Lumen, which the software calculates itself.
+function setCatStrip(kind){
+  if(kind===CAT_STRIP)return;
+  const was=CAT_STRIP;CAT_STRIP=kind;
+  const want=kind?catStripCols(kind):CAT_DEFAULT_ORD_LABELS,n=catOrdVariantCount();
+  const wantKeys=want.map(catStripLabelKey);
+  const left=CAT_ORD_COLS.filter(c=>!catColEmpty(c)&&(c.label||'').trim()!=='Lumen'||wantKeys.includes(catStripLabelKey(c.label)));
+  const taken=new Set();
+  const cols=want.map((label,i)=>{
+    const c=left.find(x=>!taken.has(x)&&catStripLabelKey(x.label)===wantKeys[i]);
+    if(c){taken.add(c);return c}
+    return {key:'col'+(CAT_COL_SEQ++),label,values:Array(isCatOrdSharedColumn(label)?1:n).fill('')}});
+  CAT_ORD_COLS=cols.concat(left.filter(c=>!taken.has(c)));
+  const size=findCatOrdSizeCol();
+  if(size){
+    if(kind&&!was&&!size.dim)size.dim='W*H';
+    if(!kind&&size.dim==='W*H'&&catColEmpty(size))delete size.dim}
+  if(!kind||!was)changeCatSpecRows(()=>{
+    if(kind){
+      CAT_STRIP_SPECS.forEach(l=>{if(!CAT_SPECS.some(s=>normSpecLabel(s.label)===normSpecLabel(l)))CAT_SPECS.push({label:l,values:['']})})}
+    else CAT_SPECS=CAT_SPECS.filter(s=>!CAT_STRIP_SPECS.includes(s.label)||(s.values||[]).some(v=>String(v||'').trim()))});
+  // A strip has one drawing, so the bottom two photo zones become one wide one.
+  const noPhoto=!CAT_IMG.extra3.src&&!CAT_IMG.diagram.src;
+  if(kind&&!was&&noPhoto&&!Object.keys(CAT_PHOTO_JOINS).some(catJoinOn))toggleCatPhotoJoin('bottom');
+  else if(!kind&&was&&noPhoto&&catJoinOn('bottom'))toggleCatPhotoJoin('bottom');
+  CAT_ORD_CURRENT_VARIANT=0;
+  recomputeCatOrdSizeDNumbers();recomputeCatSpecialOrdColumns();recomputeOrderingCodeExample();
+  syncCatStripBar();catSpecsRedraw()}
+// Runs when Product Type or category is picked, never when a saved datasheet
+// is opened: what the user changed by hand stays.
+function syncCatStrip(){
+  const type=$('cat-producttype'),byName=/\bstrip/i.test($('cat-series')?$('cat-series').value:'');
+  if(byName&&!type.value){type.value='Striplight';CAT_STRIP_SET_TYPE=true}
+  else if(!byName&&CAT_STRIP_SET_TYPE){if(type.value==='Striplight')type.value='';CAT_STRIP_SET_TYPE=false}
+  const on=catIsStrip();
+  if(on===CAT_WAS_STRIP)return;
+  CAT_WAS_STRIP=on;setCatStrip(on?(CAT_STRIP||'white'):'')}
+function syncCatStripBar(){
+  const box=$('cat-strip-bar');if(!box)return;
+  box.classList.toggle('hide',!CAT_STRIP&&!catIsStrip());
+  box.innerHTML='<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:12px"><span style="font-size:11px;font-weight:600">Strip table</span>'+
+    [...Object.entries(CAT_STRIP_KIND_NAME),['','Standard table']].map(([k,t])=>'<button type=button class="catna'+(k===CAT_STRIP?' on':'')+'" aria-pressed="'+(k===CAT_STRIP)+'" onclick="setCatStrip(\''+k+'\')" title="'+(k?'Columns for '+t.toLowerCase()+' strip lights':'The same table as every other light')+'">'+t+'</button>').join('')+'</div>'}
 function catSpecPowerUnitHtml(){
   return ['W','W/m'].map(u=>'<button type=button class="catna'+(u===CAT_POWER_UNIT?' on':'')+'" aria-pressed="'+(u===CAT_POWER_UNIT)+'" onclick="setCatPowerUnit(\''+u+'\')" title="'+(u==='W'?'Watts of the whole fitting':'Watts per metre: strip lights and neon flex')+'">'+u+'</button>').join(' ')}
 function appendCatSpecSuffix(v,suffix){
@@ -17265,7 +17329,7 @@ function catOrdCodeSegment(label,firstValue){
 // headers basically") — a field outside this default set just starts
 // unchecked instead of not having the control at all, so it CAN be added
 // to the code with one click when a particular sheet actually needs that.
-const CAT_ORD_CODE_CATEGORIES=['power','cct','beamangle','inputvoltage','controls'];
+const CAT_ORD_CODE_CATEGORIES=['power','cct','beamangle','inputvoltage','controls','chips/m','voltage'];
 function isCatOrdCodeableCategory(label){
   const n=normSpecLabel(label);
   if(n.startsWith('modelno'))return true;
@@ -17287,8 +17351,16 @@ function recomputeOrderingCodeExample(){
   const code=CAT_ORD_COLS
     .filter(c=>catOrdCodeOn(c))
     .map(c=>catOrdCodeSegment(c.label,(c.values&&c.values[0])||''))
-    .filter(Boolean).join('-');
+    .filter(Boolean).concat(catStripCodeTail()).join('-');
   $('cat-ordcode').value=code}
+// A strip's color temperature is a lumen column, not a CCT value, so the code
+// takes the first one filled in ("27"), then the IP rating of the first row.
+function catStripCodeTail(){
+  if(!CAT_STRIP)return [];
+  const first=c=>String((c&&c.values&&c.values[0])||'').trim();
+  const k=CAT_ORD_COLS.find(c=>/^\d{4}K \(lm\/m\)$/.test(c.label||'')&&/\d/.test(first(c)));
+  const ip=first(CAT_ORD_COLS.find(c=>normSpecLabel(c.label)==='iprating')).match(/\d{2}H?/);
+  return [k?k.label.slice(0,2):'',ip?'IP'+ip[0]:''].filter(Boolean)}
 // "Finish Options" and "Lumen" are computed columns, not typed — matched by
 // exact column label, so renaming either column away from these names just
 // turns it back into a normal free-text column (an accepted trade-off, not
@@ -17462,6 +17534,7 @@ function recomputeCatOrdSizeDNumbers(){
   col.values=col.values.map(v=>{
     const fullSpec=sizeFullSpecOf(v);
     if(!fullSpec)return '';
+    if(CAT_STRIP)return fullSpec;   // a strip prints its size as it is, no D number
     const norm=stripCatOrdSizeMm(fullSpec);
     let idx=seen.indexOf(norm);
     if(idx<0){seen.push(norm);idx=seen.length-1}
@@ -18962,6 +19035,7 @@ function collectCatData(){
     fit_one_page:!!($('cat-fit-one-page')&&$('cat-fit-one-page').checked),
     frame_only:CAT_FRAME_ONLY,
     power_unit:CAT_POWER_UNIT,
+    ...(CAT_STRIP?{strip_table:CAT_STRIP}:{}),
     photo_rows_split:catPhotoRowsSplit(),
     photo_rows_bottom:parseInt($('cat-photo-rows-bottom').value,10)||70,
   }}
@@ -20817,6 +20891,7 @@ function populateCatForm(data){
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
     ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,dim:c.dim||undefined,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(data.ordering_manual_widths&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
+  CAT_STRIP=CAT_STRIP_LUMEN[data.strip_table]?data.strip_table:'';CAT_WAS_STRIP=catIsStrip();CAT_STRIP_SET_TYPE=false;syncCatStripBar();
   CAT_WAS_PER_METRE=catIsPerMetre();
   CAT_POWER_UNIT=data.power_unit||(CAT_WAS_PER_METRE?'W/m':'W');
   if(CAT_POWER_UNIT==='W/m')catPowerConvert();

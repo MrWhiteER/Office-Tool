@@ -3648,3 +3648,17 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   printed text; opened again it was one value, and the next change on that row copied it over the whole Power column.
 - `catSpecPowerUnpack` (run by `populateCatForm`, so also on tab switches and drafts) takes the separate wattages back from the
   table. If the text and the table differ, `CAT_POWER_APART` stops the copy from the specification to the table.
+
+## Datasheet: Strip Lights layout (2026-12-26)
+
+- Edy: one datasheet per type of strip, with the differences in the crafting table; picking Series/Category Strip Lights must
+  switch the form to this layout. `syncCatStrip` runs only when the user changes Series or Product Type, never on opening a saved one.
+- `CAT_STRIP` (saved as `strip_table`: `white` | `color` | `tunable` | empty) picks the columns (`catStripCols`); the "Strip table" buttons
+  change it or go back to the standard table. Columns and rows with something typed in are never thrown away.
+- These columns have one value per row on purpose ("Voltage", "IP Rating", not the shared "Input Voltage" / "Options"). The lumen
+  columns hold the supplier's printed values: nothing recalculates them.
+- Size is width x height (`W*H`) without a D1/D2 code. Extra specification rows: `CAT_STRIP_SPECS`. The two bottom photo zones are joined
+  for the strip drawing.
+- PDF: with `strip_table` set, the table starts under the photos and runs over the next pages with its header on each
+  (`stripTableFlow` in sololuce_datasheet.html, which also shares out the column widths for the lowest rows). Other datasheets are not
+  touched, so CAT_LAYOUT_VERSION stayed the same.

@@ -1081,7 +1081,10 @@
        the remaining space on the current page moves to the next page whole
        — together with its Ordering Code Example line above it — instead of
        splitting mid-table with the header row stranded on the prior page. -->
-  <div style="break-inside:avoid;page-break-inside:avoid;{% if fit_zoom %}zoom:{{ fit_zoom }};{% endif %}">
+  <!-- strip_table (Strip Lights layout): a table of 20-30 strips never fits
+       on one page, so it starts right under the photos and runs on over the
+       next pages, with its header row again on each (stripTableFlow below). -->
+  <div style="{% if not strip_table %}break-inside:avoid;page-break-inside:avoid;{% endif %}{% if fit_zoom %}zoom:{{ fit_zoom }};{% endif %}">
   {% if ordering_code_example %}
   <!-- margin-top 6px->3px: one of a small set of coordinated trims (see
        the two-column body's own comment above) aimed at fitting a normal-
@@ -1519,7 +1522,68 @@
     }
     var all=sum(out);
     g.style.gridTemplateColumns=out.map(function(v){return (v/all*100).toFixed(4)+'%'}).join(' ')}
-  var ordReady=Promise.all([document.fonts.load('9px Gotham'),document.fonts.load('700 11px Gotham')]).then(fitOrdTable);
+  {% if strip_table %}
+  // Strip Lights layout only. 1) Shares the width so the rows get as low as
+  // possible: takes it from columns with room to spare and gives it to the one
+  // whose wrapping makes the rows tall. 2) Turns the grid into a real table,
+  // because only a table header prints again on every page.
+  function stripTableFlow(){
+    var g=document.getElementById('ord-grid');
+    if(!g)return;
+    var heads=[].slice.call(g.querySelectorAll('.ord-head')),n=heads.length;
+    var cells=[].slice.call(g.children).filter(function(c){return !c.classList.contains('ord-head')});
+    if(!n||!cells.length||cells.length%n)return;   // shared columns: keep the grid
+    // Many columns: narrower side padding, so the values get the width.
+    heads.concat(cells).forEach(function(c){c.style.paddingLeft=c.style.paddingRight='3.6px'});
+    // "4.8W/m" stays in one piece
+    cells.forEach(function(c){if(/^\S+W\/m$/.test(c.textContent.trim()))
+      [].forEach.call(c.querySelectorAll('wbr'),function(b){
+        var p=b.parentNode,m=b.nextSibling&&b.nextSibling.data==='m';if(m)p.removeChild(b),p.normalize()})});
+    function set(a){g.style.gridTemplateColumns=a.map(function(v){return v.toFixed(3)+'px'}).join(' ')}
+    function height(a){set(a);return g.getBoundingClientRect().height}
+    function cur(){return getComputedStyle(g).gridTemplateColumns.split(' ').map(parseFloat)}
+    var w=cur(),total=w.reduce(function(x,y){return x+y},0);
+    g.style.gridTemplateColumns='repeat('+n+',min-content)';
+    var least=cur().map(function(v){return v+.5});
+    var room=total-least.reduce(function(x,y){return x+y},0);
+    if(room>0){
+      w=least.slice();
+      var h=height(w);
+      while(room>1){
+        var best=null;
+        for(var i=0;i<n;i++)[4,8,16,28,44].forEach(function(d){
+          if(d>room)return;
+          var t=w.slice();t[i]+=d;
+          var gain=(h-height(t))/d;
+          if(gain>.01&&(!best||gain>best.gain))best={gain:gain,i:i,d:d}});
+        if(!best)break;
+        w[best.i]+=best.d;room-=best.d;h=height(w);
+      }
+      w=w.map(function(v){return v+room/n});
+    }
+    var all=w.reduce(function(x,y){return x+y},0);
+    var t=document.createElement('table'),cg=t.createTHead(),col=document.createElement('colgroup'),tb=document.createElement('tbody');
+    t.id='ord-grid';
+    t.style.cssText='width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;'+(g.style.zoom?'zoom:'+g.style.zoom:'');
+    w.forEach(function(v){var c=document.createElement('col');c.style.width=(v/all*100).toFixed(4)+'%';col.appendChild(c)});
+    t.insertBefore(col,cg);
+    function cell(src,tag){
+      var c=document.createElement(tag);
+      c.style.cssText=src.style.cssText+';text-align:left;vertical-align:top;';
+      while(src.firstChild)c.appendChild(src.firstChild);
+      return c}
+    var hr=document.createElement('tr');
+    heads.forEach(function(x){hr.appendChild(cell(x,'th'))});
+    cg.appendChild(hr);
+    for(var r=0;r<cells.length;r+=n){
+      var tr=document.createElement('tr');
+      tr.style.cssText='break-inside:avoid;page-break-inside:avoid;';
+      cells.slice(r,r+n).forEach(function(x){tr.appendChild(cell(x,'td'))});
+      tb.appendChild(tr)}
+    t.appendChild(tb);
+    g.replaceWith(t)}
+  {% endif %}
+  var ordReady=Promise.all([document.fonts.load('9px Gotham'),document.fonts.load('700 11px Gotham')]).then(fitOrdTable){% if strip_table %}.then(stripTableFlow){% endif %};
   window.__panReady=ordReady.then(applyAll).then(autoSizeTopRowToPicture).then(alignRsptBottomRow)})();
 </script>
 </body>

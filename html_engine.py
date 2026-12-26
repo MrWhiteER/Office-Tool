@@ -2401,6 +2401,7 @@ def render_datasheet_pdf(data, out_path, brand=None):
                 if not context.get(top + "_label") and context.get(bottom + "_label"):
                     context[top + "_label"] = context[bottom + "_label"]
             context["photo_vcols"].append({"merged": on, "top": _cell(top), "bottom": _cell(bottom)})
+    context["strip_table"] = data.get("strip_table") or ""   # Strip Lights layout: the table runs over the pages
     context.setdefault("logo_src", _brand_logo_data_uri(brand))
     out = render_pdf("sololuce_datasheet.html", context, out_path)
     if data.get("fit_one_page"):
