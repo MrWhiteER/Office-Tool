@@ -1177,7 +1177,7 @@ google_oauth.configure(load_cfg, save_cfg)
 
 # Edy's standard Series/Category list (2026-12-24). Added to every PC's list
 # once per version, so a category removed in Manage Lists stays removed.
-CAT_STANDARD_SERIES_VERSION = 1
+CAT_STANDARD_SERIES_VERSION = 2
 CAT_STANDARD_SERIES = {
     "Indoor": [
         "Downlights", "Surface Mounted Downlights", "Spotlights",
@@ -1188,11 +1188,16 @@ CAT_STANDARD_SERIES = {
         "Accent & Effect Lights", "In-Ground Uplights", "Step Lights",
         "Underwater Lights", "Wall Lights", "Ceiling Lights", "Neon Flex",
         "Bollard Lights", "Post-Top Lights", "Area & Sports Floodlights",
+        "Window Lights",
         "Linear Wall Washers – In-Ground",
         "Linear Wall Washers – Surface Mounted", "Handrail Lights",
         "Solar Lights", "Linear Weatherproof", "High Bay Lights",
         "Street Lights"],
 }
+
+# Names added after version 1. A PC that already has the list gets only these,
+# so categories removed there since then don't come back.
+CAT_STANDARD_SERIES_ADDED = {2: ["Window Lights"]}   # Edy, 2026-12-26: not accent lights
 
 # Old category names -> the standard ones (Edy, 2026-12-24: "change current
 # category names to the new one"). Used once: by the layout v28 refresh for
@@ -1231,13 +1236,19 @@ def _rename_old_series(data):
 
 def _add_standard_series(cfg):
     sections = cfg["cat_series_sections"]
-    labels = cfg["cat_series_labels"] = [l for l in cfg["cat_series_labels"] if not _is_old_series(l)]
-    for store in (sections, cfg.get("cat_series_colors", {})):
-        for old in [l for l in store if _is_old_series(l)]:
-            del store[old]
+    had = cfg.get("cat_series_standard") or 0
+    if not had:
+        cfg["cat_series_labels"] = [l for l in cfg["cat_series_labels"] if not _is_old_series(l)]
+        for store in (sections, cfg.get("cat_series_colors", {})):
+            for old in [l for l in store if _is_old_series(l)]:
+                del store[old]
+    labels = cfg["cat_series_labels"]
+    added = {n for v, names in CAT_STANDARD_SERIES_ADDED.items() if v > had for n in names}
     known = {" ".join(l.split()).casefold(): l for l in labels}
     for section, names in CAT_STANDARD_SERIES.items():
         for name in names:
+            if had and name not in added:
+                continue
             label = known.get(name.casefold())
             if label is None:
                 label = name

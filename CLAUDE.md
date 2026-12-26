@@ -3563,9 +3563,11 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 
 ## Datasheet: standard Series/Category list (2026-12-24)
 
-- Edy's own list is built in (`CAT_STANDARD_SERIES`: 11 indoor, 17 outdoor) and added once to every PC's list, so one
-  removed in Manage Lists stays removed. Bump `CAT_STANDARD_SERIES_VERSION` after changing the list; that only adds
-  names, it does not remove or rename the old ones.
+- Edy's own list is built in (`CAT_STANDARD_SERIES`: 11 indoor, 18 outdoor) and added once to every PC's list, so one
+  removed in Manage Lists stays removed. After adding a name, bump `CAT_STANDARD_SERIES_VERSION` and put the name under
+  that version in `CAT_STANDARD_SERIES_ADDED`: PCs that have the list get only that name.
+- "Window Lights" (outdoor) was added 2026-12-26: small fixed lights that draw a line or shape on a window frame or wall
+  (FINESTRA, ABITO, PUNTO). Edy: they are not accent lights, which are the aimable projectors (ATAR, DARIN, LUISA...).
 - The dropdown shows them under Indoor / Outdoor / Striplight / Other, from `cat_series_sections`. Older categories
   without a tag are under Other.
 - Names are Edy's final choice: no "Outdoor" in an outdoor name (the section already says it), Strip Lights are
