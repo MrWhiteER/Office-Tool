@@ -14857,12 +14857,17 @@ async function loadCatSeriesLabels(){
   const r=await fetch('/api/cat-series').then(r=>r.json());
   if(r.labels)CAT_SERIES_LABELS=r.labels;
   CAT_SERIES_SECTIONS=r.sections||{};}
+// With a Product Type chosen, only its categories are offered (Edy, 2026-12-26).
+// One without an Indoor / Outdoor tag is always offered, or it could not be found.
+function catSeriesFits(l){
+  const t=$('cat-producttype').value,g=CAT_SERIES_SECTIONS[l];
+  return !t||g===t||(g!=='Indoor'&&g!=='Outdoor')}
 function renderCatSeriesField(value){
   const v=value||'';
   const wrap=$('cat-series-wrap');if(!wrap)return;
   const opts='<option value="">— Select —</option>'+
     ['Indoor','Outdoor','Striplight','Other'].map(g=>{
-      const ls=CAT_SERIES_LABELS.filter(l=>(CAT_SERIES_SECTIONS[l]||'Other')===g);
+      const ls=CAT_SERIES_LABELS.filter(l=>(CAT_SERIES_SECTIONS[l]||'Other')===g&&(l===v||catSeriesFits(l)));
       return ls.length?'<optgroup label="'+g+'">'+ls.map(l=>'<option'+(l===v?' selected':'')+'>'+escHtml(l)+'</option>').join('')+'</optgroup>':''}).join('')+
     (v&&!CAT_SERIES_LABELS.includes(v)?'<option selected>'+escHtml(v)+'</option>':'')+
     '<option value="__custom__">Custom…</option>';
@@ -14873,9 +14878,9 @@ function addCatSeriesOptions(labels){
   CAT_SERIES_LABELS=labels;
   const sel=$('cat-series');if(!sel||sel.tagName!=='SELECT')return;
   const have=new Set([...sel.options].map(o=>o.value)),custom=[...sel.options].find(o=>o.value==='__custom__');
-  labels.filter(l=>!have.has(l.replace(/\s+/g,' ').trim())).forEach(l=>sel.insertBefore(new Option(l),custom))}
+  labels.filter(l=>catSeriesFits(l)&&!have.has(l.replace(/\s+/g,' ').trim())).forEach(l=>sel.insertBefore(new Option(l),custom))}
 function onCatSeriesChange(sel){
-  if(sel.value!=='__custom__'){onCatKindChange();schedulePreview();return}
+  if(sel.value!=='__custom__'){catTypeFromSeries();onCatKindChange();schedulePreview();return}
   const wrap=$('cat-series-wrap');
   wrap.innerHTML='<input id=cat-series type=text placeholder="Type a series/category, press Enter…">';
   const inp=$('cat-series');
@@ -14883,11 +14888,17 @@ function onCatSeriesChange(sel){
   let done=false;
   const commit=async()=>{
     if(done)return; done=true;
-    const v=inp.value.trim();
+    let v=inp.value.trim();
     if(!v){renderCatSeriesField('');return}
+    v=CAT_SERIES_LABELS.find(l=>l.toLowerCase()===v.toLowerCase())||v;
     const r=await fetch('/api/cat-series-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:v})}).then(r=>r.json());
     if(r.labels)CAT_SERIES_LABELS=r.labels;
-    renderCatSeriesField(v);onCatKindChange();schedulePreview()};
+    // A new category belongs to the Product Type it was typed under.
+    const type=$('cat-producttype').value;
+    if(type&&!CAT_SERIES_SECTIONS[v]){
+      const t=await fetch('/api/cat-series-section',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:v,section:type})}).then(r=>r.json());
+      if(t.sections)CAT_SERIES_SECTIONS=t.sections}
+    renderCatSeriesField(v);catTypeFromSeries();onCatKindChange();schedulePreview()};
   inp.addEventListener('keydown',e=>{
     if(e.key==='Enter'){e.preventDefault();inp.blur()}
     else if(e.key==='Escape'){done=true;renderCatSeriesField('')}});
@@ -15170,7 +15181,13 @@ function onCatKindChange(){syncCatStrip();syncCatIkSpec();syncCatPowerUnit();rec
 // neon flex are known by their category, see catIsPerMetre.
 function setCatProductType(v){
   $('cat-producttype').value=v=(v==='Indoor'||v==='Outdoor')?v:'';
-  document.querySelectorAll('#cat-producttype-seg button').forEach(b=>{const on=b.dataset.t===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)})}
+  document.querySelectorAll('#cat-producttype-seg button').forEach(b=>{const on=b.dataset.t===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)});
+  // The category list follows. The chosen category stays, also one of the other type.
+  const s=$('cat-series');if(s&&s.tagName==='SELECT')renderCatSeriesField(s.value)}
+// Picking an indoor or outdoor category sets the Product Type.
+function catTypeFromSeries(){
+  const g=CAT_SERIES_SECTIONS[$('cat-series').value];
+  if(g==='Indoor'||g==='Outdoor')setCatProductType(g)}
 function pickCatProductType(v){setCatProductType($('cat-producttype').value===v?'':v);onCatKindChange();schedulePreview()}
 // Mains voltage anywhere in the specifications or the table.
 function catIsMains(){

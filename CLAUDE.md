@@ -3720,3 +3720,11 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   (`html_engine.group_same_items`). The form and the saved data keep the lines as typed, so a DO or invoice made from it does too.
 - The drop-down offers this quotation's locations, then the project's, then other projects'. It is read from the saved quotations
   (`locations` in `/api/index`), no list of its own. Quotations without the tick print as before.
+
+## Datasheet: Series/Category follows Product Type, and back (2026-12-26)
+
+- Edy: with Indoor lit the category list offers only indoor categories, with Outdoor only outdoor ones (`catSeriesFits`). Picking a
+  category sets Product Type to its group (`catTypeFromSeries`). Neither lit = all categories.
+- Categories without an Indoor / Outdoor tag are always offered. A new one typed in gets the tag of the lit button.
+- Changing Product Type by hand never clears the chosen category (Strip Lights or Downlights can be sold for outdoor). Opening a saved
+  datasheet changes neither.
