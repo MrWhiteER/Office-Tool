@@ -1177,7 +1177,7 @@ google_oauth.configure(load_cfg, save_cfg)
 
 # Edy's standard Series/Category list (2026-12-24). Added to every PC's list
 # once per version, so a category removed in Manage Lists stays removed.
-CAT_STANDARD_SERIES_VERSION = 2
+CAT_STANDARD_SERIES_VERSION = 3   # 3: "Accent & Effect Lights" renamed (see ACCENT_OLD)
 CAT_STANDARD_SERIES = {
     "Indoor": [
         "Downlights", "Surface Mounted Downlights", "Spotlights",
@@ -1185,7 +1185,7 @@ CAT_STANDARD_SERIES = {
         "Pendant Lights", "Strip Lights", "Track Lights",
         "Bedside Reading Lights", "Mirror Lights"],
     "Outdoor": [
-        "Accent & Effect Lights", "In-Ground Uplights", "Step Lights",
+        "Accent Lights", "In-Ground Uplights", "Step Lights",
         "Underwater Lights", "Wall Lights", "Ceiling Lights", "Neon Flex",
         "Bollard Lights", "Post-Top Lights", "Area & Sports Floodlights",
         "Window Lights",
@@ -1216,23 +1216,49 @@ CAT_SERIES_RENAMES = {
     "linear wallwasher series": "Linear Wall Washers – Surface Mounted",
 }
 
-def _is_old_series(label):
-    return " ".join(str(label or "").split()).casefold() in CAT_SERIES_RENAMES
+# Renamed again (Edy, 2026-12-26: "only Accent Lights"). Unlike the names
+# above, nobody uses the old one on purpose, so it is replaced wherever found
+# (catSeriesNow in the page does the same for a datasheet or draft opened there).
+ACCENT_OLD, ACCENT_NEW = "accent & effect lights", "Accent Lights"
+# These were put under the old name before "Window Lights" existed.
+WINDOW_LIGHT_NAMES = ("ABITO", "FINESTRA", "PUNTO")
 
-def _rename_old_series(data):
-    """A datasheet's form data with its old category name replaced."""
+def _is_old_series(label):
+    old = " ".join(str(label or "").split()).casefold()
+    return old == ACCENT_OLD or old in CAT_SERIES_RENAMES
+
+def _rename_old_series(data, first_names=True):
+    """A datasheet's form data with its old category name replaced.
+    first_names=False leaves the CAT_SERIES_RENAMES names alone."""
     old = " ".join(str(data.get("series") or data.get("project") or "").split()).casefold()
-    new = CAT_SERIES_RENAMES.get(old)
+    new = ACCENT_NEW if old == ACCENT_OLD else CAT_SERIES_RENAMES.get(old) if first_names else None
     if not new:
         return data
+    if old == ACCENT_OLD and str(data.get("product_name") or "").strip().upper().startswith(WINDOW_LIGHT_NAMES):
+        new = "Window Lights"
     if old == "linear wallwasher series":
         mounting = " ".join(str(x.get("value") or "") for x in data.get("specs") or []
                             if _norm_label_key(x.get("label")) == "mountingtype").casefold()
         if "ground" in mounting:
             new = "Linear Wall Washers – In-Ground"
         elif "recess" in mounting:   # CATENA: linked accent lights set into a wall or ceiling
-            new = "Accent & Effect Lights"
+            new = ACCENT_NEW
     return dict(data, series=new, project=new)
+
+def _rename_accent_label(cfg):
+    """The list entry keeps its place, color, group and index order."""
+    labels = cfg["cat_series_labels"]
+    old = next((l for l in labels if " ".join(l.split()).casefold() == ACCENT_OLD), None)
+    if old is None:
+        return
+    if ACCENT_NEW in labels:
+        labels.remove(old)
+    else:
+        labels[labels.index(old)] = ACCENT_NEW
+    for store in (cfg["cat_series_sections"], cfg.get("cat_series_colors", {}), cfg.get("catalog_index_order", {})):
+        if old in store:
+            value = store.pop(old)
+            store.setdefault(ACCENT_NEW, value)
 
 def _add_standard_series(cfg):
     sections = cfg["cat_series_sections"]
@@ -1242,6 +1268,8 @@ def _add_standard_series(cfg):
         for store in (sections, cfg.get("cat_series_colors", {})):
             for old in [l for l in store if _is_old_series(l)]:
                 del store[old]
+    else:
+        _rename_accent_label(cfg)
     labels = cfg["cat_series_labels"]
     added = {n for v, names in CAT_STANDARD_SERIES_ADDED.items() if v > had for n in names}
     known = {" ".join(l.split()).casefold(): l for l in labels}
@@ -14873,8 +14901,12 @@ async function loadCatSeriesLabels(){
 function catSeriesFits(l){
   const t=$('cat-producttype').value,g=CAT_SERIES_SECTIONS[l];
   return !t||g===t||(g!=='Indoor'&&g!=='Outdoor')}
+// Category renamed 2026-12-26; drafts and datasheets opened here follow (ACCENT_OLD in Python)
+function catSeriesNow(v,product){
+  if(!/^\s*accent\s+&\s+effect\s+lights\s*$/i.test(v||''))return v||'';
+  return /^\s*(ABITO|FINESTRA|PUNTO)/i.test(product||'')?'Window Lights':'Accent Lights'}
 function renderCatSeriesField(value){
-  const v=value||'';
+  const v=catSeriesNow(value);
   const wrap=$('cat-series-wrap');if(!wrap)return;
   const opts='<option value="">— Select —</option>'+
     ['Indoor','Outdoor','Striplight','Other'].map(g=>{
@@ -21176,7 +21208,7 @@ function populateCatForm(data){
   // .toUpperCase() here too, so a draft/document saved before this rule
   // existed shows correctly-cased on reopen, not just on the next save.
   $('cat-productname').value=(data.product_name||data.company||'').toUpperCase();
-  renderCatSeriesField(data.series||data.project||'');
+  renderCatSeriesField(catSeriesNow(data.series||data.project,data.product_name));
   $('cat-family-enabled').checked=!!(data.family||'').trim();
   $('cat-family-details').classList.toggle('hide',!$('cat-family-enabled').checked);
   renderCatFamilyField(data.family||'');
@@ -28846,13 +28878,13 @@ if not os.environ.get("OFFICE_TOOL_NO_BACKGROUND"):
 # other PC then just downloads the new PDFs through the normal 30s sync.
 # The originals are copied to DATA_BASE/_datasheet_backups/<time>/ on that
 # PC first (outside cloud_documents, so the backup itself never syncs).
-CAT_LAYOUT_VERSION = 32  # 32: special colors under the temperatures in the CCT column, no K (2026-12-25); 31: strip lights and neon flex in W/m and lm/m (2026-12-25); 30: several values of one specification print on one line (2026-12-25); 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
+CAT_LAYOUT_VERSION = 33  # 33: category "Accent & Effect Lights" is now "Accent Lights", only those datasheets are redone (2026-12-26); 32: special colors under the temperatures in the CCT column, no K (2026-12-25); 31: strip lights and neon flex in W/m and lm/m (2026-12-25); 30: several values of one specification print on one line (2026-12-25); 29: Model No. always in capitals (2026-12-24); 28: old Series/Category names changed to the standard ones (2026-12-24); 27: badges keep their own shape (DIP Switch), max 10 in a line (2026-12-23); 26: ambient temperature range prints as -20°C ~ +50°C (2026-12-23); 25: every Ordering Table line in one colour, no missing line beside the shared columns (2026-12-23); 24: standard column widths in the Ordering Table (2026-12-23); 23: shared cells (CCT, Beam Angle...) start level with the first row (2026-12-23); 22: orange FRAME tab on frame-only lights (2026-12-23); 21: no space before units; 2: Finish Options/Options grouped like CCT; 3: no fully blank rows; 4: finish labels max 2 lines; 5: Size header follows L×W×H vs Ø×H; 6: rows not stretched by shared cells; 7: last row closed with a bottom line; 8: Controls is a shared merged cell; 9: area under last row takes the next row colour (2026-11-19); 10: optional Bigger bottom photos row split (2026-11-20); 11: SAME tag with an auto arrow on a Power/Size equal to its neighbour (2026-12-04); 12: short Input Voltage code, 220-240V -> 24 (2026-12-04); 13: photo zones join with arrows, incl. tall Top+Bottom joins (2026-12-04); 14: blank Size/Cut Out = same as above, printed faded grey, SAME tag removed (2026-12-08); 15: Input Voltage shared merged cell, Venera header font, multi-source Power totals in specs (2026-12-14); 16: no space before W in wattages, "2*9 W" -> "2*9W" (2026-12-14); 17: misspelled "Acsessories" corrected to "Accessories" in text and saved data (2026-12-19); 18: "Luminare Efficacy" label corrected to "Luminaire Efficacy" (2026-12-19); 19: Lamp spec (GU10/MR16 frames) turns Power into a merged Lamp column and drops Lumen; surface mounted drops Cut Out (2026-12-21); 20: Power/Luminaire Efficacy marked N/A takes the Power/Lumen columns out, N/A rows print faded (2026-12-22)
 CAT_LAYOUT_MARKER_KEY = "system/cat_layout_version.json"
 CAT_LAYOUT_CLAIM_SECS = 45 * 60
 
 CAT_UPLOAD_THREADS = 4
 
-def rerender_all_datasheets(backup=True, rename_series=False):
+def rerender_all_datasheets(backup=True, rename_series=False, only_renamed=False):
     """Every PDF is updated on this PC first; the uploads run beside that,
     several at once, so a slow connection doesn't hold up the PDFs (Edy,
     2026-12-22: one at a time took ~27s each, ~4s of it the PDF). Returns
@@ -28873,7 +28905,10 @@ def rerender_all_datasheets(backup=True, rename_series=False):
             data = engine.read_sidecar(pdf_path)
             if not data:
                 continue  # no saved payload to rebuild from — left untouched
-            fixed = html_engine.clean_datasheet(_rename_old_series(data) if rename_series else data)
+            renamed = _rename_old_series(data, first_names=rename_series)
+            if only_renamed and renamed is data:
+                continue
+            fixed = html_engine.clean_datasheet(renamed)
             if fixed != data:   # e.g. "Optional Acsessories": fix the saved form data too, so Edit shows it right
                 if backup:
                     os.makedirs(backup_dir, exist_ok=True)
@@ -28918,7 +28953,7 @@ def clean_saved_datasheet_drafts(quiet_minutes=10):
                 skipped = True
                 continue
             data = d.get("data") or {}
-            data = html_engine.clean_datasheet(_rename_old_series(data) if rename else data)
+            data = html_engine.clean_datasheet(_rename_old_series(data, first_names=rename))
             if data != d.get("data"):
                 drafts_store.write("SOLOLUCE", dict(d, data=data))
                 fixed.append(d.get("company") or d["id"])
@@ -28956,7 +28991,10 @@ def maybe_migrate_datasheet_layout():
         _write_cat_layout_marker(dict(marker, claim={"target": CAT_LAYOUT_VERSION, "pc": me, "at": time.time()}))
     except Exception:
         return  # can't claim it, so don't do it
-    res = rerender_all_datasheets(rename_series=int(marker.get("version") or 1) < 28)
+    done_version = int(marker.get("version") or 1)
+    # 33 changed only a category name: nothing else needs redoing after 32
+    res = rerender_all_datasheets(rename_series=done_version < 28,
+                                  only_renamed=done_version == 32 and CAT_LAYOUT_VERSION == 33)
     try:
         _write_cat_layout_marker({"version": CAT_LAYOUT_VERSION, "pc": me, "done_at": time.time(),
                                   "count": len(res["done"]), "failed": res["failed"][:50]})

@@ -3568,6 +3568,8 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   that version in `CAT_STANDARD_SERIES_ADDED`: PCs that have the list get only that name.
 - "Window Lights" (outdoor) was added 2026-12-26: small fixed lights that draw a line or shape on a window frame or wall
   (FINESTRA, ABITO, PUNTO). Edy: they are not accent lights, which are the aimable projectors (ATAR, DARIN, LUISA...).
+- "Accent & Effect Lights" became "Accent Lights" on 2026-12-26 (Edy; `ACCENT_OLD`, layout v33). It is replaced wherever it is
+  found: the list, drafts at each start, forms when opened (ABITO, FINESTRA and PUNTO go to Window Lights instead). A PC coming from layout v32 redoes only the datasheets that had it.
 - The dropdown shows them under Indoor / Outdoor / Striplight / Other, from `cat_series_sections`. Older categories
   without a tag are under Other.
 - Names are Edy's final choice: no "Outdoor" in an outdoor name (the section already says it), Strip Lights are
@@ -3575,7 +3577,7 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Existing datasheets were renamed once with v1.1.139 (`CAT_SERIES_RENAMES`, `_rename_old_series`, layout v28): Spotlight and
   Projector → Spotlights, Recessed Linear Downlight → Recessed Linear Lights, Linear → Suspended Linear Lights, Flood Light
   Series → Area & Sports Floodlights, FLEXIBLE LED SERIES → Linear Wall Washers – Surface Mounted. Linear Wallwasher Series
-  follows the Mounting Type (ground, surface; recessed = Accent & Effect Lights). Drafts are renamed once per PC. Form data and
+  follows the Mounting Type (ground, surface; recessed = Accent Lights). Drafts are renamed once per PC. Form data and
   PDFs are first copied to `_datasheet_backups`. File names keep the old category until the next Generate, so All Docs shows
   the saved category, not the one in the file name.
 
