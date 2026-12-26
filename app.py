@@ -803,7 +803,7 @@ def load_cfg():
     # with it.
     c.setdefault("catalog_section_order", ["Outdoor", "Indoor", "Striplight"])
     # Display label + optional color per section — the underlying values
-    # (Outdoor/Indoor/Striplight) stay fixed (Product Type dropdown, Class
+    # (Outdoor/Indoor/Striplight) stay fixed (Product Type buttons, Class
     # 1/2/3 badge auto-assignment, and grouping all key off them literally),
     # but what actually PRINTS in the book is fully renamable. "Strip Light
     # & Neon Flex" replaces the old "Striplight / Neon Flex" wording per
@@ -9852,13 +9852,12 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
                Number) per explicit request — annotated screenshot pointed
                out the wasted blank grid cell here. -->
           <div class=f><label>Product Type</label>
-            <select id=cat-producttype onchange="onCatProductTypeChange();schedulePreview()">
-              <option value="">— Select —</option>
-              <option value="Outdoor">Outdoor</option>
-              <option value="Indoor">Indoor</option>
-              <option value="Striplight">Striplight / Neon Flex</option>
-            </select>
-            <p class="muted hide cat-basics-info" style="font-size:10px;margin:4px 0 0">Drives the Class 1/2/3 badge automatically — Outdoor→Class 1, Indoor→Class 2, Striplight/Neon Flex→Class 3.</p>
+            <input type=hidden id=cat-producttype value="">
+            <div class=seg id=cat-producttype-seg>
+              <button type=button data-t=Indoor aria-pressed=false onclick="pickCatProductType('Indoor')">Indoor</button>
+              <button type=button data-t=Outdoor aria-pressed=false onclick="pickCatProductType('Outdoor')">Outdoor</button>
+            </div>
+            <p class="muted hide cat-basics-info" style="font-size:10px;margin:4px 0 0">Drives the Class 1/2/3 badge automatically — Outdoor→Class 1, Indoor→Class 2. A Strip Lights or Neon Flex category→Class 3. Click the lit button again to choose neither.</p>
           </div>
         </div>
         <div class=f>
@@ -14040,10 +14039,10 @@ function resetCatForm(){
   ['cat-productname','cat-description','cat-ordcode'].forEach(id=>{$(id).value=''});
   CAT_DESC_STYLE={...CAT_DESC_STYLE_DEFAULT};applyCatDescStyle();
   loadCatNextPage();
-  $('cat-producttype').value='';
+  setCatProductType('');
   renderCatSeriesField('');
   $('cat-fit-one-page').checked=false;
-  CAT_FRAME_ONLY=null;CAT_POWER_APART=false;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;CAT_STRIP='';CAT_WAS_STRIP=CAT_STRIP_SET_TYPE=false;syncCatStripBar();
+  CAT_FRAME_ONLY=null;CAT_POWER_APART=false;CAT_POWER_UNIT='W';CAT_WAS_PER_METRE=false;CAT_STRIP='';CAT_WAS_STRIP=false;syncCatStripBar();
   setCatPhotoRows(0,70);
   $('cat-family-enabled').checked=false;
   $('cat-family-details').classList.add('hide');
@@ -14826,7 +14825,7 @@ function addCatSeriesOptions(labels){
   const have=new Set([...sel.options].map(o=>o.value)),custom=[...sel.options].find(o=>o.value==='__custom__');
   labels.filter(l=>!have.has(l.replace(/\s+/g,' ').trim())).forEach(l=>sel.insertBefore(new Option(l),custom))}
 function onCatSeriesChange(sel){
-  if(sel.value!=='__custom__'){syncCatStrip();syncCatIkSpec();syncCatPowerUnit();schedulePreview();return}
+  if(sel.value!=='__custom__'){onCatKindChange();schedulePreview();return}
   const wrap=$('cat-series-wrap');
   wrap.innerHTML='<input id=cat-series type=text placeholder="Type a series/category, press Enter…">';
   const inp=$('cat-series');
@@ -14838,7 +14837,7 @@ function onCatSeriesChange(sel){
     if(!v){renderCatSeriesField('');return}
     const r=await fetch('/api/cat-series-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:v})}).then(r=>r.json());
     if(r.labels)CAT_SERIES_LABELS=r.labels;
-    renderCatSeriesField(v);syncCatStrip();syncCatIkSpec();syncCatPowerUnit();schedulePreview()};
+    renderCatSeriesField(v);onCatKindChange();schedulePreview()};
   inp.addEventListener('keydown',e=>{
     if(e.key==='Enter'){e.preventDefault();inp.blur()}
     else if(e.key==='Escape'){done=true;renderCatSeriesField('')}});
@@ -15085,11 +15084,13 @@ const CAT_ALL_CLASS_IO_KEYS=['class-1-fixture','class-2-fixture','class-3-fixtur
 function recomputeCatAutoBadges(){
   const type=$('cat-producttype')?$('cat-producttype').value:'';
   const AUTO_CLASS_IO={Outdoor:{cls:'class-1-fixture',io:'designed-for-use-outside-buildings-only'},
-    Indoor:{cls:'class-2-fixture',io:'designed-for-use-inside-buildings-only'},
-    Striplight:{cls:'class-3-fixture',io:null}};
+    Indoor:{cls:'class-2-fixture',io:'designed-for-use-inside-buildings-only'}};
   const pick=AUTO_CLASS_IO[type];
-  let desiredClassIO=[];
-  if(pick){desiredClassIO.push(pick.cls);if(pick.io)desiredClassIO.push(pick.io)}
+  let desiredClassIO=pick?[pick.cls,pick.io]:[];
+  // Strip lights and neon flex are Class 3 (low voltage). It isn't added to one
+  // that runs on mains, but one that is already there is never taken away.
+  if(catIsPerMetre()&&(!catIsMains()||CAT_BADGES.some(b=>b.key==='class-3-fixture')))
+    desiredClassIO=['class-3-fixture'].concat(pick?[pick.io]:[]);
   // A badge profile's own Class / Indoor / Outdoor badges count until the
   // Product Type is changed (pf = the type when the profile was clicked).
   const fromProfile=CAT_BADGES.filter(b=>b.pf===type&&CAT_ALL_CLASS_IO_KEYS.includes(b.key)).map(b=>b.key);
@@ -15113,7 +15114,18 @@ function recomputeCatAutoBadges(){
   if(!desiredIp.length)CAT_BADGES.forEach(b=>{if(b.pf!==undefined&&allIpKeys.includes(b.key))desiredIp.push(b.key)});
   CAT_BADGES=CAT_BADGES.filter(b=>!allIpKeys.includes(b.key)||desiredIp.includes(b.key));
   desiredIp.forEach(k=>{if(!CAT_BADGES.some(b=>b.key===k))CAT_BADGES.push({key:k})})}
-function onCatProductTypeChange(){syncCatStrip();syncCatIkSpec();syncCatPowerUnit();recomputeCatAutoBadges();renderCatBadges()}
+// Runs when Product Type or category is picked.
+function onCatKindChange(){syncCatStrip();syncCatIkSpec();syncCatPowerUnit();recomputeCatAutoBadges();renderCatBadges()}
+// Product Type is Indoor, Outdoor or neither (Edy, 2026-12-26). Strip lights and
+// neon flex are known by their category, see catIsPerMetre.
+function setCatProductType(v){
+  $('cat-producttype').value=v=(v==='Indoor'||v==='Outdoor')?v:'';
+  document.querySelectorAll('#cat-producttype-seg button').forEach(b=>{const on=b.dataset.t===v;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)})}
+function pickCatProductType(v){setCatProductType($('cat-producttype').value===v?'':v);onCatKindChange();schedulePreview()}
+// Mains voltage anywhere in the specifications or the table.
+function catIsMains(){
+  const hit=x=>/voltage$/.test(normSpecLabel(x.label))&&(x.values||[]).some(v=>/\d{3}\s*V/i.test(v||''));
+  return CAT_SPECS.some(hit)||CAT_ORD_COLS.some(hit)}
 // Grouped by real-world meaning rather than one flat alphabetical list, so
 // the picker reads like a spec sheet's own badge legend — matched by KEY
 // (stable across the label renames done for IP/Indoor/Outdoor) rather than
@@ -15288,8 +15300,8 @@ function catTidyFor(label,v){
   if(k==='cct')return cctTidy(v);
   return CAT_UNIT_KEYS.includes(k)||k.startsWith('size')?catTidyUnits(v):v}
 // Power per metre (Edy, 2026-12-25): strip lights and neon flex are sold by the
-// metre, so their Power is W/m and their Lumen lm/m. Picking such a Product
-// Type or category sets it; the W | W/m buttons on the Power row (or typing
+// metre, so their Power is W/m and their Lumen lm/m. Picking such a
+// category sets it; the W | W/m buttons on the Power row (or typing
 // "14.4W/m") change it by hand. Saved as power_unit. A datasheet without it is
 // converted by html_engine.per_metre_power, which mirrors catIsPerMetre.
 let CAT_POWER_UNIT='W';
@@ -15297,7 +15309,7 @@ const CAT_PER_METRE_END=/[\s\u00a0]*(?:\/|per)[\s\u00a0]*m(?:et(?:er|re))?$/i;
 const CAT_PER_METRE_PRESETS=['4.8','7.2','9.6','12','14.4','19.2','24','5','6','8','10','15','18','20'].map(n=>n+'W/m');
 function catIsPerMetre(){
   const s=$('cat-series'),v=s?s.value:'';
-  return $('cat-producttype').value==='Striplight'||/\b(strip|neon)/i.test(v)||CAT_SERIES_SECTIONS[v]==='Striplight'}
+  return /\b(strip|neon)/i.test(v)||CAT_SERIES_SECTIONS[v]==='Striplight'}
 function catPowerConvert(){
   const u=CAT_POWER_UNIT,lm=u==='W/m'?'lm/m':'lm';
   const w=v=>String(v||'').replace(/(\d)[\s\u00a0]*W(?:\/m)?(?![a-z\/])/gi,'$1'+u);
@@ -15330,10 +15342,9 @@ const CAT_STRIP_KIND_NAME={white:'White',color:'Color / RGB',tunable:'Tunable'};
 const CAT_STRIP_SPECS=['LED Type','CRI','Beam Angle','Input Voltage','Dimming','Roll Length'];
 let CAT_STRIP='';            // '' = the standard table, else the kind of strip
 let CAT_WAS_STRIP=false;
-let CAT_STRIP_SET_TYPE=false;   // Product Type was filled in by the category, so leaving it clears it again
 function catIsStrip(){
   const s=$('cat-series'),v=s?s.value:'';
-  return /\bstrip/i.test(v)||($('cat-producttype').value==='Striplight'&&!/neon/i.test(v))}
+  return /\bstrip/i.test(v)||(CAT_SERIES_SECTIONS[v]==='Striplight'&&!/neon/i.test(v))}
 function catStripCols(kind){return ['Model No.','Power','LED Type','Chips/m','Size (Ø×H)','Cut Length','CRI',...CAT_STRIP_LUMEN[kind],'Voltage','IP Rating']}
 function catColEmpty(c){return !(c.values||[]).some(v=>String(v||'').trim())}
 function catStripLabelKey(l){return isCatOrdSizeColumn(l)?'size':normSpecLabel(l)}
@@ -15370,9 +15381,6 @@ function setCatStrip(kind){
 // Runs when Product Type or category is picked, never when a saved datasheet
 // is opened: what the user changed by hand stays.
 function syncCatStrip(){
-  const type=$('cat-producttype'),byName=/\bstrip/i.test($('cat-series')?$('cat-series').value:'');
-  if(byName&&!type.value){type.value='Striplight';CAT_STRIP_SET_TYPE=true}
-  else if(!byName&&CAT_STRIP_SET_TYPE){if(type.value==='Striplight')type.value='';CAT_STRIP_SET_TYPE=false}
   const on=catIsStrip();
   if(on===CAT_WAS_STRIP)return;
   CAT_WAS_STRIP=on;setCatStrip(on?(CAT_STRIP||'white'):'')}
@@ -21093,7 +21101,7 @@ function populateCatForm(data){
   $('cat-family-enabled').checked=!!(data.family||'').trim();
   $('cat-family-details').classList.toggle('hide',!$('cat-family-enabled').checked);
   renderCatFamilyField(data.family||'');
-  $('cat-producttype').value=data.product_type||'';
+  setCatProductType(data.product_type);
   if(data.page_number)$('cat-pagenum').value=data.page_number;else loadCatNextPage();
   $('cat-fit-one-page').checked=!!data.fit_one_page;
   CAT_FRAME_ONLY=typeof data.frame_only==='boolean'?data.frame_only:null;
@@ -21104,6 +21112,9 @@ function populateCatForm(data){
   $('cat-note').value=data.note||CAT_DEFAULT_NOTE;
   $('cat-ordcode').value=data.ordering_code_example||'';
   CAT_BADGES=(data.badges&&data.badges.length)?data.badges:CAT_STANDARD_BADGE_KEYS.map(key=>({key}));
+  // Saved when Product Type still had Striplight / Neon Flex: its Class 3 badge
+  // stays, also when the category doesn't say strip or neon.
+  if(data.product_type==='Striplight')CAT_BADGES=CAT_BADGES.map(b=>b.pf==='Striplight'||b.key==='class-3-fixture'?{...b,pf:''}:b);
   CAT_BADGE_PROFILE=data.badge_profile||'';CAT_BP_NAMING=null;
   CAT_SPECS=(data.specs&&data.specs.length)
     ?data.specs.map(s=>({label:s.label,values:catSpecUnpack(s.value).map(v=>catTidyFor(s.label,v))}))
@@ -21123,9 +21134,9 @@ function populateCatForm(data){
   CAT_ORD_COLS=(data.ordering_columns&&data.ordering_columns.length)
     ?data.ordering_columns.map(c=>({key:'col'+(CAT_COL_SEQ++),label:c.label,dim:c.dim||undefined,values:(c.values&&c.values.length)?c.values.map(v=>catTidyFor(c.label,v)):[''],width:(data.ordering_manual_widths&&c.width>0)?c.width:null}))
     :CAT_DEFAULT_ORD_LABELS.map(label=>({key:'col'+(CAT_COL_SEQ++),label,values:['']}));
-  CAT_STRIP=CAT_STRIP_LUMEN[data.strip_table]?data.strip_table:'';CAT_WAS_STRIP=catIsStrip();CAT_STRIP_SET_TYPE=false;syncCatStripBar();
+  CAT_STRIP=CAT_STRIP_LUMEN[data.strip_table]?data.strip_table:'';CAT_WAS_STRIP=catIsStrip();syncCatStripBar();
   CAT_WAS_PER_METRE=catIsPerMetre();
-  CAT_POWER_UNIT=data.power_unit||(CAT_WAS_PER_METRE?'W/m':'W');
+  CAT_POWER_UNIT=data.power_unit||(CAT_WAS_PER_METRE||data.product_type==='Striplight'?'W/m':'W');
   if(CAT_POWER_UNIT==='W/m')catPowerConvert();
   catSpecPowerUnpack();
   CAT_IMG={

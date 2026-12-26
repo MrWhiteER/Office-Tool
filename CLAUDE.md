@@ -3626,7 +3626,7 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 ## Datasheet: W/m for strip lights and neon flex (2026-12-25, layout v31)
 
 - They are sold by the metre: Power prints as W/m and Lumen as lm/m (W/m × lm/W). Everything else keeps W.
-- Picking Product Type "Striplight / Neon Flex", or a category with strip/neon in its name, switches the whole datasheet
+- Picking a category with strip/neon in its name switches the whole datasheet
   (`syncCatPowerUnit`, `catIsPerMetre`); leaving it switches back. The **W | W/m** buttons on the Power row, or typing "14.4W/m",
   change it by hand. One unit per datasheet, `CAT_POWER_UNIT`, saved as `power_unit`. The dropdown then offers `CAT_PER_METRE_PRESETS`.
 - Values are stored with their unit, so PDF, Ordering Table and Product Builder just follow. The Ordering Code keeps "14.4W" (no "/").
@@ -3652,7 +3652,7 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 ## Datasheet: Strip Lights layout (2026-12-26)
 
 - Edy: one datasheet per type of strip, with the differences in the crafting table; picking Series/Category Strip Lights must
-  switch the form to this layout. `syncCatStrip` runs only when the user changes Series or Product Type, never on opening a saved one.
+  switch the form to this layout. `syncCatStrip` runs only when the user changes Series/Category, never on opening a saved one.
 - `CAT_STRIP` (saved as `strip_table`: `white` | `color` | `tunable` | empty) picks the columns (`catStripCols`); the "Strip table" buttons
   change it or go back to the standard table. Columns and rows with something typed in are never thrown away.
 - These columns have one value per row on purpose ("Voltage", "IP Rating", not the shared "Input Voltage" / "Options"). The lumen
@@ -3701,3 +3701,12 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Edy: the mark of a mistake floated over the form after its word was scrolled away. `.sp-mirror` is placed in the nearest positioned
   block, and the form's scrolling area (`.left`) was not one. `spAnchor` makes the scrolling area positioned when a mark is first drawn, so
   a new scrolling area needs nothing extra. A mark whose box gets hidden is hidden too.
+
+## Datasheet: Product Type is two buttons, Indoor and Outdoor (2026-12-26)
+
+- Edy: no strip/neon choice there. Click a lit button again for neither. `cat-producttype` is a hidden input now: set it with
+  `setCatProductType(v)`, never `.value=`.
+- Strip lights and neon flex are known by Series/Category only (W/m, Strip Lights layout, Class 3 badge, their own section in the
+  printed catalogue, `catalog_builder.group_and_order`). Indoor / Outdoor adds its "inside / outside buildings" badge to them.
+- Class 3 is not added to a strip or neon on mains voltage (`catIsMains`), but one already on the datasheet stays.
+- Older data with `product_type: "Striplight"` opens with neither button lit and keeps its W/m and Class 3.

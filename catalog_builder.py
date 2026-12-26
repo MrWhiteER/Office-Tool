@@ -42,7 +42,7 @@ deterministic pass, then Index/Pre-index are re-rendered once for real and
 asserted to still match the measured page count before anything is stamped
 or assembled.
 """
-import os, shutil, tempfile, datetime
+import os, re, shutil, tempfile, datetime
 import fitz
 import engine
 import html_engine
@@ -221,7 +221,11 @@ def group_and_order(products, category_order, section_order):
     by_section[UNASSIGNED_SECTION] = {}
 
     for p in products:
+        # Strip lights and neon flex are known by their category (Product Type is
+        # only Indoor / Outdoor); older datasheets still say Striplight.
         sec = p["product_type"] if p["product_type"] in SECTION_VALUES else None
+        if re.search(r"\b(strip|neon)", p["category"], re.I):
+            sec = "Striplight"
         if sec is None:
             if p["product_type"]:
                 warnings.append(f'"{p["product_name"]}" has an unrecognized Product Type '
