@@ -3663,6 +3663,9 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   columns hold the supplier's printed values: nothing recalculates them.
 - Size is width x height (`W*H`) without a D1/D2 code. Extra specification rows: `CAT_STRIP_SPECS`. The two bottom photo zones are joined
   for the strip drawing.
+- Tunable strips (Edy, 2026-12-26): no CCT Range column and no Warm / Cool words. Each color temperature is a column by its number
+  ("2700K (lm/m)", "6500K (lm/m)"), "Mixed" is the light with both on. What kind it is (Dim to warm, Pixel, Neon...) is the grey text
+  under the Model No. (`catModelShape`).
 - PDF: with `strip_table` set, the table starts under the photos and runs over the next pages with its header on each
   (`stripTableFlow` in sololuce_datasheet.html, which also shares out the column widths for the lowest rows). Other datasheets are not
   touched, so CAT_LAYOUT_VERSION stayed the same.
