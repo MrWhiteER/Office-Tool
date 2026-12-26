@@ -879,9 +879,10 @@ def load_cfg():
         "Model No.", "Power", "Size (Ø×H)", "Size (L×W×H)", "Cut Out", "CCT", "Beam Angle",
         "Input Voltage", "Controls", "Finish Options", "Options", "Lumen",
     ])
-    if "Cut Out" not in c["cat_ordering_categories"]:
+    removed = c.get("cat_removed_values") or {}   # deleted in Manage Lists: never put back
+    if "Cut Out" not in c["cat_ordering_categories"] + removed.get("cat_ordering_categories", []):
         c["cat_ordering_categories"].append("Cut Out")
-    if "LED Layout" not in c["cat_ordering_categories"]:
+    if "LED Layout" not in c["cat_ordering_categories"] + removed.get("cat_ordering_categories", []):
         c["cat_ordering_categories"].append("LED Layout")
     # Standard CCT (color temperature) presets for the Ordering Table's CCT
     # column dropdown — any custom value the user types gets appended here
@@ -910,6 +911,11 @@ def load_cfg():
     # appended here too (see /api/cat-power-options-add), same "remember
     # what was typed" pattern as cat_cct_options/cat_voltage_options above.
     c.setdefault("cat_power_options", [f"{n}W" for n in range(1, 41)])
+    # The same for strip lights and neon flex, sold by the metre (W/m).
+    c.setdefault("cat_power_metre_options", [f"{n}W/m" for n in (
+        "4.8", "7.2", "9.6", "12", "14.4", "19.2", "24", "5", "6", "8", "10", "15", "18", "20")])
+    # The optional shape text under a Model No.
+    c.setdefault("cat_shape_options", ["Box", "Circle", "Square", "Round", "Rectangle", "Oval", "Linear"])
     # Standard beam-angle presets for the Ordering Table's Beam Angle column
     # dropdown — the common commercial spread from narrow spot to wide
     # flood. Any custom value the user types gets appended here too (see
@@ -978,10 +984,10 @@ def load_cfg():
     c["cat_spec_values"].setdefault("lamp", ["GU10", "MR16", "GU5.3", "AR111", "E27", "E14", "G9"])
     # IK Rating: a row of its own on outdoor datasheets (Edy, 2026-12-25)
     c["cat_spec_values"].setdefault("ikrating", ["IK06", "IK07", "IK08", "IK09", "IK10"])
-    if "IK Rating" not in c["cat_spec_labels"]:
+    if "IK Rating" not in c["cat_spec_labels"] + removed.get("cat_spec_labels", []):
         labels = c["cat_spec_labels"]
         labels.insert(labels.index("IP Rating") + 1 if "IP Rating" in labels else len(labels), "IK Rating")
-    if "Lamp" not in c["cat_spec_labels"]:
+    if "Lamp" not in c["cat_spec_labels"] + removed.get("cat_spec_labels", []):
         c["cat_spec_labels"].append("Lamp")
     c["cat_spec_values"].setdefault("mountingtype", ["Surface Mounted", "Recessed", "Suspended", "Wall Mounted", "Track Mounted", "Pole Mounted", "Ground Recessed", "Pendant"])
     c["cat_spec_values"].setdefault("ambienttemperature", ["±5°C", "±10°C", "±20°C", "±25°C"])
@@ -1281,6 +1287,8 @@ MANAGED_STRING_LISTS = {
     "cat_controls_options": "Controls Presets",
     "cat_voltage_options": "Input Voltage Presets",
     "cat_power_options": "Power Presets",
+    "cat_power_metre_options": "Power Presets (W/m)",
+    "cat_shape_options": "Shape Presets",
     "cat_beamangle_options": "Beam Angle Presets",
     "cat_cutout_options": "Cut Out Presets",
     "cat_options_options": "Options Presets",
@@ -1293,13 +1301,41 @@ MANAGED_STRING_LISTS = {
     "doc_note_phrases": "Saved Notes (Quotation / DO)",
     "doc_note_history": "Recently Used Notes (Quotation / DO)",
 }
-# Per-label Technical Specification value memory (cat_spec_values, a dict
-# keyed by normalized label, not a flat list) is deliberately NOT in the
-# registry above — its "one list per label, growing dynamically" shape
-# doesn't fit the generic by-index route, same reasoning that keeps Finish
-# Colors and the Badge Library out too. Logged via _log_change with a
-# synthetic per-label list_key ("cat_spec_values:<key>") so Activity Log
-# still shows it, but there's no delete UI for it yet.
+# Technical Specification values (cat_spec_values) are one list per label, so
+# they are addressed as "cat_spec_values:<label key>" (Edy, 2026-12-26: every
+# box's history can be managed in Settings). See _managed_list.
+SPEC_LIST_PREFIX = "cat_spec_values:"
+
+def _spec_list_names(cfg):
+    """{label key: label} of every Technical Specifications list. Power is not
+    here: it shares the Power Presets list with the Ordering Table."""
+    store = cfg.get("cat_spec_values", {})
+    names = {}
+    for label in cfg.get("cat_spec_labels", []):
+        key = _norm_label_key(label)
+        if html_engine.is_lamp_label(label):
+            key, label = "lamp", "Lamp"
+        if key and (key in store or key in ("driver",)):
+            names.setdefault(key, label)
+    builtin = {"lightsource": "Light Source", "powerfactor": "Power Factor", "iprating": "IP Rating",
+               "ikrating": "IK Rating", "bodymaterial": "Body Material", "mountingtype": "Mounting Type",
+               "ambienttemperature": "Ambient Temperature", "luminareefficacy": "Luminaire Efficacy"}
+    for key, values in store.items():
+        if values or key in builtin:
+            names.setdefault(key, builtin.get(key) or key[:1].upper() + key[1:])
+    names.pop("power", None)
+    return names
+
+def _managed_list(cfg, list_key):
+    """(items, label) of a list Settings can manage, or (None, "")."""
+    if list_key in MANAGED_STRING_LISTS:
+        return cfg.setdefault(list_key, []), MANAGED_STRING_LISTS[list_key]
+    if isinstance(list_key, str) and list_key.startswith(SPEC_LIST_PREFIX):
+        key = list_key[len(SPEC_LIST_PREFIX):]
+        name = _spec_list_names(cfg).get(key)
+        if name:
+            return cfg["cat_spec_values"].setdefault(key, []), name + " Presets"
+    return None, ""
 
 # Shared audit trail for every add/remove against any managed list (called
 # right before save_cfg, so the log entry lands in the same write as the
@@ -1324,12 +1360,6 @@ def _norm_label_key(label):
     k = re.sub(r"\s+", "", (label or "").strip().lower())
     # "Luminare" was a typo (2026-12-19); both spellings share the old key.
     return "luminareefficacy" if k == "luminaireefficacy" else k
-
-# The 1-40W baseline never counts toward the custom-wattage cap (see
-# api_cat_power_options_add) — normalized so a non-breaking-space-glued
-# custom entry like "9\xa0W" (from appendCatSpecSuffix) still matches the
-# compact seeded "9W".
-CAT_POWER_BASELINE_NORM = {_norm_label_key(f"{n}W") for n in range(1, 41)}
 
 def current_brand():
     return load_cfg().get("brand", engine.DEFAULT_BRAND)
@@ -3206,14 +3236,6 @@ def api_cat_power_options_add():
     options = _tidy_power_options(cfg.get("cat_power_options", []))
     if value and value not in options:
         options.append(value)
-        # Wattages outside the 1-40W baseline are "custom" and capped at 5
-        # remembered at once — the oldest one is dropped once a 6th is
-        # added, so the dropdown doesn't grow unbounded from one-off/unusual
-        # wattages over years of use. The 1-40W baseline itself is never
-        # touched by this cap.
-        customs = [o for o in options if _norm_label_key(o) not in CAT_POWER_BASELINE_NORM]
-        if len(customs) > 5:
-            options = [o for o in options if o != customs[0]]
         cfg["cat_power_options"] = options
         _log_change(cfg, "add", "cat_power_options", MANAGED_STRING_LISTS["cat_power_options"], value)
         save_cfg(cfg)
@@ -3480,7 +3502,8 @@ def api_cat_spec_values_add():
 # the Ordering Table kind (cct, size, ...) or "spec:<label key>".
 @app.get("/api/cat-pinned")
 def api_cat_pinned():
-    return jsonify({"pinned": load_cfg().get("cat_pinned", {})})
+    cfg = load_cfg()
+    return jsonify({"pinned": cfg.get("cat_pinned", {}), "removed": cfg.get("cat_removed_values", {})})
 
 @app.post("/api/cat-pinned-toggle")
 def api_cat_pinned_toggle():
@@ -3737,26 +3760,77 @@ def api_ping():
 # works correctly if a list ever has two identical-looking entries.
 @app.get("/api/settings-list/<list_key>")
 def api_settings_list_get(list_key):
-    if list_key not in MANAGED_STRING_LISTS:
+    items, _ = _managed_list(load_cfg(), list_key)
+    if items is None:
         return jsonify({"error": "Unknown list."}), 404
-    return jsonify({"items": load_cfg().get(list_key, [])})
+    return jsonify({"items": items})
+
+@app.get("/api/settings-spec-lists")
+def api_settings_spec_lists():
+    cfg = load_cfg()
+    return jsonify({"lists": [{"key": SPEC_LIST_PREFIX + k, "label": name + " Presets",
+                               "items": cfg["cat_spec_values"].get(k, [])}
+                              for k, name in _spec_list_names(cfg).items()]})
 
 @app.post("/api/settings-list-remove")
 def api_settings_list_remove():
+    """kind + norm (datasheet lists only) say which dropdown the value belongs
+    to and how that dropdown spells it. They also take its pin away and keep it
+    away: another datasheet of the family that still uses it must not bring it
+    back."""
     data = request.json or {}
     list_key = data.get("list_key", "")
     index = data.get("index")
-    if list_key not in MANAGED_STRING_LISTS or not isinstance(index, int):
-        return jsonify({"error": "Invalid list or index."}), 400
-    cfg = load_cfg()
-    items = cfg.get(list_key, [])
-    if index < 0 or index >= len(items):
-        return jsonify({"error": "Item not found."}), 400
-    removed = items.pop(index)
-    cfg[list_key] = items
-    _log_change(cfg, "remove", list_key, MANAGED_STRING_LISTS[list_key], removed)
-    save_cfg(cfg)
+    kind, norm = str(data.get("kind") or "").strip(), str(data.get("norm") or "").strip()
+    with CFG_LOCK:
+        cfg = load_cfg()
+        items, label = _managed_list(cfg, list_key)
+        if items is None or not isinstance(index, int):
+            return jsonify({"error": "Invalid list or index."}), 400
+        if index < 0 or index >= len(items):
+            return jsonify({"error": "Item not found."}), 400
+        removed = items.pop(index)
+        if list_key in ("cat_spec_labels", "cat_ordering_categories"):
+            kind, norm = list_key, removed
+        if kind and norm:
+            gone = cfg.setdefault("cat_removed_values", {}).setdefault(kind, [])
+            if norm not in gone:
+                gone.append(norm)
+            pins = cfg.get("cat_pinned", {}).get(kind, [])
+            if norm in pins:
+                pins.remove(norm)
+        _log_change(cfg, "remove", list_key, label, removed)
+        save_cfg(cfg)
     return jsonify({"items": items})
+
+@app.post("/api/cat-history-remember")
+def api_cat_history_remember():
+    """Adds values to the saved lists, {list key: [values]}: the ones a
+    dropdown offers but this PC's lists don't have yet (from the family's other
+    datasheets, or pinned), so every one can be deleted in Settings."""
+    lists = (request.json or {}).get("lists")
+    if not isinstance(lists, dict):
+        return jsonify({"error": "lists must be an object."}), 400
+    changed = False
+    with CFG_LOCK:
+        cfg = load_cfg()
+        for list_key, values in lists.items():
+            if list_key.startswith(SPEC_LIST_PREFIX):
+                items = cfg["cat_spec_values"].setdefault(list_key[len(SPEC_LIST_PREFIX):], [])
+                label = "Technical Specifications"
+            else:
+                items, label = _managed_list(cfg, list_key)
+            if items is None or not isinstance(values, list):
+                continue
+            for v in values:
+                v = str(v or "").strip()
+                if v and v not in items:
+                    items.append(v)
+                    _log_change(cfg, "add", list_key, label, v)
+                    changed = True
+        if changed:
+            save_cfg(cfg)
+    return jsonify({"ok": True, "changed": changed})
 
 # Generic swap-with-neighbor reorder for the same registry — every managed
 # list is draggable in the Settings UI (not just delete-able), same
@@ -3774,17 +3848,17 @@ def api_settings_list_remove():
 def api_settings_list_move():
     data = request.json or {}
     list_key, index, direction = data.get("list_key", ""), data.get("index"), data.get("direction", "")
-    if list_key not in MANAGED_STRING_LISTS or not isinstance(index, int):
-        return jsonify({"error": "Invalid list or index."}), 400
-    cfg = load_cfg()
-    items = cfg.get(list_key, [])
-    if index < 0 or index >= len(items):
-        return jsonify({"error": "Item not found."}), 400
-    j = index - 1 if direction == "up" else index + 1 if direction == "down" else None
-    if j is not None and 0 <= j < len(items):
-        items[index], items[j] = items[j], items[index]
-        cfg[list_key] = items
-        save_cfg(cfg)
+    with CFG_LOCK:
+        cfg = load_cfg()
+        items, _ = _managed_list(cfg, list_key)
+        if items is None or not isinstance(index, int):
+            return jsonify({"error": "Invalid list or index."}), 400
+        if index < 0 or index >= len(items):
+            return jsonify({"error": "Item not found."}), 400
+        j = index - 1 if direction == "up" else index + 1 if direction == "down" else None
+        if j is not None and 0 <= j < len(items):
+            items[index], items[j] = items[j], items[index]
+            save_cfg(cfg)
     return jsonify({"items": items})
 
 @app.get("/api/audit-log")
@@ -8391,6 +8465,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .mlsection{padding:10px 0;border-bottom:1px solid var(--line)}
 .mlsection:last-child{border-bottom:none;padding-bottom:0}
 .mlsection:first-child{padding-top:0}
+.mlgroup{margin-top:18px;padding-bottom:4px;font-size:11px;font-weight:700;color:var(--muted);border-bottom:1px solid var(--line)}
 .mlhead{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--ink);cursor:pointer;user-select:none}
 .mlhead:hover{color:var(--amber2)}
 .mlcount{background:var(--tint);color:var(--amber2);border-radius:20px;padding:1px 8px;font-size:10px;font-weight:700}
@@ -13337,25 +13412,34 @@ function fcFitPreview(){fcPreviewZoom=100;fcRenderPreviewPages()}
 // checkbox+thumbnail manager in the CAT builder.
 const MANAGED_LISTS=[
   ['units','Units'],
-  ['cat_spec_labels','Technical Spec Labels'],
+  ['','Datasheet: general'],
   ['cat_series_labels','Series / Category'],
   ['cat_family_labels','Family Names'],
+  ['','Datasheet: Technical Specifications'],
+  ['cat_spec_labels','Technical Spec Labels'],
+  ['__spec__',''],   // one list per specification, from the server
+  ['','Datasheet: crafting table'],
   ['cat_ordering_categories','Ordering Table Column Names'],
   ['cat_modelno_options','Model No. Presets'],
+  ['cat_shape_options','Shape Presets'],
   ['cat_cct_options','CCT Presets'],
   ['cat_cct_special','CCT Special Colors'],
   ['cat_controls_options','Controls Presets'],
   ['cat_voltage_options','Input Voltage Presets'],
   ['cat_power_options','Power Presets'],
+  ['cat_power_metre_options','Power Presets (W/m)'],
   ['cat_beamangle_options','Beam Angle Presets'],
   ['cat_cutout_options','Cut Out Presets'],
   ['cat_options_options','Options Presets'],
   ['cat_size_index','Size Presets'],
+  ['__finish__',''],
+  ['','Expense Reports'],
   ['expense_payment_methods','Payment Methods'],
   ['expense_employees','Employees'],
   ['expense_categories','Expense Categories'],
   ['expense_products','Expense Products'],
   ['expense_descriptions','Expense Descriptions'],
+  ['','Quotations and Delivery Orders'],
   ['doc_note_phrases','Saved Notes (Quotation / DO)'],
   ['doc_note_history','Recently Used Notes (Quotation / DO)'],
 ];
@@ -13365,7 +13449,7 @@ const MANAGE_LIST_REFRESH={
   cat_ordering_categories:loadCatOrdCategories,cat_modelno_options:loadCatModelNoOptions,
   cat_cct_options:loadCatCctOptions,cat_cct_special:loadCatCctOptions,
   cat_controls_options:loadCatControlsOptions,cat_voltage_options:loadCatVoltageOptions,
-  cat_power_options:loadCatPowerOptions,cat_beamangle_options:loadCatBeamAngleOptions,
+  cat_power_options:loadCatPowerOptions,cat_power_metre_options:loadCatPowerOptions,cat_shape_options:loadCatShapes,cat_beamangle_options:loadCatBeamAngleOptions,
   cat_cutout_options:loadCatCutOutOptions,cat_options_options:loadCatOptionsOptions,
   cat_size_index:loadCatSizeIndex,
   expense_payment_methods:loadExpPaymentMethods,
@@ -13383,7 +13467,19 @@ const MANAGE_LIST_REFRESH={
 // touches nothing already generated" contract every other preset list
 // here already has — no special warning needed anymore.
 const MANAGE_LIST_WARN={};
-let MANAGE_LISTS_COLLAPSED=new Set(['units','cat_spec_labels','cat_series_labels','cat_family_labels','cat_ordering_categories','cat_modelno_options','cat_cct_options','cat_cct_special','cat_controls_options','cat_voltage_options','cat_power_options','cat_beamangle_options','cat_cutout_options','cat_options_options','cat_size_index','cat_finish_colors']);
+// Which datasheet dropdown a list feeds, so a deleted value also loses its pin
+// there and the family's other datasheets can't bring it back.
+const MANAGE_LIST_KIND={cat_modelno_options:'modelno',cat_cct_options:'cct',cat_cct_special:'cct',cat_controls_options:'controls',
+  cat_voltage_options:'voltage',cat_power_options:'power',cat_power_metre_options:'power',cat_beamangle_options:'beamangle',
+  cat_cutout_options:'cutout',cat_options_options:'options',cat_size_index:'size'};
+function manageListKind(key){return key.startsWith('cat_spec_values:')?'spec:'+key.slice(16):MANAGE_LIST_KIND[key]||''}
+function manageListNorm(kind,v){return !kind?'':kind.startsWith('spec:')?String(v).trim():catHistNormOpt(kind,v)}
+async function manageListRefresh(key){
+  const f=key.startsWith('cat_spec_values:')?loadCatSpecValues:MANAGE_LIST_REFRESH[key];
+  if(f)await f();
+  if(manageListKind(key))await loadCatPinned();
+  if(TYPE==='CAT'&&/^cat_/.test(key)){renderCatOrdTable();renderCatSpecs()}}
+let MANAGE_LISTS_COLLAPSED=new Set(['cat_power_metre_options','cat_shape_options','units','cat_spec_labels','cat_series_labels','cat_family_labels','cat_ordering_categories','cat_modelno_options','cat_cct_options','cat_cct_special','cat_controls_options','cat_voltage_options','cat_power_options','cat_beamangle_options','cat_cutout_options','cat_options_options','cat_size_index','cat_finish_colors']);
 // Live client-side cache of each list's current items, keyed by list_key —
 // lets a drag-drop's dragReorder() steps (and the ◀▶ buttons) resolve
 // "index of this value right now" without a round-trip per step, same
@@ -13394,12 +13490,19 @@ let MANAGE_LIST_ITEMS={};
 async function renderManageLists(){
   const body=$('managelists-body');
   if(!body)return;
+  await catHistSyncLists();
   const sections=await Promise.all(MANAGED_LISTS.map(async([key,label])=>{
+    if(!key)return '<div class=mlgroup>'+escHtml(label)+'</div>';
+    if(key==='__finish__')return manageFinishColorSectionHtml((await fetch('/api/cat-finish-colors').then(r=>r.json())).colors||[]);
+    if(key==='__spec__'){
+      const r=await fetch('/api/settings-spec-lists').then(r=>r.json());
+      return (r.lists||[]).map(l=>{
+        if(!(l.key in MANAGE_LIST_ITEMS))MANAGE_LISTS_COLLAPSED.add(l.key);
+        MANAGE_LIST_ITEMS[l.key]=l.items;
+        return manageListSectionHtml(l.key,l.label,l.items)}).join('')}
     const r=await fetch('/api/settings-list/'+key).then(r=>r.json());
     MANAGE_LIST_ITEMS[key]=r.items||[];
     return manageListSectionHtml(key,label,r.items||[])}));
-  const fc=await fetch('/api/cat-finish-colors').then(r=>r.json());
-  sections.push(manageFinishColorSectionHtml(fc.colors||[]));
   body.innerHTML=sections.join('')}
 // Every managed list is draggable to reorder (HTML5 drag-and-drop, same
 // dragRowStart/dragColOver/dragColLeave/dragRowEnd + dragReorder plumbing
@@ -13420,18 +13523,21 @@ function manageListSectionHtml(key,label,items){
   const collapsed=MANAGE_LISTS_COLLAPSED.has(key);
   const warn=MANAGE_LIST_WARN[key]?'<div class=mlwarn>'+escHtml(MANAGE_LIST_WARN[key])+'</div>':'';
   const chips=items.length?items.map((v,i)=>{
-      const text=escHtml(String(v)),vSafe=String(v).replace(/'/g,"\\'").replace(/\\/g,'\\\\');
-      return '<span class="dspill dragrow" draggable=true ondragstart="dragRowStart(event,\''+key+MANAGE_LIST_KEYSEP+vSafe+'\')" ondragover="dragColOver(event)" ondragleave="dragColLeave(event)" ondrop="manageListDrop(event,\''+key+'\',\''+vSafe+'\')" ondragend="dragRowEnd(event)">'+
+      const text=escHtml(String(v).replace('\n',': ').replace(/\n/g,', '));   // an option group: name, then its values
+      return '<span class="dspill dragrow" draggable=true ondragstart="dragRowStart(event,manageListDragKey(\''+escHtml(key)+'\','+i+'))" ondragover="dragColOver(event)" ondragleave="dragColLeave(event)" ondrop="manageListDrop(event,\''+escHtml(key)+'\','+i+')" ondragend="dragRowEnd(event)">'+
         '<span class=draghandle title="Drag to reorder" onclick="event.stopPropagation()">⠿</span>'+text+
-        '<button type=button class=ordmovebtn'+(i===0?' disabled':'')+' onclick="manageListMove(\''+key+'\',\''+vSafe+'\',\'up\')" title="Move earlier">◀</button>'+
-        '<button type=button class=ordmovebtn'+(i===items.length-1?' disabled':'')+' onclick="manageListMove(\''+key+'\',\''+vSafe+'\',\'down\')" title="Move later">▶</button>'+
-        '<button type=button class=mlx onclick="deleteManageListItem(\''+key+'\','+i+',\''+label+'\',this)">✕</button></span>'}).join('')
+        '<button type=button class=ordmovebtn'+(i===0?' disabled':'')+' onclick="manageListMoveAt(\''+escHtml(key)+'\','+i+',\'up\')" title="Move earlier">◀</button>'+
+        '<button type=button class=ordmovebtn'+(i===items.length-1?' disabled':'')+' onclick="manageListMoveAt(\''+escHtml(key)+'\','+i+',\'down\')" title="Move later">▶</button>'+
+        '<button type=button class=mlx onclick="deleteManageListItem(\''+escHtml(key)+'\','+i+',this)" title="Delete" aria-label="Delete '+text+'">✕</button></span>'}).join('')
     :'<span class=mlempty>Nothing here yet</span>';
-  return '<div class="mlsection'+(collapsed?' collapsed':'')+'" data-key="'+key+'">'+
+  return '<div class="mlsection'+(collapsed?' collapsed':'')+'" data-key="'+escHtml(key)+'">'+
     '<div class=mlhead onclick="toggleManageList(this)">'+escHtml(label)+
       '<span class=mlcount>'+items.length+'</span><span class=mlchev>▾</span></div>'+
     '<div class=mlbody>'+chips+warn+'</div></div>'}
-async function manageListDrop(e,key,targetValue){
+function manageListDragKey(key,i){return key+MANAGE_LIST_KEYSEP+(MANAGE_LIST_ITEMS[key]||[])[i]}
+function manageListMoveAt(key,i,dir){return manageListMove(key,(MANAGE_LIST_ITEMS[key]||[])[i],dir)}
+async function manageListDrop(e,key,i){
+  const targetValue=(MANAGE_LIST_ITEMS[key]||[])[i];
   e.preventDefault();e.stopPropagation();
   e.currentTarget.classList.remove('dragover-left','dragover-right');
   if(!DRAG_KEY)return;
@@ -13448,8 +13554,7 @@ async function manageListMove(key,value,direction){
   if(r.error){alert(r.error);return}
   if(r.items){
     MANAGE_LIST_ITEMS[key]=r.items;
-    const refresh=MANAGE_LIST_REFRESH[key];
-    if(refresh)await refresh();
+    await manageListRefresh(key);
     renderManageLists()}}
 function manageFinishColorSectionHtml(colors){
   const collapsed=MANAGE_LISTS_COLLAPSED.has('cat_finish_colors');
@@ -13468,19 +13573,19 @@ function toggleManageList(head){
   if(sec.classList.contains('collapsed'))MANAGE_LISTS_COLLAPSED.add(key);else MANAGE_LISTS_COLLAPSED.delete(key)}
 // window.confirm() silently no-ops in this environment — same inline
 // double-click-to-confirm pattern as deleteClient() elsewhere in this file.
-function deleteManageListItem(key,index,label,btn){
+function deleteManageListItem(key,index,btn){
   if(btn.dataset.confirm!=='1'){
     btn.dataset.confirm='1';btn.textContent='Sure?';
     setTimeout(()=>{if(btn.dataset.confirm==='1'){btn.dataset.confirm='';btn.textContent='✕'}},2500);
     return}
-  actuallyDeleteManageListItem(key,index,label)}
-async function actuallyDeleteManageListItem(key,index,label){
-  const r=await fetch('/api/settings-list-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({list_key:key,index})}).then(r=>r.json());
-  if(r.error){alert(r.error);return}
-  const refresh=MANAGE_LIST_REFRESH[key];
-  if(refresh)await refresh();
+  actuallyDeleteManageListItem(key,index)}
+async function actuallyDeleteManageListItem(key,index){
+  const kind=manageListKind(key),value=(MANAGE_LIST_ITEMS[key]||[])[index];
+  const r=await fetch('/api/settings-list-remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({list_key:key,index,kind,norm:manageListNorm(kind,value)})}).then(r=>r.json());
+  if(r.error){toast(r.error);return}
+  await manageListRefresh(key);
   renderManageLists();renderAuditLog();
-  toast('Removed from '+label)}
+  toast('Deleted "'+String(value).split('\n')[0]+'"')}
 function deleteFinishColorFromSettings(label,btn){
   if(btn.dataset.confirm!=='1'){
     btn.dataset.confirm='1';btn.textContent='Sure?';
@@ -14512,6 +14617,7 @@ function catHistPruneTyping(h){
 // datasheets (their saved input_history plus what their boxes hold).
 // Read-only here: never saved into this datasheet's own input_history.
 let CAT_FAMILY_HISTORY={}, CAT_FAMILY_HIST_TOKEN=0;
+let CAT_VOLTAGE_FULL={};   // history keeps voltages without their unit; the saved list needs it
 async function loadCatFamilyHistory(){
   const token=++CAT_FAMILY_HIST_TOKEN;
   const on=$('cat-family-enabled')&&$('cat-family-enabled').checked;
@@ -14523,15 +14629,52 @@ async function loadCatFamilyHistory(){
     if(token!==CAT_FAMILY_HIST_TOKEN)return;
     (r.members||[]).forEach(m=>{
       Object.entries(m.input_history||{}).forEach(([k,vals])=>(Array.isArray(vals)?vals:[]).forEach(v=>catHistAddTo(next,k,String(v||''))));
+      (m.ordering_columns||[]).filter(c=>catHistKindOfCol(c)==='voltage').forEach(c=>(c.values||[]).forEach(v=>{
+        const f=voltageFullSpecOf(v).trim();if(f)CAT_VOLTAGE_FULL[voltageShortCode(f)]=f}));
       catHistCollectInto(next,m.ordering_columns,(m.specs||[]).map(s=>({label:s.label,values:catSpecUnpack(s.value)})))});
     catHistPruneTyping(next)}
   const changed=JSON.stringify(next)!==JSON.stringify(CAT_FAMILY_HISTORY);
   CAT_FAMILY_HISTORY=next;
+  if(changed)await catHistSyncLists();
   if(changed&&TYPE==='CAT'){renderCatOrdTable();renderCatSpecs()}}
+// Values deleted in Settings > Manage Lists, {kind: [normalized values]}. Only
+// consulted for a value that is in no saved list: typing one again saves it
+// again, and it is back.
+let CAT_REMOVED={};
+function catRemoved(kind,norm){return (CAT_REMOVED[kind]||[]).includes(norm)}
+// A datasheet keeps a deleted value it already prints, in a text box. Passing
+// through that box with Tab/Enter must not save the value again.
+let CAT_BOX_BEFORE='';
+document.addEventListener('focusin',e=>{if(/^(INPUT|TEXTAREA)$/.test(e.target.tagName))CAT_BOX_BEFORE=e.target.value},true);
+function catDeletedUntouched(kind,value){
+  const spec=kind.startsWith('spec:'),norm=spec?value:catHistNormOpt(kind,value);
+  return catRemoved(kind,norm)&&(spec?catSpecKeepTyped(catPinTypedFull(kind,CAT_BOX_BEFORE)):catHistNormOpt(kind,catPinTypedFull(kind,CAT_BOX_BEFORE)))===norm}
+// Family and pinned values this PC's lists don't have yet are saved in them,
+// so Settings shows (and can delete) everything the dropdowns offer.
+const CAT_HIST_LISTS={cct:['cat_cct_options',()=>CAT_ORD_CCT_OPTIONS.concat(CAT_CCT_SPECIAL)],controls:['cat_controls_options',()=>CAT_ORD_CONTROLS_OPTIONS],
+  voltage:['cat_voltage_options',()=>CAT_ORD_VOLTAGE_OPTIONS],power:['cat_power_options',()=>CAT_ORD_POWER_OPTIONS.concat(CAT_ORD_POWER_METRE)],
+  beamangle:['cat_beamangle_options',()=>CAT_ORD_BEAMANGLE_OPTIONS],modelno:['cat_modelno_options',()=>CAT_ORD_MODELNO_OPTIONS],
+  options:['cat_options_options',()=>CAT_ORD_OPTIONS_OPTIONS],cutout:['cat_cutout_options',()=>CAT_ORD_CUTOUT_OPTIONS],size:['cat_size_index',()=>CAT_SIZE_INDEX]};
+async function catHistSyncLists(){
+  const add={};
+  const take=(h,pinned)=>Object.keys(h).forEach(kind=>{
+    const key=kind.slice(5),spec=kind.startsWith('spec:'),def=CAT_HIST_LISTS[kind];
+    if(spec?key==='power':!def)return;
+    const have=spec?CAT_SPEC_VALUES[key]||[]:def[1]().map(o=>catHistNormOpt(kind,o));
+    (h[kind]||[]).forEach(n=>{
+      if(!n||have.includes(n)||(!pinned&&catRemoved(kind,n)))return;
+      const to=spec?'cat_spec_values:'+key:kind==='cct'&&cctIsSpecial(n)?'cat_cct_special':kind==='power'&&/W\/m$/i.test(n)?'cat_power_metre_options':def[0];
+      const v=kind==='voltage'?CAT_VOLTAGE_FULL[n]:n;if(!v)return;
+      const a=add[to]||(add[to]=[]);if(!a.includes(v))a.push(v)})});
+  take(CAT_FAMILY_HISTORY,false);take(CAT_PINNED,true);
+  if(!Object.keys(add).length)return;
+  await fetch('/api/cat-history-remember',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lists:add})}).catch(()=>{});
+  await Promise.all([...new Set(Object.keys(add).map(k=>k.startsWith('cat_spec_values:')?loadCatSpecValues:MANAGE_LIST_REFRESH[k]))].map(f=>f()))}
 function catHistView(kind,list){
   const perM=v=>/W\/m$/i.test(v);
   if(kind==='power'&&CAT_POWER_UNIT==='W/m')
-    return [...new Set(CAT_PER_METRE_PRESETS.concat([CAT_INPUT_HISTORY,CAT_FAMILY_HISTORY,CAT_PINNED].flatMap(h=>h.power||[]).filter(perM)))];
+    return [...new Set(CAT_ORD_POWER_METRE.filter(v=>CAT_PER_METRE_PRESETS.includes(v)||[CAT_INPUT_HISTORY,CAT_FAMILY_HISTORY,CAT_PINNED].some(h=>(h.power||[]).includes(v)))
+      .concat([CAT_INPUT_HISTORY,CAT_FAMILY_HISTORY].flatMap(h=>h.power||[]).filter(v=>perM(v)&&!catRemoved('power',v)),(CAT_PINNED.power||[]).filter(perM)))];
   const seeds=(CAT_HIST_SEEDS[kind]||[]).map(o=>catHistNormOpt(kind,o));
   const hist=CAT_INPUT_HISTORY[kind]||[];
   const fam=CAT_FAMILY_HISTORY[kind]||[];
@@ -14540,7 +14683,7 @@ function catHistView(kind,list){
   // A family or pinned value may not be in this PC's lists: typed on another
   // PC, imported, or (Power) pushed out by the 5-custom-wattages cap.
   const have=new Set((list||[]).map(o=>catHistNormOpt(kind,o)));
-  fam.concat(pin).forEach(n=>{if(!have.has(n)&&!(kind==='power'&&perM(n))){out.push(n);have.add(n)}});
+  fam.filter(n=>!catRemoved(kind,n)).concat(pin).forEach(n=>{if(!have.has(n)&&!(kind==='power'&&perM(n))){out.push(n);have.add(n)}});
   return out}
 function catSpecHistView(key,list){
   const seeds=CAT_SPEC_HIST_SEEDS[key]||[];
@@ -14548,7 +14691,7 @@ function catSpecHistView(key,list){
   const fam=CAT_FAMILY_HISTORY['spec:'+key]||[];
   const pin=CAT_PINNED['spec:'+key]||[];
   const out=(list||[]).filter(o=>seeds.includes(o)||hist.includes(o)||fam.includes(o)||pin.includes(o));
-  fam.concat(pin).forEach(v=>{if(!out.includes(v))out.push(v)});
+  fam.filter(v=>!catRemoved('spec:'+key,v)).concat(pin).forEach(v=>{if(!out.includes(v))out.push(v)});
   return out}
 // Options of a Technical Specifications dropdown, pinned values first.
 function catPinnedOptionsHtml(kind,list,norm,isSel){
@@ -14566,8 +14709,8 @@ let CAT_PINNED={};
 async function loadCatPinned(){
   const r=await fetch('/api/cat-pinned').then(r=>r.json()).catch(()=>({}));
   if(!r.pinned)return;
-  const changed=JSON.stringify(r.pinned)!==JSON.stringify(CAT_PINNED);
-  CAT_PINNED=r.pinned;
+  const changed=JSON.stringify([r.pinned,r.removed])!==JSON.stringify([CAT_PINNED,CAT_REMOVED]);
+  CAT_PINNED=r.pinned;CAT_REMOVED=r.removed||{};
   // The form may already be on screen; never redraw a box being typed in.
   if(changed&&TYPE==='CAT'&&!catIsTyping()){renderCatOrdTable();renderCatSpecs()}}
 function catPinBtnHtml(kind,norm){
@@ -15305,7 +15448,7 @@ async function loadCatSpecValues(){
 async function rememberCatSpecValue(label,value){
   value=(value||'').trim();
   const key=normSpecLabel(label);
-  if(!key||!value)return;
+  if(!key||!value||catDeletedUntouched('spec:'+key,value))return;
   const have=CAT_SPEC_VALUES[key]||[];
   if(have.includes(value))return;
   const r=await fetch('/api/cat-spec-values-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label,value})}).then(r=>r.json());
@@ -17499,7 +17642,7 @@ async function loadCatSizeIndex(){
 // above): a size's position in this shared list no longer has anything to
 // do with its D-number on any given datasheet.
 async function rememberCatSizeOption(fullSpec){
-  if(CAT_SIZE_INDEX.includes(fullSpec))return;
+  if(CAT_SIZE_INDEX.includes(fullSpec)||catDeletedUntouched('size',fullSpec))return;
   const r=await fetch('/api/cat-size-index-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value:fullSpec})}).then(r=>r.json());
   if(r.sizes)CAT_SIZE_INDEX=r.sizes}
 function isCatOrdSizeColumn(label){return normSpecLabel(label).startsWith('size')}
@@ -17680,7 +17823,7 @@ function cctStored(full){const c=cctShortCode(full);return c&&c!==full?c+'\n'+fu
 function cctTidy(v){const f=cctFullSpecOf(v).trim();return CCT_WORD_K.test(f)?cctStored(cctNorm(f)):catTidyUnits(v)}
 async function rememberCatCctOption(value){
   value=cctNorm(value);
-  if(!value)return;
+  if(!value||catDeletedUntouched('cct',value))return;
   if(cctIsSpecial(value)){
     if(CAT_CCT_SPECIAL.some(o=>o.toLowerCase()===value.toLowerCase()))return;
     const r=await fetch('/api/cat-cct-special-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
@@ -17712,7 +17855,7 @@ function cctShortCode(fullSpec){
 function catOrdCctCellHtml(ci,vi,val,canRemove,total){
   const HV=catHistView('cct',CAT_ORD_CCT_OPTIONS);
   const temps=HV.filter(o=>!cctIsSpecial(o));
-  const special=[...new Set(CAT_CCT_SPECIAL.concat(HV,CAT_INPUT_HISTORY.cct||[]).filter(cctIsSpecial))];
+  const special=[...new Set(CAT_CCT_SPECIAL.concat(HV,(CAT_INPUT_HISTORY.cct||[]).filter(n=>!catRemoved('cct',n))).filter(cctIsSpecial))];
   const full=cctFullSpecOf(val).trim();
   const norm=cctNorm(full);
   const key=ci+':'+vi;
@@ -17777,7 +17920,7 @@ async function loadCatControlsOptions(){
   if(r.options)CAT_ORD_CONTROLS_OPTIONS=r.options}
 async function rememberCatControlsOption(value){
   value=(value||'').trim();
-  if(!value)return;
+  if(!value||catDeletedUntouched('controls',value))return;
   // Whitespace-insensitive compare, same pattern as rememberCatPowerOption —
   // keeps this consistent with its sibling remember*Option functions even
   // though Controls values aren't currently unit-suffixed.
@@ -17856,7 +17999,7 @@ async function loadCatVoltageOptions(){
   if(r.options)CAT_ORD_VOLTAGE_OPTIONS=r.options}
 async function rememberCatVoltageOption(value){
   value=(value||'').trim();
-  if(!value)return;
+  if(!value||catDeletedUntouched('voltage',value))return;
   // Reuses voltageShortCode — the same unit-token-stripping compare the cell
   // builder's own customMode detection already uses — so a manually-typed
   // value that the dropdown would already recognize as an existing preset
@@ -17952,10 +18095,18 @@ function onCatOrdVoltageCustomBlur(ci,vi,el){
 let CAT_ORD_POWER_OPTIONS=Array.from({length:40},(_,i)=>(i+1)+'W');
 async function loadCatPowerOptions(){
   const r=await fetch('/api/cat-power-options').then(r=>r.json());
-  if(r.options)CAT_ORD_POWER_OPTIONS=r.options}
+  if(r.options)CAT_ORD_POWER_OPTIONS=r.options;
+  const m=await fetch('/api/settings-list/cat_power_metre_options').then(r=>r.json());
+  if(m.items)CAT_ORD_POWER_METRE=m.items}
+let CAT_ORD_POWER_METRE=CAT_PER_METRE_PRESETS.slice();
 async function rememberCatPowerOption(value){
   value=(value||'').trim();
-  if(!value||/\/m$/i.test(value))return;   // W/m has its own list, see catHistView
+  if(!value||catDeletedUntouched('power',value))return;
+  if(/\/m$/i.test(value)){   // W/m has its own list
+    if(CAT_ORD_POWER_METRE.includes(value))return;
+    await fetch('/api/cat-history-remember',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lists:{cat_power_metre_options:[value]}})});
+    CAT_ORD_POWER_METRE.push(value);
+    return}
   const norm=catOrdPowerNorm(value);
   // Normalized compare (not plain .includes()) — a custom-typed "9" glues to
   // "9\xa0W" (non-breaking space) via appendCatSpecSuffix, which would
@@ -17973,8 +18124,8 @@ const CAT_POWER_PINNED=['5W','10W','15W','20W'];
 function catPowerOptionsOrdered(){
   if(CAT_POWER_UNIT==='W/m')return catHistView('power',[]);
   const pinnedNorm=CAT_POWER_PINNED.map(catOrdPowerNorm);
-  const rest=CAT_ORD_POWER_OPTIONS.filter(o=>!pinnedNorm.includes(catOrdPowerNorm(o)));
-  return CAT_POWER_PINNED.concat(rest)}
+  const first=o=>pinnedNorm.includes(catOrdPowerNorm(o));
+  return CAT_ORD_POWER_OPTIONS.filter(first).concat(CAT_ORD_POWER_OPTIONS.filter(o=>!first(o)))}
 function isCatOrdPowerColumn(label){return normSpecLabel(label)==='power'}
 // Compares with all whitespace stripped (regular AND non-breaking — old
 // values formatted by appendCatSpecSuffix glue the number+unit with a
@@ -18084,7 +18235,7 @@ async function loadCatBeamAngleOptions(){
   if(r.options)CAT_ORD_BEAMANGLE_OPTIONS=r.options}
 async function rememberCatBeamAngleOption(value){
   value=(value||'').trim();
-  if(!value)return;
+  if(!value||catDeletedUntouched('beamangle',value))return;
   // Reuses catOrdBeamAngleNorm — the same whitespace-insensitive compare the
   // cell builder's own customMode detection already uses (see
   // rememberCatPowerOption for the original fix of this bug).
@@ -18160,14 +18311,23 @@ async function loadCatModelNoOptions(){
   if(r.options)CAT_ORD_MODELNO_OPTIONS=r.options}
 async function rememberCatModelNoOption(value){
   value=catModelCode(value);
-  if(!value||CAT_ORD_MODELNO_OPTIONS.includes(value))return;
+  if(!value||CAT_ORD_MODELNO_OPTIONS.includes(value)||catDeletedUntouched('modelno',value))return;
   const r=await fetch('/api/cat-modelno-options-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
   if(r.options)CAT_ORD_MODELNO_OPTIONS=r.options}
 let CAT_ORD_MODELNO_CUSTOM=new Set();
 function isCatOrdModelNoColumn(label){return normSpecLabel(label)==='modelno.'}
 // Optional shape text under the Model No. (Edy, 2026-12-23): "SLMAX\nBox".
 // Line 1 is the code (ordering code, history, repeat check), line 2 only prints.
-const CAT_SHAPES=['Box','Circle','Square','Round','Rectangle','Oval','Linear'];
+// The offered words are a saved list (Settings > Manage Lists); a new one is added on leaving the box.
+let CAT_SHAPES=[];
+async function loadCatShapes(){
+  const r=await fetch('/api/settings-list/cat_shape_options').then(r=>r.json());
+  if(r.items)CAT_SHAPES=r.items}
+function rememberCatShape(el){
+  const v=el.value.trim();
+  if(!v||v===CAT_BOX_BEFORE.trim()||CAT_SHAPES.some(x=>x.toLowerCase()===v.toLowerCase()))return;
+  CAT_SHAPES.push(v);
+  fetch('/api/cat-history-remember',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lists:{cat_shape_options:[v]}})})}
 // Always capitals (Edy, 2026-12-24); the shape text stays as typed.
 function catModelCode(v){return String(v||'').split('\n')[0].trim().toUpperCase()}
 function catModelShape(v){return String(v||'').split('\n').slice(1).join(' ').trim()}
@@ -18181,7 +18341,7 @@ function catOrdModelNoWrap(ci,vi,val,total,inner,canRemove){
   const shapes=[...new Set(CAT_SHAPES.concat(CAT_ORD_COLS[ci].values.map(catModelShape).filter(Boolean)))];
   return catOrdValueRowWrap(ci,vi,total,
     '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;min-width:0">'+inner+
-      '<input list=cat-shape-list class=cat-shape style="width:100%;font-size:11px;box-sizing:border-box" placeholder="Shape (optional)" aria-label="Shape, optional" title="Prints under the Model No. Pick one or type your own. Leave empty to print nothing." value="'+escHtml(catModelShape(val))+'" oninput="onCatOrdShapeInput('+ci+','+vi+',this.value)">'+
+      '<input list=cat-shape-list class=cat-shape style="width:100%;font-size:11px;box-sizing:border-box" placeholder="Shape (optional)" aria-label="Shape, optional" title="Prints under the Model No. Pick one or type your own. Leave empty to print nothing." value="'+escHtml(catModelShape(val))+'" oninput="onCatOrdShapeInput('+ci+','+vi+',this.value)" onblur="rememberCatShape(this)">'+
       '<datalist id=cat-shape-list>'+shapes.map(x=>'<option value="'+escHtml(x)+'"></option>').join('')+'</datalist></div>',
     canRemove)}
 function catOrdModelNoCellHtml(ci,vi,val,canRemove,total){
@@ -18311,7 +18471,7 @@ async function loadCatCutOutOptions(){
   if(r.options)CAT_ORD_CUTOUT_OPTIONS=r.options}
 async function rememberCatCutOutOption(value){
   value=(value||'').trim();
-  if(!value||CAT_ORD_CUTOUT_OPTIONS.includes(value))return;
+  if(!value||CAT_ORD_CUTOUT_OPTIONS.includes(value)||catDeletedUntouched('cutout',value))return;
   const r=await fetch('/api/cat-cutout-options-add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({value})}).then(r=>r.json());
   if(r.options)CAT_ORD_CUTOUT_OPTIONS=r.options}
 let CAT_ORD_CUTOUT_CUSTOM=new Set();
@@ -24576,7 +24736,7 @@ function bootApp(){
   // in the default ARTEMIS format before the real profile is known.
   ribInit();ribInitLists();Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
-  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatBadgeProfiles();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
+  loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatBadgeProfiles();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatShapes();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');
   initRichText();
   renderRichSwatches();

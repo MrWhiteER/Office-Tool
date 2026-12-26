@@ -3677,3 +3677,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Cloud copy: `system/drafts_backup/<PC>/...`, only what changed, every 45 s (`_sync_drafts_to_cloud`). The daily backup zip skips the photos.
 - All Docs > Drafts has the side menu Edy picked (picture filter + category together, `renderDraftRows`). The Drafts button and the box at
   start are grouped by category too (`draftGroupsHtml`). "Pictures ready" = product, application and drawing (`_DRAFT_PICS`).
+
+## Manage Lists: every datasheet box (2026-12-26)
+
+- Edy could not delete a Mounting Type or Diffuser value: those lists were never in Settings. Settings > Lists now has one list per
+  Technical Specification (`/api/settings-spec-lists`, addressed as `cat_spec_values:<label key>` through `_managed_list`), plus
+  Power (W/m) and Shape. A new box that remembers values must get a list there too.
+- What a dropdown offers from the family's other datasheets or a pin is first saved in this PC's lists (`catHistSyncLists`), so it can be deleted.
+- Deleting also takes the pin away and is remembered in `cat_removed_values` {kind: [values]}: family datasheets, defaults in `load_cfg`,
+  or passing through a box that still holds the value (`catDeletedUntouched`) don't bring it back. Typing or pinning it again does.
+- Datasheets already made keep the value. The limit of 5 own wattages is gone. No PDF change.
