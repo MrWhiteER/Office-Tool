@@ -8513,17 +8513,13 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
    .dragrow/dragover-left/dragover-right rules every other horizontal drag
    list (Ordering Table's own variant tabs) already uses — no new drag CSS
    needed. */
-/* flex:1 1 0 + min-width:0 (not overflow-x:auto — per explicit correction,
-   "never scrolling") is what makes every tab shrink together to always
-   fit the strip's own width, up to MAX_DOC_TABS=10 — max-width keeps 1-2
-   tabs from stretching absurdly wide when there's little competition for
-   the space; min-width:0 (rather than some small floor) is what makes
-   the no-scroll guarantee unconditional even at the full 10, since flex-
-   shrink can then always reach exactly however little width remains —
-   .doctabtitle's own overflow:hidden+ellipsis (below) degrades gracefully
-   as each tab narrows, and the tab's own title="" attribute (a native
-   tooltip) plus .doctabclose's own flex-shrink:0 keep the close target
-   reachable even at the narrowest. */
+/* Many tabs work like Chrome's (Edy, 2026-12-26). They shrink together so
+   all of them always fit (Edy: never scrolling). The open tab stays wide
+   enough to read and close. Each tab is a size container, so a narrow one
+   drops its × (a click there must open it, not close it) and shows only the
+   first letters. While tabs are being closed with the mouse, .hold keeps
+   their widths, so the next × lands under the pointer; the strip fills up
+   again when the pointer leaves it. See holdTabWidths(). */
 .doctabstrip{display:flex;align-items:flex-start;gap:2px;padding:0 14px 10px;border-top:1px solid var(--line);background:var(--panel-bg);flex-shrink:0;position:sticky;top:56px;z-index:4}
 /* The tab strip stays visible at the top while you scroll (Edy, 2026-12-04).
    #v-build is a column: tab strip, then the Build .wrap filling the rest of
@@ -8605,13 +8601,23 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 @keyframes doctabOut{from{opacity:1;transform:scale(1) translateY(0)}to{opacity:0;transform:scale(.95) translateY(-4px)}}
 .doctab.entering{animation:doctabIn .18s cubic-bezier(.23,1,.32,1)}
 .doctab.leaving{animation:doctabOut .12s cubic-bezier(.23,1,.32,1) forwards;pointer-events:none}
-.doctab{display:flex;align-items:center;gap:6px;flex:1 1 0;min-width:0;max-width:180px;font-size:12px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);border-top:none;border-radius:0 0 8px 8px;padding:7px 10px;cursor:pointer;transition:background .12s,color .12s,transform .12s,box-shadow .12s}
+.doctab{display:flex;align-items:center;gap:6px;flex:1 1 0;min-width:0;max-width:180px;container-type:inline-size;font-size:12px;font-weight:600;color:var(--muted);background:var(--surface-2);border:1px solid var(--border);border-top:none;border-radius:0 0 8px 8px;padding:7px 0;cursor:pointer;transition:background .12s,color .12s,transform .12s,box-shadow .12s}
 .doctab:hover{color:var(--ink);box-shadow:var(--shadow-sm)}@media (hover:hover) and (pointer:fine){.doctab:hover{transform:translateY(-2px)}}
 .doctab.on{background:var(--tint);border-color:var(--amber);color:var(--amber2);box-shadow:var(--shadow-sm)}
-.doctabtitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.doctabclose{border:none;background:transparent;color:var(--muted);width:16px;height:16px;border-radius:4px;font-size:12px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.doctab.on{min-width:84px}
+.doctabstrip.hold .doctab{flex:0 0 var(--tabw)}
+.doctabstrip.hold .doctab.on{flex-basis:var(--tabonw)}
+.doctabstrip.closing .doctab{pointer-events:none}
+.doctabtitle{flex:1;min-width:0;margin-left:10px;overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(to left,transparent,#000 14px);mask-image:linear-gradient(to left,transparent,#000 14px)}
+#tabcard{position:fixed;z-index:246;max-width:280px;padding:8px 11px;border-radius:8px;background:var(--card-bg);border:1px solid var(--line);box-shadow:0 6px 20px rgba(0,0,0,.18);font-size:12px;color:var(--muted);pointer-events:none}
+#tabcard b{display:block;color:var(--ink);overflow-wrap:anywhere}
+.doctabclose{margin-right:8px;border:none;background:transparent;color:var(--muted);width:16px;height:16px;border-radius:4px;font-size:12px;line-height:1;display:none;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
 .doctab:hover .doctabclose,.doctab.on .doctabclose{display:inline-flex}
 .doctabclose:hover{background:var(--danger-bg);color:var(--danger)}
+@container (max-width:70px){
+  .doctab:not(.on) .doctabclose{display:none}
+  .doctabtitle{margin-left:5px;-webkit-mask-image:linear-gradient(to left,transparent,#000 7px);mask-image:linear-gradient(to left,transparent,#000 7px)}
+}
 .doctabadd{border:none;background:transparent;color:var(--muted);font-size:16px;line-height:1;width:28px;height:28px;border-radius:6px;cursor:pointer;flex-shrink:0;margin-left:2px;display:flex;align-items:center;justify-content:center}
 .doctabadd:hover{background:var(--tint);color:var(--amber2)}
 .doctabadd:disabled{opacity:.35;cursor:default}
@@ -11695,7 +11701,7 @@ let TYPE='QTN2', INDEX=[], items=[], EDITING=null, EDITING_DRAFT=null, CLEAN_SIG
 // restoreActiveTabIntoForm near loadDraft() below for the actual logic —
 // kept next to TYPE/items/EDITING here since it's the same category of
 // "what document(s) are currently being worked on" state, just multiplied
-// by up to 10 instead of assumed singular.
+// by up to MAX_DOC_TABS instead of assumed singular.
 let DOC_TABS={QTN2:[],INV:[],DO:[],PO:[],CAT:[],EXP:[]}, ACTIVE_TAB={QTN2:0,INV:0,DO:0,PO:0,CAT:0,EXP:0};
 // Index of the tab that should play its .entering open-animation on the
 // VERY NEXT renderDocTabs() call, then null itself out — set by
@@ -11703,7 +11709,7 @@ let DOC_TABS={QTN2:[],INV:[],DO:[],PO:[],CAT:[],EXP:[]}, ACTIVE_TAB={QTN2:0,INV:
 // LATER unrelated render (title refresh, a different tab's switch) never
 // replays it on the wrong tab or replays it at all.
 let JUST_OPENED_TAB_I=null;
-const MAX_DOC_TABS=10;
+const MAX_DOC_TABS=40;  // as many as still fit side by side in a normal window
 async function loadUnits(){const r=await fetch('/api/units').then(r=>r.json());if(r.units&&r.units.length)UNITS=r.units}
 const $=id=>document.getElementById(id);
 function escHtml(s){return (s??'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
@@ -21257,6 +21263,7 @@ function openNewDocTab(){
   if(EDIT_MODE)return;
   const tabs=DOC_TABS[TYPE];
   if(tabs.length>=MAX_DOC_TABS){toast(MAX_DOC_TABS+' tabs open — close one first');return}
+  releaseTabWidths();
   snapshotActiveTab();
   tabs.push({data:null,editing:null,editingDraft:null});
   ACTIVE_TAB[TYPE]=tabs.length-1;
@@ -21268,6 +21275,7 @@ function closeDocTab(i,ev){
   if(!tabs||tabs.length<=1)return;  // never close the last tab — there must always be a document showing
   const wasActive=(i===ACTIVE_TAB[TYPE]);
   if(wasActive)snapshotActiveTab();
+  if(ev)holdTabWidths(i);
   const tab=tabs[i];
   if(tab.data&&tab.data.company&&!(tab.cleanSig&&docSig(tab.data)===tab.cleanSig)){
     // Same save the 5s autosave loop already does (see startDraftAutosaveLoop's
@@ -21296,14 +21304,60 @@ function closeDocTab(i,ev){
   // stops it from double-firing if both do.
   const el=$('doctabstrip')&&$('doctabstrip').querySelector('.doctab[data-i="'+i+'"]');
   let ran=false;
-  const finish=()=>{if(ran)return;ran=true;$('doctabstrip').style.pointerEvents='';renderDocTabs()};
+  const finish=()=>{if(ran)return;ran=true;$('doctabstrip').classList.remove('closing');renderDocTabs()};
   if(el&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
     el.classList.add('leaving');
-    $('doctabstrip').style.pointerEvents='none';  // its tab numbers are one off until the redraw
+    $('doctabstrip').classList.add('closing');  // its tab numbers are one off until the redraw
     el.addEventListener('animationend',finish,{once:true});
     setTimeout(finish,200);
   }else finish();
 }
+// Called just before tab i closes by mouse. Every width stays as it is, or,
+// when the last tab closes, the others share the room up to its right edge,
+// so either way the next × is under the pointer.
+function holdTabWidths(i){
+  const strip=$('doctabstrip'),els=[...strip.querySelectorAll('.doctab')],n=els.length-1;
+  if(!els[i]||n<1)return;
+  const w=el=>el.offsetWidth,on=els.find(el=>el.classList.contains('on')),off=els.find(el=>el!==on);
+  let tw=w(off),onw=on?w(on):tw;
+  if(i===n){
+    const room=els[n].offsetLeft+w(els[n])-els[0].offsetLeft-2*(n-1);
+    tw=onw=Math.min(180,room/n);
+    if(onw<84){onw=84;tw=n>1?Math.max(0,(room-84)/(n-1)):84}
+  }
+  strip.style.setProperty('--tabw',tw+'px');strip.style.setProperty('--tabonw',onw+'px');
+  strip.classList.add('hold')}
+function releaseTabWidths(){$('doctabstrip').classList.remove('hold')}
+// Hover card: with many tabs only the first letters fit, and two tabs of the
+// same client differ only by their number.
+let TABCARD_T=0;
+function hideTabCard(){clearTimeout(TABCARD_T);const c=$('tabcard');if(c)c.remove()}
+function showTabCard(el){
+  const tab=DOC_TABS[TYPE]&&DOC_TABS[TYPE][+el.dataset.i];
+  hideTabCard();
+  if(!tab||!el.isConnected)return;
+  const d=tab.data||{},c=document.createElement('div'),b=document.createElement('b');
+  c.id='tabcard';b.textContent=docTabTitle(tab);
+  c.append(b,[LABEL[TYPE],d.number].filter(Boolean).join(' '));
+  document.body.appendChild(c);
+  const r=el.getBoundingClientRect();
+  c.style.top=(r.bottom+6)+'px';
+  c.style.left=Math.max(8,Math.min(r.left,innerWidth-c.offsetWidth-8))+'px'}
+function initDocTabStrip(){
+  const strip=$('doctabstrip');
+  strip.addEventListener('mouseleave',()=>{releaseTabWidths();hideTabCard()});
+  strip.addEventListener('mouseover',e=>{
+    const el=e.target.closest('.doctab');
+    if(el&&el.contains(e.relatedTarget))return;
+    const open=!!$('tabcard');hideTabCard();
+    if(el)TABCARD_T=setTimeout(()=>showTabCard(el),open?0:350)});
+  strip.addEventListener('mousedown',e=>{hideTabCard();if(e.button===1)e.preventDefault()});
+  strip.addEventListener('dragstart',hideTabCard);
+  // the mouse wheel button closes a tab, as in Chrome
+  strip.addEventListener('auxclick',e=>{
+    const el=e.target.closest('.doctab');if(e.button===1&&el)closeDocTab(+el.dataset.i,e)});
+  window.addEventListener('resize',releaseTabWidths)}
+function docTabTitle(tab){return (tab.data&&(plainName(tab.data.company)||tab.data.product_name))||'New '+LABEL[TYPE]}
 // Reorder via drag — same shared dragRowStart/dragColOver/dragColLeave/
 // dragRowEnd primitives and the same before/after cursor-half math as the
 // Ordering Table's own variant tabs (ordVariantDrop) use, just splicing
@@ -21329,13 +21383,14 @@ function docTabDrop(e,targetI){
   renderDocTabs()}
 function renderDocTabs(){
   const el=$('doctabstrip');if(!el)return;
+  hideTabCard();
   if(!VISIBLE_TYPES.includes(TYPE)){el.innerHTML='';return}
   const tabs=DOC_TABS[TYPE],active=ACTIVE_TAB[TYPE];
   el.innerHTML=tabs.map((tab,i)=>{
-    const title=escHtml((tab.data&&(plainName(tab.data.company)||tab.data.product_name))||'New '+LABEL[TYPE]);
+    const title=escHtml(docTabTitle(tab));
     return '<div class="dragrow doctab'+(i===active?' on':'')+(i===JUST_OPENED_TAB_I?' entering':'')+'" data-i="'+i+'" draggable="true" '+
       'ondragstart="dragRowStart(event,{kind:\'doctab\',i:'+i+'})" ondragover="dragColOver(event)" ondragleave="dragColLeave(event)" ondrop="docTabDrop(event,'+i+')" ondragend="dragRowEnd(event)" '+
-      'onclick="switchDocTab(\''+TYPE+'\','+i+')" title="'+title+'">'+
+      'onclick="switchDocTab(\''+TYPE+'\','+i+')" aria-label="'+title+'">'+
       '<span class=doctabtitle>'+title+'</span>'+
       (tabs.length>1?'<button type=button class=doctabclose onclick="closeDocTab('+i+',event)" title="Close tab">×</button>':'')+
       '</div>'
@@ -24734,7 +24789,7 @@ function canMakeDoc(t){const l=docAccessLevel(t);return l==='full'||l==='create'
 function bootApp(){
   // The first form and its preview wait for the profile, or they are made
   // in the default ARTEMIS format before the real profile is known.
-  ribInit();ribInitLists();Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
+  ribInit();ribInitLists();initDocTabStrip();Promise.all([loadUnits(),loadBrands().catch(()=>{})]).then(()=>{setType('QTN2');$('title').textContent='Menu'});loadCfg();loadHomeFollowups();loadClients();loadClientsView();checkUnfinishedDraftsOnLaunch();
   initUpdateChecking(); // respects the "check for updates on each start" preference — see Update Center
   loadCatSpecLabels();loadCatFinishColors();loadCatBadgeLibrary();loadCatBadgeProfiles();loadCatSeriesLabels();loadCatFamilyLabels();loadCatOrdCategories();loadCatModelNoOptions();loadCatCctOptions();loadCatControlsOptions();loadCatVoltageOptions();loadCatPowerOptions();loadCatBeamAngleOptions();loadCatCutOutOptions();loadCatOptionsOptions();loadCatSizeIndex();loadCatShapes();loadCatSpecValues();loadCatPinned();loadCatStandardFillFields();loadCatStandardFillValues();loadExpPaymentMethods();loadExpEmployees();loadExpCategories();loadExpProducts();loadExpDescriptions();loadNotePhrases();
   renderCatBadges();renderCatSpecs();renderCatFinish();renderCatImages();renderCatOrdTable();renderExpItems();renderExpEmployeeField('');renderExpCategoryField('');

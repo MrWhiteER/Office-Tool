@@ -3687,3 +3687,11 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Deleting also takes the pin away and is remembered in `cat_removed_values` {kind: [values]}: family datasheets, defaults in `load_cfg`,
   or passing through a box that still holds the value (`catDeletedUntouched`) don't bring it back. Typing or pinning it again does.
 - Datasheets already made keep the value. The limit of 5 own wattages is gone. No PDF change.
+
+## Document tabs with many open: like Chrome (2026-12-26)
+
+- Up to 40 tabs per document type (`MAX_DOC_TABS`, was 10). They shrink together and always fit, never scroll (Edy). The open tab
+  keeps at least 84px and its ×; a tab under 70px loses its × so a click opens it (`@container` rule on `.doctab`).
+- `holdTabWidths`: while tabs are closed with the mouse the widths stay, so the next × is under the pointer; released when it leaves.
+- `#tabcard` on hover: full name, type and number. The wheel button closes a tab. Listeners sit on the strip (`initDocTabStrip`),
+  since `renderDocTabs` rebuilds the tabs.
