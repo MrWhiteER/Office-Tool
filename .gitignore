@@ -95,3 +95,4 @@ _backups/
 admin_rules_cache.json
 approvals.json
 password_resets.json
+_drafts_cloud.json

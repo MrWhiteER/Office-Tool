@@ -101,6 +101,8 @@ def build_zip(reason="daily"):
                 summary["local_files"] += 1
             elif os.path.isdir(src):
                 for root, _dirs, files in os.walk(src):
+                    if part == "drafts" and os.path.basename(root) == "photos":
+                        continue   # hundreds of MB; they have their own cloud copy (_sync_drafts_to_cloud)
                     for fn in files:
                         if fn.endswith(".tmp"):
                             continue

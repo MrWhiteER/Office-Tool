@@ -20,6 +20,7 @@ import audit
 import backup
 import pc_health
 import photo_store
+import drafts_store
 import google_oauth
 import scanner
 import price_match
@@ -1460,11 +1461,9 @@ def _migrate_clients_to_cloud():
         f.write(datetime.date.today().isoformat())
 
 # ---------------------------------------------------------------- drafts (save in-progress work before Generate, any doc type)
-DRAFTS_DIR = os.path.join(engine.DATA_BASE, "drafts")
-
-def _drafts_path(brand):
-    return os.path.join(DRAFTS_DIR, f"{brand}.json")
-
+# How they are kept safe on the disk: see drafts_store.py. Everything here
+# passes drafts around with their photos as "draftphoto:<sha1>" references;
+# drafts_store.with_photos() puts the real ones back.
 def _name_draft(d, company):
     plain = _plain_if_html(company)
     d["company"] = plain
@@ -1472,94 +1471,69 @@ def _name_draft(d, company):
     if isinstance(d.get("data"), dict):
         d["data"]["company"] = company
 
+def _heal_draft_name(d):
+    if d and "&" in str(d.get("company") or ""):   # names saved as "Ali &amp;amp; Sons"
+        _name_draft(d, engine.clean_name(d["company"]))
+    return d
+
 def load_drafts(brand=None):
-    brand = (brand or current_brand()).upper()
-    path = _drafts_path(brand)
-    if not os.path.exists(path):
-        return []  # genuinely no drafts saved yet for this brand
-    with open(path, encoding="utf-8") as f:
-        drafts = json.load(f)
-    for d in drafts:  # heal names saved as "Ali &amp;amp; Sons"
-        if "&" in str(d.get("company") or ""):
-            _name_draft(d, engine.clean_name(d["company"]))
-    return drafts
-    # Deliberately NOT catching ValueError (corrupt JSON) here — a file that
-    # exists but fails to parse is not the same thing as "no drafts", and
-    # treating it that way silently is exactly what let one real draft get
-    # permanently wiped: a caller that reads "[]" back on a transient/bad
-    # read, then saves that "[]" (plus whatever it's adding) right back,
-    # overwriting the real content that was actually still sitting in the
-    # file the whole time. Let it raise instead — a loud 500 leaves the file
-    # on disk untouched for a human to look at, instead of quietly destroying
-    # it.
+    return [_heal_draft_name(d) for d in drafts_store.load((brand or current_brand()).upper())]
 
-def save_drafts(brand, drafts):
-    os.makedirs(DRAFTS_DIR, exist_ok=True)
-    path = _drafts_path(brand.upper())
-    # One rolling backup of whatever was there immediately before this write
-    # — cheap insurance against exactly the failure mode above (or any other
-    # bug that computes a wrong `drafts` list): the previous state is always
-    # one file away, not gone the moment a bad save lands.
-    if os.path.exists(path):
+# Cloud copy of the drafts, for when this whole PC is lost: one small object
+# per draft and one per photo, under this PC's own name (it used to be one
+# object per brand that every PC overwrote). Only what changed is sent, at
+# most every 45 seconds; what is gone here is removed there. _DRAFTS_CLOUD_FILE
+# remembers what was sent, so work done offline goes up later.
+_DRAFTS_CLOUD_FILE = os.path.join(engine.DATA_BASE, "_drafts_cloud.json")
+
+def _drafts_cloud_prefix():
+    return photo_store.SYSTEM_PREFIX + "drafts_backup/" + backup._safe_pc() + "/"
+
+def _drafts_cloud_photo(sha):
+    if not photo_store.is_configured():
+        return None
+    return photo_store.get_bytes(_drafts_cloud_prefix() + f"photos/{sha}.txt")[0].decode("utf-8")
+drafts_store._fetch_photo = _drafts_cloud_photo
+
+def _sync_drafts_to_cloud():
+    try:
+        with open(_DRAFTS_CLOUD_FILE, encoding="utf-8") as f:
+            sent = json.load(f)
+    except (OSError, ValueError):
+        sent = {}
+    want = drafts_store.cloud_files()
+    try:
+        for name, sig in want.items():
+            if sent.get(name) == sig:
+                continue
+            try:
+                raw = drafts_store.cloud_read(name)
+            except FileNotFoundError:
+                continue   # deleted a moment ago
+            photo_store.put_bytes(_drafts_cloud_prefix() + name, raw,
+                                  content_type="application/json" if name.endswith(".json") else "text/plain",
+                                  allow_bundled_write=True)
+            sent[name] = sig
+        for name in [n for n in sent if n not in want]:
+            photo_store.delete_key(_drafts_cloud_prefix() + name, allow_bundled_write=True)
+            del sent[name]
+    finally:
+        tmp = _DRAFTS_CLOUD_FILE + f".{uuid.uuid4().hex}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(sent, f)
+        os.replace(tmp, _DRAFTS_CLOUD_FILE)
+
+def _drafts_cloud_loop():
+    drafts_store.DIRTY.set()
+    while True:
+        drafts_store.DIRTY.wait()
+        drafts_store.DIRTY.clear()
         try:
-            shutil.copyfile(path, path + ".bak")
-        except OSError:
-            pass
-    # Write-then-rename so a save that's interrupted partway (crash, killed
-    # process) can never leave a half-written, unreadable JSON file behind —
-    # same pattern as engine.stamp_catalogue_page_numbers's tmp_path swap.
-    # tmp_path MUST be unique per call, not a fixed `path + ".tmp"` — a real
-    # incident traced a corrupted drafts file (readable JSON followed by a
-    # multi-MB run of NUL bytes, then a fragment of a second, unrelated
-    # draft) to exactly that shared name: two callers racing (this app plus
-    # a second process pointed at the same DATA_BASE — a dev sandbox in the
-    # incident, but any two concurrent writers to the same brand would do
-    # it) each opened the SAME tmp_path in 'w' mode, so the second truncated
-    # it out from under the first's still-open handle; the first then kept
-    # writing at its old file offset, which Windows zero-fills as a sparse
-    # gap past the new, shorter EOF. os.replace() is atomic, but that
-    # guarantee is worthless if two writers already stomped the same file
-    # before either renamed it.
-    tmp_path = path + f".{os.getpid()}.{uuid.uuid4().hex}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(drafts, f, indent=2)
-    os.replace(tmp_path, path)
-    _backup_drafts_to_cloud_async(brand.upper(), drafts)
-
-# Per explicit request ("the software can crash... save the latest data
-# silently every 5 seconds... cloud can work at its max time, but it also
-# should save in cache/short-term memory locally"): the frontend now calls
-# /api/drafts (which lands right here) every 5s while a document Build
-# screen is open (see startDraftAutosaveLoop() in the page script), not just
-# on tab-switch/close like before. The local write above already happens on
-# EVERY one of those calls — fast, atomic, no network dependency, so a hard
-# crash never loses more than ~5s of work regardless of what happens below.
-# This is the SEPARATE, slower half: best-effort mirrors the same drafts
-# file to R2 too, so the in-progress work survives even losing this whole
-# install, not just a crash of it — deliberately decoupled from the 5s local
-# cadence (a real cloud PUT every 5s, per document, is the exact cost this
-# feature was asked to avoid) via a simple per-brand cooldown.
-_DRAFTS_CLOUD_LAST_UPLOAD = {}
-_DRAFTS_CLOUD_MIN_INTERVAL = 45  # seconds between cloud backups of the SAME brand's drafts
-
-def _backup_drafts_to_cloud_async(brand, drafts):
-    now = time.time()
-    if now - _DRAFTS_CLOUD_LAST_UPLOAD.get(brand, 0) < _DRAFTS_CLOUD_MIN_INTERVAL:
-        return
-    _DRAFTS_CLOUD_LAST_UPLOAD[brand] = now
-    payload = json.dumps(drafts, indent=2).encode("utf-8")
-    def _do():
-        try:
-            key = photo_store.SYSTEM_PREFIX + "drafts_backup/" + brand + ".json"
-            # allow_bundled_write=True — same reasoning as accounts.py's
-            # save_user_setting(): a user's own in-progress work backing
-            # itself up must work from any install, not just the admin's.
-            photo_store.put_bytes(key, payload, content_type="application/json", allow_bundled_write=True)
+            if photo_store.is_configured():
+                _sync_drafts_to_cloud()
         except Exception:
-            pass  # best-effort — a failed backup must never surface as a
-            # failed (local) draft save; it just means this snapshot stays
-            # local-only until the next successful one goes through
-    threading.Thread(target=_do, daemon=True).start()
+            drafts_store.DIRTY.set()   # offline: everything not sent yet goes next time
+        time.sleep(45)
 
 # ---------------------------------------------------------------- Recycle Bin (documents/photos/drafts move here instead of deleting outright)
 # One shared, R2-synced manifest — same "single global JSON, not per-brand"
@@ -1567,7 +1541,7 @@ def _backup_drafts_to_cloud_async(brand, drafts):
 # own brand argument entirely), since a Recycle Bin split per-brand would
 # just mean two installs disagree about what's in "the" bin. Every writer
 # below re-reads from disk first (never holds a cached copy across a
-# request) and saves via the SAME unique-tmp-path fix save_drafts() already
+# request) and saves via the SAME unique-tmp-path fix drafts already
 # needed after a real corruption incident (see that function's own comment)
 # — this file will be written from far more call sites (3 delete endpoints,
 # restore, purge, empty, settings, the sweep loop, across every install)
@@ -1598,7 +1572,7 @@ def load_trash():
 def save_trash(trash):
     os.makedirs(TRASH_DIR, exist_ok=True)
     payload = json.dumps(trash, indent=2, ensure_ascii=False)
-    # Same unique-tmp-path write-then-rename as save_drafts() — see that
+    # Same unique-tmp-path write-then-rename as drafts_store._write() — see that
     # function's own comment for the exact corruption this avoids.
     tmp_path = TRASH_CACHE_FILE + f".{os.getpid()}.{uuid.uuid4().hex}.tmp"
     with open(tmp_path, "wb") as f:   # same bytes as the cloud copy, see _sync_trash_from_cloud
@@ -4501,7 +4475,7 @@ def api_delete_client():
 # current user's own drafts. Drafts saved before this change have no owner
 # — they stay visible to everyone (so nothing silently disappears) and the
 # first user who saves one again (autosave included) claims it.
-_DRAFTS_LOCK = threading.RLock()   # read-change-write of drafts/<brand>.json, one request at a time
+_DRAFTS_LOCK = drafts_store.LOCK   # read-change-write of a draft, one request at a time
 
 def _drafts_locked(fn):
     @functools.wraps(fn)
@@ -4534,7 +4508,84 @@ def api_drafts():
     # Without this, switching brands mid-edit (or an autosave firing after a
     # brand switch) could silently strand a real draft where the user would
     # never see it again.
-    return jsonify({"drafts": _visible_drafts(current_brand())})
+    return jsonify({"drafts": _draft_rows(current_brand())})
+
+# The datasheet's three standard pictures, as the Drafts list shows them.
+_DRAFT_PICS = ("main_photo", "lifestyle_photo", "dimension_diagram")
+
+def _draft_row(d):
+    """What the lists need. The form itself (_draft_visible drafts only) comes
+    from /api/draft when a draft is opened: with photos in every draft the
+    whole list would be hundreds of MB."""
+    data = d.get("data") or {}
+    row = {k: d.get(k) for k in ("id", "doc_type", "company", "label", "updated")}
+    if d.get("doc_type") == "CAT":
+        row["category"] = _plain_if_html(data.get("series") or "").strip()
+        row["pics"] = [(data.get(k) or "").replace(drafts_store.REF, "") if str(data.get(k) or "").startswith(drafts_store.REF)
+                       else bool(data.get(k)) for k in _DRAFT_PICS]
+    return row
+
+def _draft_rows(brand):
+    return [_draft_row(d) for d in _visible_drafts(brand)]
+
+def _find_draft(did):
+    """(brand it is kept under, draft) of one of the user's own drafts."""
+    for b in dict.fromkeys((current_brand(), "SOLOLUCE")):
+        d = _heal_draft_name(drafts_store.read(b, did))
+        if d and _draft_visible(d) and (b == current_brand() or d.get("doc_type") == "CAT"):
+            return b, d
+    return None, None
+
+@app.get("/api/draft")
+def api_draft():
+    _b, d = _find_draft(request.args.get("id", ""))
+    if not d:
+        return jsonify({"error": "This draft is not there any more."}), 404
+    missing = []
+    d = drafts_store.with_photos(d, missing)
+    return jsonify({"draft": d, "missing_photos": len(missing)})
+
+@app.get("/api/draft-thumb")
+def api_draft_thumb():
+    """Small picture for the Drafts list. ?p= is the photo's fingerprint, so
+    the browser may keep it for good."""
+    sha = request.args.get("p", "")
+    if not re.match(r"^[0-9a-f]{40}$", sha):
+        return "", 404
+    folder = os.path.join(engine.DATA_BASE, "_cs_cache")
+    path = os.path.join(folder, f"draft_{sha}.png")
+    if not os.path.exists(path):
+        uri = drafts_store.read_photo(sha)
+        if not uri:
+            return "", 404
+        try:
+            from PIL import Image, ImageOps
+            im = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.b64decode(uri.split(",", 1)[1]))))
+            im = im.convert("RGBA")
+            im.thumbnail((192, 192))
+            os.makedirs(folder, exist_ok=True)
+            tmp = path + f".{uuid.uuid4().hex}.tmp"
+            im.save(tmp, "PNG")
+            os.replace(tmp, path)
+        except Exception:
+            return "", 404
+    resp = send_file(path, mimetype="image/png")
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
+
+@app.get("/api/draft-history")
+def api_draft_history():
+    b, d = _find_draft(request.args.get("id", ""))
+    return jsonify({"copies": drafts_store.history(b, d["id"]) if d else []})
+
+@app.post("/api/draft-restore")
+@_drafts_locked
+def api_draft_restore():
+    body = request.json or {}
+    b, d = _find_draft(body.get("id", ""))
+    if not d or not drafts_store.restore(b, d["id"], body.get("stamp", "")):
+        return jsonify({"error": "That older copy is not there any more."}), 404
+    return jsonify({"drafts": _draft_rows(current_brand())})
 
 @app.post("/api/drafts")
 @_drafts_locked
@@ -4557,10 +4608,9 @@ def api_save_draft():
     # user just picked a different brand while a CAT draft was still open)
     # would silently file it under the wrong brand instead.
     brand = "SOLOLUCE" if doc_type == "CAT" else current_brand()
-    drafts = load_drafts(brand)
     did = (body.get("id") or "").strip()
     record = {
-        "id": did or f"d_{int(datetime.datetime.now().timestamp() * 1000)}",
+        "id": did if drafts_store.valid_id(did) else drafts_store.new_id(),
         "doc_type": doc_type,
         "data": data,
         "owner": _draft_owner(),
@@ -4571,21 +4621,15 @@ def api_save_draft():
         # A late autosave for a draft that Generate already turned into a
         # real document; saving it would bring the finished draft back.
         return jsonify({"draft": None, "skipped": "generated"})
-    existing = next((d for d in drafts if d["id"] == record["id"]), None)
+    existing = drafts_store.read(brand, record["id"])
     if existing and not _draft_visible(existing):
         # Someone else's draft under the same id — never overwrite it; this
         # save becomes a new draft of the current user's own instead.
-        record["id"] = f"d_{int(datetime.datetime.now().timestamp() * 1000)}"
-        existing = None
-    if existing:
-        drafts[drafts.index(existing)] = record
-    else:
-        drafts.append(record)
-    save_drafts(brand, drafts)
-    return jsonify({"draft": record})
+        record["id"] = drafts_store.new_id()
+    return jsonify({"draft": _draft_row(drafts_store.write(brand, record))})
 
 # Recycle Bin — a manually deleted draft is captured here before it's
-# dropped from drafts/<brand>.json. NOT used for the auto-cleanup that
+# deleted. NOT used for the auto-cleanup that
 # fires the instant a draft becomes a real generated document
 # (generate()'s own JS success handler passes skip_trash — see
 # api_delete_draft below) since that draft didn't get lost, it graduated
@@ -4597,7 +4641,7 @@ def _trash_draft(draft, brand, deleted_by):
         "id": trash_id, "kind": "draft", "brand": brand,
         "label": draft.get("label") or draft.get("company") or "(untitled)",
         "deleted_at": datetime.datetime.now().isoformat(), "deleted_by": deleted_by,
-        "restore_info": {"brand": brand, "payload": draft},
+        "restore_info": {"brand": brand, "payload": drafts_store.with_photos(draft)},
     }
     trash = load_trash()
     trash["items"].append(item)
@@ -4607,15 +4651,11 @@ def _trash_draft(draft, brand, deleted_by):
 def _trash_restore_draft(item):
     ri = item["restore_info"]
     brand = ri["brand"]
-    drafts = load_drafts(brand)
     payload = dict(ri["payload"])
-    # Draft ids are a millisecond timestamp (see api_save_draft) — a
-    # collision on restore is not a realistic risk, but cheap insurance
-    # against ever silently overwriting a draft that reused the freed-up id.
-    if any(d["id"] == payload.get("id") for d in drafts):
-        payload["id"] = f"d_{int(datetime.datetime.now().timestamp() * 1000)}"
-    drafts.append(payload)
-    save_drafts(brand, drafts)
+    # Never on top of a draft that has the same id by now.
+    if not drafts_store.valid_id(payload.get("id")) or drafts_store.read(brand, payload["id"]):
+        payload["id"] = drafts_store.new_id()
+    drafts_store.write(brand, payload)
 
 def _trash_purge_draft(item):
     pass  # nothing to clean up — the payload simply drops with the manifest entry
@@ -4626,29 +4666,18 @@ def api_delete_draft():
     body = request.json or {}
     did = body.get("id", "")
     skip_trash = bool(body.get("skip_trash"))
-    brand = current_brand()
-    all_drafts = load_drafts(brand)
-    found = next((d for d in all_drafts if d["id"] == did and _draft_visible(d)), None)
-    found_brand = brand
-    if found:
-        save_drafts(brand, [d for d in all_drafts if d is not found])
-    # A CAT draft returned by GET /api/drafts while on a different brand (see
-    # above) actually lives in Sololuce's own bucket — delete it there too,
-    # or its "Delete" button would silently no-op instead of removing it.
-    if brand != "SOLOLUCE":
-        sololuce_drafts = load_drafts("SOLOLUCE")
-        if found is None:
-            sfound = next((d for d in sololuce_drafts if d["id"] == did and _draft_visible(d)), None)
-            if sfound:
-                found, found_brand = sfound, "SOLOLUCE"
-                save_drafts("SOLOLUCE", [d for d in sololuce_drafts if d is not sfound])
+    # (_find_draft also looks in Sololuce's own bucket: that is where a CAT
+    # draft shown while on a different brand actually lives.)
+    found_brand, found = _find_draft(did)
     if skip_trash and did:
         # This draft just became a real document (generate()'s cleanup). An
         # autosave already on its way must not bring it back.
         _GRADUATED_DRAFT_IDS.add(did)
-    if found and not skip_trash:
-        _trash_draft(found, found_brand, session.get("user"))
-    return jsonify({"drafts": _visible_drafts(brand)})
+    if found:
+        if not skip_trash:
+            _trash_draft(found, found_brand, session.get("user"))   # first, so it is never in neither place
+        drafts_store.delete(found_brand, found["id"])
+    return jsonify({"drafts": _draft_rows(current_brand())})
 
 # Drafts that are already finished documents. Edy (2026-12-04) had 19
 # datasheet drafts, 15 of them exact copies of datasheets already generated:
@@ -4659,11 +4688,11 @@ def api_delete_draft():
 # and either holds exactly the draft's content, or was saved after the
 # draft's last change. A draft with newer, different content is kept.
 _DRAFT_CMP_IGNORE = {"replace", "input_history"}
-_SIDECAR_CACHE = {}   # path -> (mtime, comparable json string)
+_SIDECAR_CACHE = {}   # path -> (mtime, fingerprint of the form)
 
 def _draft_cmp(data):
-    return json.dumps({k: v for k, v in (data or {}).items() if k not in _DRAFT_CMP_IGNORE},
-                      sort_keys=True)
+    return hashlib.md5(json.dumps({k: v for k, v in (data or {}).items() if k not in _DRAFT_CMP_IGNORE},
+                                  sort_keys=True).encode("utf-8")).hexdigest()
 
 def _sidecar_cmp(path):
     try:
@@ -4701,14 +4730,17 @@ def _draft_finished_doc(d):
         updated = datetime.datetime.fromisoformat(d.get("updated") or "").timestamp()
     except ValueError:
         updated = None
-    mine = _draft_cmp(data)
+    mine = None
     for r in recs:
         if dtype != "CAT" and not _num_eq(r.get("number"), data.get("number")):
             continue
         path = r["path"]
         side = engine.sidecar_path(path) if dtype in engine.HTML_DOC_TYPES else None
-        if side and os.path.exists(side) and _sidecar_cmp(side) == mine:
-            return path
+        if side and os.path.exists(side):
+            if mine is None:   # photos are only read when there is something to compare with
+                mine = _draft_cmp(drafts_store.with_photos(d)["data"])
+            if _sidecar_cmp(side) == mine:
+                return path
         # Sidecars/xlsx keep their generate time (a datasheet re-render only
         # rewrites the PDF), so this is "generated after the draft's last edit".
         stamp_path = side if side and os.path.exists(side) else path
@@ -4739,18 +4771,12 @@ def api_drafts_clear_finished():
     """Move every finished draft (see above) to the Recycle Bin."""
     brand = current_brand()
     found = _finished_drafts(brand)
-    ids = {d["id"] for d, _doc in found}
-    user = session.get("user")
-    for b in {brand, "SOLOLUCE"}:
-        drafts = load_drafts(b)
-        keep, gone = [], []
-        for d in drafts:
-            (gone if d["id"] in ids and _draft_visible(d) else keep).append(d)
-        if gone:
-            save_drafts(b, keep)
-            for d in gone:
-                _trash_draft(d, b, user)
-    return jsonify({"cleared": len(ids), "drafts": _visible_drafts(brand)})
+    for b, d in [_find_draft(d["id"]) for d, _doc in found]:
+        if not d:
+            continue
+        _trash_draft(d, b, session.get("user"))
+        drafts_store.delete(b, d["id"])
+    return jsonify({"cleared": len(found), "drafts": _draft_rows(brand)})
 
 _CLIENT_CONTACT_FIELDS = ("attn", "address", "po_box", "city", "country", "phone", "landline", "email", "website", "trn")
 
@@ -8226,6 +8252,28 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .autocomplete{position:fixed;background:var(--glass-bg);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:var(--shadow-md);z-index:240;max-height:220px;overflow:auto;display:none;animation:brandOpen .16s cubic-bezier(.23,1,.32,1)}
 .acitem{padding:7px 12px;font-size:13px;cursor:pointer;white-space:nowrap}
 .acitem:hover,.acitem.hi{background:var(--tint)}
+/* Drafts list (Edy picked the side menu, 2026-12-26) */
+.dfsplit{display:grid;grid-template-columns:238px minmax(0,1fr);gap:18px;align-items:start}
+.dfside{background:var(--card-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-sm);padding:8px;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+.dfside button{display:flex;justify-content:space-between;gap:8px;width:100%;border:none;background:transparent;color:var(--ink);font-family:inherit;font-size:13px;font-weight:600;line-height:1.3;text-align:left;padding:8px 10px;border-radius:var(--r-sm);cursor:pointer}
+.dfside button span{color:var(--muted);font-variant-numeric:tabular-nums}
+.dfside button:hover{background:var(--surface-2)}
+.dfside button.on{background:var(--tint);color:var(--amber2)}
+.dfside button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
+.dfside .dfsh{font-size:11.5px;font-weight:700;color:var(--muted);padding:10px 10px 4px}
+.dfhead{display:flex;align-items:baseline;gap:8px;margin:0 2px 8px;font-size:14px;font-weight:700}
+.dfhead span{font-size:12.5px;font-weight:600;color:var(--muted)}
+.dfpics{display:flex;gap:6px;flex-shrink:0}
+.dfpic{width:64px;height:42px;border-radius:7px;border:1.5px dashed var(--border);background:var(--surface-2);color:var(--muted);font-size:9.5px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.dfpic.has{border:1px solid var(--line);background:#fff;color:#74716a}
+.dfpic img{width:100%;height:100%;object-fit:contain;display:block}
+.dfname{flex:1;min-width:0}.dfname b{display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dfname span{font-size:12px;color:var(--muted)}
+.dfst{font-size:11.5px;font-weight:700;border-radius:20px;padding:4px 10px;min-width:104px;text-align:center;white-space:nowrap;flex-shrink:0;background:var(--warning-bg);color:var(--warning)}
+.dfst.ok{background:var(--success-bg);color:var(--success)}
+.dfgroup{font-size:11.5px;font-weight:700;color:var(--muted);padding:10px 8px 3px}
+#resumedrafts-list{max-height:52vh}
+@media(max-width:900px){.dfsplit{grid-template-columns:1fr}.dfside{position:static;max-height:none}}
 .finisheddrafts{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px;line-height:1.35;padding:8px 10px;margin:0 0 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg,#f7f7f8)}
 .finisheddrafts.hide{display:none}
 .finisheddrafts .btn{flex-shrink:0;padding:5px 10px;font-size:12px}
@@ -11175,6 +11223,10 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
   <input id=ctp-search placeholder="Search countries…" oninput=renderCountryPicker()>
   <div class=cplist id=ctp-list></div>
 </div>
+<div class=clientpicker id=draftcopies style="width:320px">
+  <div class=revtitle>Older copies</div>
+  <div class=cplist id=draftcopies-list style="max-height:300px;margin:0"></div>
+</div>
 <div class=clientpicker id=draftspicker>
   <input id=dp-search placeholder="Search drafts…" oninput=renderDraftsPicker()>
   <div class="finisheddrafts hide" id=dp-finished></div>
@@ -11330,6 +11382,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <div class=clientmodalbody>
       <p class=muted style="font-size:12.5px;margin:0 0 10px">Pick up where you left off, or dismiss to start fresh.</p>
       <div class="finisheddrafts hide" id=rd-finished></div>
+      <input id=rd-search placeholder="Search drafts…" oninput=renderResumeDraftsList() style="margin-bottom:8px">
       <div class=cplist id=resumedrafts-list></div>
     </div>
   </div>
@@ -20680,19 +20733,28 @@ function findOpenTabsForDraft(id){
   return hits}
 function renderDraftsPicker(){
   const q=($('dp-search').value||'').trim().toLowerCase();
-  const rows=DRAFTS.filter(d=>!q||(d.label||'').toLowerCase().includes(q)).sort((a,b)=>(b.updated||'').localeCompare(a.updated||''));
-  $('dp-list').innerHTML=rows.length?rows.map(d=>{
+  const rows=DRAFTS.filter(d=>!q||(d.label+' '+draftCat(d)).toLowerCase().includes(q)).sort((a,b)=>(b.updated||'').localeCompare(a.updated||''));
+  $('dp-list').innerHTML=rows.length?draftGroupsHtml(rows,d=>{
     const hits=findOpenTabsForDraft(d.id);
     const isActive=hits.some(h=>h.active);
     const badge=isActive?'<span class=draftopenbadge title="Open in your current tab">● Active tab</span>'
       :hits.length?'<span class="draftopenbadge open" title="Open in another tab ('+escHtml(LABEL[hits[0].t]||hits[0].t)+')">● Open</span>':'';
     return '<div class=cpitem style="justify-content:space-between" onclick="loadDraft(\''+d.id+'\')">'+
       '<span style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden">'+
-        '<span class=cpname>'+escHtml(d.label)+'</span>'+badge+
+        '<span class=cpname>'+escHtml(d.company)+'</span>'+badge+
       '</span>'+
       '<button class=rm onclick="event.stopPropagation();deleteDraft(\''+d.id+'\')" title="Delete draft">✕</button>'+
     '</div>'
-  }).join(''):'<p class="muted" style="font-size:12px;padding:6px 4px;margin:0">No drafts saved yet.</p>'}
+  }):'<p class="muted" style="font-size:12px;padding:6px 4px;margin:0">'+(q?'No draft matches.':'No drafts saved yet.')+'</p>'}
+// Datasheet drafts go under their Series/Category, everything else under its
+// document type (used by all three places that list drafts).
+function draftCat(d){return d.doc_type==='CAT'?(d.category||'No category yet'):(LABEL[d.doc_type]||d.doc_type)}
+function draftCats(rows){
+  const m=new Map();rows.forEach(d=>{const c=draftCat(d);if(!m.has(c))m.set(c,[]);m.get(c).push(d)});
+  const last=l=>l[0].doc_type!=='CAT'?2:l[0].category?0:1;
+  return [...m].sort((a,b)=>last(a[1])-last(b[1])||a[0].localeCompare(b[0]))}
+function draftGroupsHtml(rows,rowHtml){
+  return draftCats(rows).map(([c,l])=>'<div class=dfgroup>'+escHtml(c)+' · '+l.length+'</div>'+l.map(rowHtml).join('')).join('')}
 // skipTrash: true only for generate()'s own "a draft's job is done once it
 // becomes a real document" auto-cleanup — that draft didn't get lost, it
 // graduated into a document with its own Recycle Bin lifecycle now, so
@@ -20716,7 +20778,7 @@ async function deleteDraft(id,skipTrash){
 // uses sendBeacon instead, which is purpose-built to survive it.
 // Last autosave that went through (type + draft id + form with photo refs):
 // the 5s loop skips while nothing changed, instead of re-sending the form.
-let LAST_AUTOSAVE_SIG='';
+let LAST_AUTOSAVE_SIG='',AUTOSAVE_FAILED=false;
 async function autosaveDraft(){
   if(GENERATING)return;
   const data=collectDocData();
@@ -20729,7 +20791,10 @@ async function autosaveDraft(){
   if(sig===LAST_AUTOSAVE_SIG)return;
   const body={id,doc_type:type,data:refd};
   await pvPhotosReady(photoIds);
-  const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+  // A save that fails must be seen (disk full, folder locked); said once, until one works again.
+  const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(()=>null);
+  if(!r||r.error){if(!AUTOSAVE_FAILED){AUTOSAVE_FAILED=true;toast('This draft could not be saved just now. Office Tool keeps trying.')}return}
+  AUTOSAVE_FAILED=false;
   if(r.missing_photos){pvForgetPhotos(r.missing_photos);return}  // re-uploaded on the next tick
   if(r.draft)LAST_AUTOSAVE_SIG=type+'|'+r.draft.id+'|'+JSON.stringify(refd);
   // Another document is showing now, or Generate finished meanwhile (it
@@ -20768,7 +20833,7 @@ window.addEventListener('pagehide',autosaveDraftBeacon);
 // etc.), so at most ~5s of work is ever at risk regardless of how the app
 // goes down. Same autosaveDraft() as the existing triggers — its own
 // `if(!data.company)return` guard already makes this a cheap no-op on an
-// empty/unstarted form, and it's a fast local disk write (see save_drafts's
+// empty/unstarted form, and it's a fast local disk write (see drafts_store's
 // own comment on the atomic write-then-rename), not a network-bound one, so
 // firing it every 5s is not the "hammering the cloud" cost this might
 // sound like — that part (backing the draft up to R2 too, in case the
@@ -20787,13 +20852,14 @@ function stopDraftAutosaveLoop(){
 // to anchor off of at page-load time.
 let RESUME_DRAFTS=[];
 function renderResumeDraftsList(){
+  const q=($('rd-search').value||'').trim().toLowerCase();
   RESUME_DRAFTS.sort((a,b)=>(b.updated||'').localeCompare(a.updated||''));
-  $('resumedrafts-list').innerHTML=RESUME_DRAFTS.map(d=>
+  const rows=RESUME_DRAFTS.filter(d=>!q||(d.label+' '+draftCat(d)).toLowerCase().includes(q));
+  $('resumedrafts-list').innerHTML=rows.length?draftGroupsHtml(rows,d=>
     '<div class=cpitem style="justify-content:space-between" onclick="resumeDraft(\''+d.id+'\')">'+
-      '<span class=cpname>'+escHtml(d.label)+'</span>'+
+      '<span class=cpname>'+escHtml(d.company)+'</span>'+
       '<button class=rm onclick="event.stopPropagation();deleteDraftFromResume(\''+d.id+'\')" title="Delete draft">✕</button>'+
-    '</div>'
-  ).join('')}
+    '</div>'):'<p class="muted" style="font-size:12px;padding:6px 4px;margin:0">No draft matches.</p>'}
 async function checkUnfinishedDraftsOnLaunch(){
   const res=await fetch('/api/drafts').then(r=>r.json());
   RESUME_DRAFTS=res.drafts||[];
@@ -21118,7 +21184,14 @@ function renderDocTabs(){
   JUST_OPENED_TAB_I=null;  // consumed — only the render right after opening plays the entrance
 }
 
-function loadDraft(id){
+// The lists only know a draft's name; the form with its photos is fetched here.
+let DRAFT_LOAD_SEQ=0;
+async function fetchDraft(id){
+  const r=await fetch('/api/draft?id='+encodeURIComponent(id)).then(r=>r.json()).catch(()=>({error:'Could not open this draft. Please try again.'}));
+  if(r.error){toast(r.error);return null}
+  if(r.missing_photos)toast(r.missing_photos+(r.missing_photos===1?' picture':' pictures')+' of this draft could not be read. Please add '+(r.missing_photos===1?'it':'them')+' again.');
+  return r}
+async function loadDraft(id){
   const d=DRAFTS.find(x=>x.id===id);if(!d)return;
   closeDraftsPicker();
   const t=d.doc_type;
@@ -21133,7 +21206,9 @@ function loadDraft(id){
     switchDocTab(hits[0].t,hits[0].i);
     toast(hits[0].active?'Already open in this tab':'Already open — switched to that tab');
     return}
-  const data=d.data||{};
+  const seq=++DRAFT_LOAD_SEQ,got=await fetchDraft(id);
+  if(!got||seq!==DRAFT_LOAD_SEQ)return;   // another draft was clicked meanwhile
+  const data=got.draft.data||{};
   view(DOC_VIEWS[t]||DOC_VIEWS.QTN2);
   const tabs=DOC_TABS[t];
   if(tabs.length>=MAX_DOC_TABS){toast(MAX_DOC_TABS+' tabs open for '+LABEL[t]+' — close one first');return}
@@ -21143,7 +21218,7 @@ function loadDraft(id){
   ACTIVE_TAB[t]=tabs.length-1;
   JUST_OPENED_TAB_I=ACTIVE_TAB[t];
   restoreActiveTabIntoForm();
-  toast('Loaded draft — Generate to save it as a real document')}
+  if(!got.missing_photos)toast('Loaded draft — Generate to save it as a real document')}
 
 // Opening an existing document ("Open in CS") is a distinct mode from
 // building a brand-new one — it takes over the screen in its own
@@ -24377,19 +24452,67 @@ function renderList(){
   if(groupOpen)html+='</div>';
   if(rows.length<allCount)html+='<div class=more onclick="ALLDOCS_SHOWN+=ALLDOCS_PAGE;renderList()">+'+(allCount-rows.length)+' more — click to show the next '+Math.min(ALLDOCS_PAGE,allCount-rows.length)+'</div>';
   $('listbox').innerHTML=html}
+// Side menu on the left (Edy's pick, 2026-12-26): pictures and category work
+// together, clicking the picked category again shows all of them.
+let DRAFT_PIC='all',DRAFT_CAT='';
+const DRAFT_PIC_NAMES=['Product','Application','Drawing'];
+function draftPicsLeft(d){return d.doc_type==='CAT'?(d.pics||[]).filter(p=>!p).length:null}
+function draftPicOk(d,f){const n=draftPicsLeft(d);return f==='all'||(n!==null&&(f==='need')===(n>0))}
+function pickDraftFilter(b){
+  if(b.dataset.pic!==undefined){DRAFT_PIC=b.dataset.pic;if(DRAFT_PIC==='all')DRAFT_CAT=''}
+  else DRAFT_CAT=DRAFT_CAT===b.dataset.cat?'':b.dataset.cat;
+  renderDraftRows()}
+function draftRowHtml(d){
+  const left=draftPicsLeft(d),n=(d.pics||[]).length;
+  return '<div class=row onclick="resumeDraftFromAllDocs(\''+d.id+'\')">'+
+    (left===null?'<span class=pill>'+(d.doc_type==='QTN2'?'QTN':escHtml(d.doc_type))+'</span>':
+      '<span class=dfpics>'+d.pics.map((p,i)=>'<span class="dfpic'+(p?' has':'')+'" title="'+DRAFT_PIC_NAMES[i]+(p?'':' picture is missing')+'">'+
+        (typeof p==='string'&&p?'<img loading=lazy src="/api/draft-thumb?p='+p+'" alt="'+DRAFT_PIC_NAMES[i]+'">':DRAFT_PIC_NAMES[i])+'</span>').join('')+'</span>')+
+    '<span class=dfname><b title="'+escHtml(d.company)+'">'+escHtml(d.company)+'</b><span>Saved '+escHtml((d.updated||'').slice(0,16).replace('T',' '))+'</span></span>'+
+    (left===null?'':'<span class="dfst'+(left?'':' ok')+'">'+(!left?'Pictures ready':left===n?'No pictures':left+' missing')+'</span>')+
+    '<span class=rowactions>'+
+      '<button class=rbtn onclick="event.stopPropagation();openDraftCopies(\''+d.id+'\',this)" title="Go back to how this draft was before">Older copies</button>'+
+      '<button class=rbtn onclick="event.stopPropagation();deleteDraftFromAllDocs(\''+d.id+'\')" title="Delete draft">Delete</button></span>'+
+  '</div>'}
 function renderDraftRows(){
-  const q=($('search').value||'').toLowerCase();
-  const rows=ALLDOCS_DRAFTS.filter(d=>!q||(d.label||'').toLowerCase().includes(q)||(d.company||'').toLowerCase().includes(q))
+  if(!ALLDOCS_DRAFTS.length){$('listbox').innerHTML=emptyStateHtml(EMPTY_ICON_DOCS,'No Drafts','Unfinished work saves here automatically — pick up where you left off anytime.');return}
+  const q=($('search').value||'').trim().toLowerCase();
+  const found=ALLDOCS_DRAFTS.filter(d=>!q||(d.label+' '+draftCat(d)).toLowerCase().includes(q))
     .sort((a,b)=>(b.updated||'').localeCompare(a.updated||''));
-  if(!rows.length){$('listbox').innerHTML=emptyStateHtml(EMPTY_ICON_DOCS,'No Drafts','Unfinished work saves here automatically — pick up where you left off anytime.');return}
-  $('listbox').innerHTML='<div class=rowgroup>'+rows.map(d=>
-    '<div class=row onclick="resumeDraftFromAllDocs(\''+d.id+'\')">'+
-      '<span class=pill>'+(d.doc_type==='QTN2'?'QTN':d.doc_type)+'</span>'+
-      '<span style=flex:1>'+escHtml(d.label)+'</span>'+
-      '<span class=muted style=width:150px>Saved '+escHtml((d.updated||'').slice(0,16).replace('T',' '))+'</span>'+
-      '<span class=rowactions><button class=rbtn onclick="event.stopPropagation();deleteDraftFromAllDocs(\''+d.id+'\')" title="Delete draft">Delete</button></span>'+
-    '</div>'
-  ).join('')+'</div>'}
+  const byPic=found.filter(d=>draftPicOk(d,DRAFT_PIC)),cats=draftCats(byPic);
+  if(DRAFT_CAT&&!ALLDOCS_DRAFTS.some(d=>draftCat(d)===DRAFT_CAT))DRAFT_CAT='';
+  if(DRAFT_CAT&&!cats.some(c=>c[0]===DRAFT_CAT))cats.push([DRAFT_CAT,[]]);   // picked, but empty with this filter: keep it visible
+  const btn=(attr,on,name,n)=>'<button type=button '+attr+(on?' class=on aria-pressed=true':'')+' onclick="pickDraftFilter(this)">'+escHtml(name)+'<span>'+n+'</span></button>';
+  const pic=(k,name)=>btn('data-pic='+k,DRAFT_PIC===k&&!(k==='all'&&DRAFT_CAT),name,found.filter(d=>draftPicOk(d,k)).length);
+  const shown=cats.filter(c=>!DRAFT_CAT||c[0]===DRAFT_CAT);
+  const scroll=(document.querySelector('.dfside')||{}).scrollTop||0;
+  $('listbox').innerHTML='<div class=dfsplit><div class=dfside>'+pic('all','All drafts')+pic('need','Needs pictures')+pic('ready','Pictures ready')+
+    '<div class=dfsh>Category</div>'+cats.map(([c,l])=>btn('data-cat="'+escHtml(c)+'"',c===DRAFT_CAT,c,l.length)).join('')+'</div><div>'+
+    (shown.some(c=>c[1].length)?shown.map(([c,l])=>'<div class=dfhead>'+escHtml(c)+'<span>'+l.length+(l.length===1?' draft':' drafts')+'</span></div><div class=rowgroup>'+l.map(draftRowHtml).join('')+'</div>').join('')
+      :'<div class=dfhead>'+escHtml(DRAFT_CAT||'Drafts')+'</div><p class=muted style="margin:0 2px">Nothing here with this filter.</p>')+
+    '</div></div>';
+  document.querySelector('.dfside').scrollTop=scroll}
+async function openDraftCopies(id,btn){
+  const box=$('draftcopies'),r=btn.getBoundingClientRect();
+  $('draftcopies-list').innerHTML='<p class=muted style="font-size:12px;padding:6px 4px;margin:0">Loading…</p>';
+  box.style.display='block';
+  const place=()=>{box.style.left=Math.max(8,Math.min(r.right-320,innerWidth-328))+'px';box.style.top=Math.max(8,Math.min(r.bottom+6,innerHeight-box.offsetHeight-8))+'px'};
+  place();
+  const res=await fetch('/api/draft-history?id='+encodeURIComponent(id)).then(r=>r.json()).catch(()=>({copies:[]}));
+  $('draftcopies-list').innerHTML=(res.copies||[]).map(c=>'<div class=revitem><span class=revinfo><b>'+escHtml((c.updated||'').slice(0,16).replace('T',' '))+'</b><span class=muted>'+c.photos+(c.photos===1?' picture':' pictures')+'</span></span>'+
+    '<button type=button class=rbtn onclick="restoreDraftCopy(\''+id+'\',\''+c.stamp+'\')">Put back</button></div>').join('')||
+    '<p class=muted style="font-size:12px;padding:6px 4px;margin:0">No older copies yet. They are made by themselves while you change the draft.</p>';
+  place()}
+document.addEventListener('click',e=>{if(!e.target.closest('#draftcopies'))$('draftcopies').style.display='none'});
+async function restoreDraftCopy(id,stamp){
+  const r=await fetch('/api/draft-restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,stamp})}).then(r=>r.json()).catch(()=>({error:'Could not put it back. Please try again.'}));
+  if(r.error){toast(r.error);return}
+  $('draftcopies').style.display='none';
+  ALLDOCS_DRAFTS=r.drafts||[];renderDraftRows();
+  // open in a tab: show the copy there too, or its next save would undo this
+  const hits=findOpenTabsForDraft(id),got=hits.length?await fetchDraft(id):null;
+  if(got)hits.forEach(h=>{DOC_TABS[h.t][h.i].data=got.draft.data;if(h.active)restoreActiveTabIntoForm(true)});
+  toast('Older copy is back. The one it replaced is kept under Older copies too.')}
 // All Docs > Statement of Account (Edy, 2026-12-18): the statements saved
 // with Save PDF (DATA_BASE/_statements/<BRAND>/, this PC only), newest
 // first, plus "+ New statement" which opens the Statement page.
@@ -28470,28 +28593,21 @@ def clean_saved_datasheet_drafts(quiet_minutes=10):
     "fix all my datasheets and draft datasheets as well"). A draft saved in the
     last few minutes is probably open in a window, whose next autosave would
     put the old text back, so it's left alone: the form cleans it when opened."""
-    path = _drafts_path("SOLOLUCE")
-    if not os.path.exists(path):
-        return []
-    before = os.stat(path).st_mtime_ns
     recent = (datetime.datetime.now() - datetime.timedelta(minutes=quiet_minutes)).isoformat(timespec="seconds")
     rename = not load_cfg().get("cat_series_drafts_renamed")
-    drafts, fixed, skipped = load_drafts("SOLOLUCE"), [], False
-    for d in drafts:
-        if d.get("doc_type") != "CAT":
-            continue
-        if str(d.get("updated") or "") > recent:
-            skipped = True
-            continue
-        data = d.get("data") or {}
-        data = html_engine.clean_datasheet(_rename_old_series(data) if rename else data)
-        if data != d.get("data"):
-            d["data"] = data
-            fixed.append(d.get("company") or d["id"])
-    if fixed:
-        if os.stat(path).st_mtime_ns != before:
-            return []   # an autosave landed meanwhile; the next start does it
-        save_drafts("SOLOLUCE", drafts)
+    fixed, skipped = [], False
+    with drafts_store.LOCK:
+        for d in load_drafts("SOLOLUCE"):
+            if d.get("doc_type") != "CAT":
+                continue
+            if str(d.get("updated") or "") > recent:
+                skipped = True
+                continue
+            data = d.get("data") or {}
+            data = html_engine.clean_datasheet(_rename_old_series(data) if rename else data)
+            if data != d.get("data"):
+                drafts_store.write("SOLOLUCE", dict(d, data=data))
+                fixed.append(d.get("company") or d["id"])
     if rename and not skipped:
         cfg = load_cfg()
         cfg["cat_series_drafts_renamed"] = True
@@ -28627,6 +28743,14 @@ try:
     clean_saved_datasheet_drafts()
 except Exception:
     traceback.print_exc()   # never stop the app from starting over a draft
+
+def _drafts_tidy_then_cloud():
+    try:
+        drafts_store.tidy()
+    except Exception:
+        traceback.print_exc()
+    _drafts_cloud_loop()
+threading.Thread(target=_drafts_tidy_then_cloud, daemon=True).start()
 
 # Keep the local document cache (CLOUD_DOCS_BASE, see folder_for()'s own
 # comment) caught up with whatever every OTHER PC has generated — an

@@ -3662,3 +3662,18 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - PDF: with `strip_table` set, the table starts under the photos and runs over the next pages with its header on each
   (`stripTableFlow` in sololuce_datasheet.html, which also shares out the column widths for the lowest rows). Other datasheets are not
   touched, so CAT_LAYOUT_VERSION stayed the same.
+
+## Drafts: one file per draft, photos apart, older copies (2026-12-26)
+
+- Edy has 80 datasheet drafts waiting for pictures. They were all in one `drafts/<BRAND>.json`, photos inside, rewritten every 5 s
+  (would be ~500 MB per save). Now `drafts_store.py`: `drafts/<BRAND>/<id>.json` (text), `drafts/photos/<sha1>.txt` (each photo once,
+  checked against its fingerprint when read), `drafts/<BRAND>/history/<id>/` (last 10 copies, one per 10 min, always when a save has
+  fewer photos or another name). A draft that can't be read is replaced by its newest good copy; the others are not touched.
+- The old single file is read, never changed: an older version of the app on the same PC still works, and what it saves is taken over
+  (`_import_legacy`; `state.json` remembers deleted ids). Replaces everything said earlier here about `load_drafts`/`save_drafts`.
+- In Python, drafts carry `draftphoto:<sha1>` references. Anything that needs the pictures calls `drafts_store.with_photos()`.
+- `GET /api/drafts` returns rows only (name, category, which of the 3 pictures are there), never the form. `GET /api/draft?id=` returns
+  one draft with photos; `loadDraft` in the page is async because of that. `/api/draft-thumb`, `/api/draft-history`, `/api/draft-restore`.
+- Cloud copy: `system/drafts_backup/<PC>/...`, only what changed, every 45 s (`_sync_drafts_to_cloud`). The daily backup zip skips the photos.
+- All Docs > Drafts has the side menu Edy picked (picture filter + category together, `renderDraftRows`). The Drafts button and the box at
+  start are grouped by category too (`draftGroupsHtml`). "Pictures ready" = product, application and drawing (`_DRAFT_PICS`).
