@@ -3695,3 +3695,9 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - `holdTabWidths`: while tabs are closed with the mouse the widths stay, so the next × is under the pointer; released when it leaves.
 - `#tabcard` on hover: full name, type and number. The wheel button closes a tab. Listeners sit on the strip (`initDocTabStrip`),
   since `renderDocTabs` rebuilds the tabs.
+
+## Spelling: the red line stayed on screen while scrolling (2026-12-26)
+
+- Edy: the mark of a mistake floated over the form after its word was scrolled away. `.sp-mirror` is placed in the nearest positioned
+  block, and the form's scrolling area (`.left`) was not one. `spAnchor` makes the scrolling area positioned when a mark is first drawn, so
+  a new scrolling area needs nothing extra. A mark whose box gets hidden is hidden too.

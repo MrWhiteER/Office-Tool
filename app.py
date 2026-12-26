@@ -25978,7 +25978,7 @@ function spCheckField(el){
 function spDrawMirror(el,f){
   let m=f.mirror;
   if(!f.issues.length||SP.off){if(m){m.remove();f.mirror=null}return}
-  if(!m||!m.isConnected){m=document.createElement('div');m.className='sp-mirror';m.setAttribute('aria-hidden','true');el.after(m);f.mirror=m}
+  if(!m||!m.isConnected){m=document.createElement('div');m.className='sp-mirror';m.setAttribute('aria-hidden','true');el.after(m);f.mirror=m;spAnchor(el)}
   const cs=getComputedStyle(el),line=el.tagName==='INPUT';
   for(const k of ['fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing','wordSpacing','textAlign','textIndent','textTransform','tabSize',
     'paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','borderRadius'])m.style[k]=cs[k];
@@ -25993,6 +25993,12 @@ function spDrawMirror(el,f){
   h+=escHtml(t.slice(p))+(line?'':'\u200b');
   m.innerHTML=line?'<span class=sp-in>'+h+'</span>':h;
   spPlace(el,m)}
+// The mirror is placed inside the nearest positioned block. If that block is
+// outside the area that scrolls (.left, the form), the red line stayed on
+// screen while the word scrolled away. So the scrolling area is made that block.
+function spAnchor(el){
+  for(let p=el.parentElement;p&&p!==document.body&&getComputedStyle(p).position==='static';p=p.parentElement)
+    if(/auto|scroll/.test(getComputedStyle(p).overflowY)){p.style.position='relative';return}}
 function spPlace(el,m){
   m.style.display=el.getClientRects().length?'':'none';
   m.style.left=el.offsetLeft+'px';m.style.top=el.offsetTop+'px';
@@ -26009,7 +26015,8 @@ function spVisibleFields(){
 // Full pass: every visible box, then ask the server about new words.
 function spScan(){
   if(document.hidden)return;
-  SP.fields.forEach((f,el)=>{if(!el.isConnected){if(f.mirror)f.mirror.remove();SP.fields.delete(el)}});
+  SP.fields.forEach((f,el)=>{if(!el.isConnected){if(f.mirror)f.mirror.remove();SP.fields.delete(el)}
+    else if(f.mirror&&!el.getClientRects().length)f.mirror.style.display='none'});
   if(SP.off){SP.fields.forEach(f=>{if(f.mirror){f.mirror.remove();f.mirror=null}});spDrawHighlights();spUpdateCount();return}
   for(const el of spVisibleFields()){
     const f=SP.fields.get(el),t=spText(el).text;
