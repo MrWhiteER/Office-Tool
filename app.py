@@ -5123,6 +5123,7 @@ def api_index():
     # and the frontend's own type filter already do.
     recs = []
     attns, addresses = set(), set()
+    locations = {}   # project -> the locations its quotations used
     for folder in folders:
         if not os.path.isdir(folder):
             continue
@@ -5156,6 +5157,12 @@ def api_index():
                     r["status"] = sc["status"]
                 if r.get("type", "").upper() == "QTN2":
                     # Quote to Order: prefill for the Order menu's value box
+                    if sc.get("show_locations"):
+                        names = locations.setdefault(html_engine._plain_words(sc.get("project")).lower(), [])
+                        for it in sc.get("items") or []:
+                            for loc in html_engine.item_locations(it):
+                                if loc.lower() not in {n.lower() for n in names}:
+                                    names.append(loc)
                     r["net_value"] = _net_value(sc.get("items"), sc.get("discount"))
                     r["currency"] = html_engine.doc_currency(sc)
                 r["amount_aed"] = _doc_amount_aed(r.get("type", "").upper(), sc)
@@ -5252,7 +5259,7 @@ def api_index():
         traceback.print_exc()
     recs = _collapse_revisions(recs)
     return jsonify({"records": recs, "companies": companies, "projects": projects,
-                     "attns": sorted(attns), "addresses": sorted(addresses), "brand": brand})
+                     "attns": sorted(attns), "addresses": sorted(addresses), "locations": locations, "brand": brand})
 
 def _api_doc_from_pdf(rel, path, meta):
     """Edit for a document that only exists as a PDF (no xlsx twin) — either
@@ -8418,6 +8425,10 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .itemcard.expmoved{animation:expMoved 1.6s ease-out}
 @keyframes expMoved{0%,35%{border-color:var(--amber);box-shadow:0 0 0 3px var(--tint)}100%{box-shadow:0 0 0 0 transparent}}
 .itcardfield{flex:1;min-width:88px}
+.itemlocs{border:1px solid var(--line);border-radius:8px;padding:8px 9px;margin-bottom:9px;background:var(--card-bg)}
+.itemlocs>label{display:block;font-size:9px;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:5px}
+.locrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.locrow .locname{flex:1;min-width:0}
 .itcardfield label{display:block;font-size:9px;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:3px}
 .itemcard input,.itemcard select{background:var(--surface-2);border-color:var(--border)}
 .additembar{display:block;width:100%;border:2px dashed var(--border);border-radius:10px;background:transparent;color:var(--muted);font-size:13px;font-weight:600;padding:12px;cursor:pointer;transition:border-color .15s,color .15s,background .15s;text-align:center;font-family:inherit}
@@ -10143,7 +10154,8 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
         <div id=histslot></div>
       </div></div>
 
-      <div class=card id=itemscard><div class=ch>Line items</div>
+      <div class=card id=itemscard><div class=ch>Line items
+        <label id=loc-switch class="dvcheck hide" style="margin-left:auto;text-transform:none;letter-spacing:0" title="Show where each light goes. Turning it off hides the locations, it does not delete them."><input type=checkbox id=loc-on onchange="toggleLocations()"> Locations</label></div>
        <div class="cb itemscb">
          <div id=itemsbulkbar class="itemsbulkbar hide">
            <b id=itemsbulkcount></b>
@@ -11820,7 +11832,8 @@ function pinRichColor(c){
   renderRichSwatches()}
 
 // ---------------------------------------------------------------- custom autocomplete (richboxes can't use native <datalist>)
-function attachAutocomplete(el,listGetter){
+// openOnFocus: show the whole list as soon as the box is entered
+function attachAutocomplete(el,listGetter,openOnFocus){
   let items=[],hiIdx=-1;
   function close(){$('autocomplete').style.display='none';items=[];hiIdx=-1}
   function draw(){
@@ -11836,9 +11849,11 @@ function attachAutocomplete(el,listGetter){
   function pick(v){if(plain)el.value=v;else setBoxText(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));close()}
   el.addEventListener('input',()=>{
     const q=((plain?el.value:el.textContent)||'').trim().toLowerCase();
-    if(!q){close();return}
+    if(!q){if(openOnFocus)all();else close();return}
     items=listGetter().filter(v=>v.toLowerCase().includes(q)&&v.toLowerCase()!==q).slice(0,8);
     hiIdx=-1;draw()});
+  function all(){items=listGetter().slice(0,40);hiIdx=-1;draw()}
+  if(openOnFocus){el.addEventListener('focus',all);el.addEventListener('click',all);if(document.activeElement===el)all()}
   el.addEventListener('keydown',e=>{
     if(!items.length)return;
     if(e.key==='ArrowDown'){e.preventDefault();hiIdx=Math.min(hiIdx+1,items.length-1);draw()}
@@ -13977,6 +13992,7 @@ function setType(t,silent){hideGenDone();TYPE=t;pvActivate(t);
   renderStatusSeg(t);
   $('qtn2-terms-card').classList.toggle('hide',t!=='QTN2');
   $('po-terms-card').classList.toggle('hide',t!=='PO');
+  $('loc-switch').classList.toggle('hide',t!=='QTN2');
   $('notes-card').classList.toggle('hide',!hasDocNotes(t));
   applyPoModeUI();
   if(t!=='INV')INV_KIND='INV';
@@ -14011,6 +14027,7 @@ function resetGenericDocForm(t){
   if(t==='PO')setPoMode('po',true);
   if(t==='INV')setInvKind('INV',true);
   $('title').textContent='New '+LABEL[t];
+  $('loc-on').checked=false;
   items=[{}];SELECTED_ITEMS.clear();renderItems();onCompany();nextNumber(true);resetDiscVat();
   setCompanyVal('');$('customer_attn').innerHTML='';$('customer_address').innerHTML='';
   $('customer_pobox').value='';$('customer_city').value='';setCountryValue('customer','');
@@ -14141,6 +14158,7 @@ function collectQtn2Extra(){
     customer_city:$('customer_city').value.trim(),
     customer_country:$('customer-country').value,
     status:qtn2Status,
+    ...(locationsOn()?{show_locations:true}:{}),
     terms:collectTerms(),
     terms_ui:{delivery:termsDeliveryValue(),payment:TERMS_PAYMENT,warranty:TERMS_WARRANTY}}}
 // ---------------------------------------------------------------- Terms & Conditions (Quotation New Design only)
@@ -14328,8 +14346,40 @@ function itemCardHtml(it,i,cols,hasType){
     '</div>'+
     descHtml+
     (cols.some(c=>c[0]==='price')?'<div class=pricehint data-i='+i+'>'+priceHintHtml(it,i)+'</div>':'')+
+    (locationsOn()?'<div class=itemlocs data-i='+i+'>'+itemLocsHtml(it,i)+'</div>':'')+
     '<div class=itemcardmeta>'+unitHtml+metaHtml+'</div>'+
   '</div>'}
+// ---------------------------------------------------------------- locations on Quotation line items (Edy, 2026-12-26)
+// Where the client wants each light: it.locations=[names]. The switch only
+// hides them. The PDF joins the same light into one line (group_same_items).
+let LOCATIONS={};   // project -> locations used in its quotations (/api/index)
+function locationsOn(){return TYPE==='QTN2'&&$('loc-on').checked}
+function itemLocations(it){return (it.locations||[]).filter(n=>String(n||'').trim())}
+function itemLocsHtml(it,i){
+  const list=it.locations&&it.locations.length?it.locations:[''];
+  return '<label>Location</label>'+list.map((n,j)=>
+    '<div class=locrow><input class=locname placeholder="e.g. Living Room" value="'+escHtml(n||'')+'" oninput="updLoc('+i+','+j+',this.value)">'+
+    '<button type=button class=rm onclick="delLoc('+i+','+j+')" title="Remove this location">×</button></div>').join('')+
+    '<button type=button class=ffind onclick="addLoc('+i+')">+ Add location</button>'}
+function redrawLocs(i){const b=document.querySelector('.itemlocs[data-i="'+i+'"]');if(b)b.innerHTML=itemLocsHtml(items[i],i)}
+function updLoc(i,j,v){
+  const it=items[i];if(!it.locations||!it.locations.length)it.locations=[''];
+  it.locations[j]=v;schedulePreview()}
+function addLoc(i){
+  const it=items[i];if(!it.locations||!it.locations.length)it.locations=[''];
+  it.locations.push('');redrawLocs(i);
+  const n=document.querySelectorAll('.itemlocs[data-i="'+i+'"] .locname');n[n.length-1].focus()}
+function delLoc(i,j){(items[i].locations||[]).splice(j,1);redrawLocs(i);schedulePreview()}
+const locKey=v=>String(v||'').replace(/<[^>]*>|&nbsp;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim().toLowerCase();
+// This quotation and this project first, then the other projects.
+function locationChoices(){
+  const el=$('h-project'),mine=LOCATIONS[locKey(el&&fieldVal(el))]||[],seen=new Set();
+  return [...items.flatMap(it=>it.locations||[]),...mine,...Object.values(LOCATIONS).flat()]
+    .map(v=>String(v||'').trim()).filter(v=>v&&!seen.has(v.toLowerCase())&&seen.add(v.toLowerCase()))}
+document.addEventListener('focusin',e=>{
+  const el=e.target;if(!el.classList||!el.classList.contains('locname')||el.dataset.ac)return;
+  el.dataset.ac=1;attachAutocomplete(el,()=>locationChoices().filter(v=>v!==el.value.trim()),true)});
+function toggleLocations(){renderItems();schedulePreview()}
 // ---------------------------------------------------------------- multi-select line items (choose several "boxes" at once, then Clone/Cut/Delete as a batch)
 // SELECTED_ITEMS holds indices into the CURRENT items[] array — cleared
 // whenever the array's own shape changes in a way indices can't survive
@@ -20673,6 +20723,7 @@ const ITEM_CONTENT_KEYS=['description','qty','price','lpo_qty','prev_delivery','
 function itemHasContent(x){
   if(!x)return false;
   if(ITEM_CONTENT_KEYS.some(k=>String(x[k]??'').replace(/<[^>]*>|&nbsp;/g,'').trim()!==''))return true;
+  if(itemLocations(x).length)return true;
   return Object.keys(x).some(k=>k.startsWith('il_')&&String(x[k]??'').trim()!=='')}
 function itemDescEmpty(x){return String((x&&x.description)||'').replace(/<[^>]*>|&nbsp;/g,'').trim()===''}
 function collectDocData(){
@@ -21178,6 +21229,7 @@ function populateGenericDocForm(doc_type,data){
   if(doc_type==='INV'){INV_TERMS=String(data.payment_terms??'');setInvKind(data.inv_kind==='PI'?'PI':'INV',true)}
   HEAD[doc_type].forEach(f=>{const el=$('h-'+f[0]);if(el)setFieldVal(el,data[f[0]]||'')});
   setCompanyVal(data.company||'');
+  $('loc-on').checked=!!data.show_locations;
   items=(data.items&&data.items.length)?data.items:[{}];
   SELECTED_ITEMS.clear();
   renderItems();onCompany();
@@ -21574,6 +21626,7 @@ function diffDocData(orig,cur){
   diffSimpleFields(orig,cur,{number:'Number',rev:'Rev',date:'Date',project:'Project',area:'Area',
     qtn_number:'QTN Number',lpo_number:'LPO Number',type:'Type',company:'Company',
     customer_block:'Customer details'},changes);
+  if(!!orig.show_locations!==!!cur.show_locations)changes.push('Locations turned '+(cur.show_locations?'on':'off'));
   if(TYPE!=='DO'){
     if(JSON.stringify(orig.discount||{})!==JSON.stringify(cur.discount||{}))changes.push('Discount changed');
     if(JSON.stringify(orig.vat||{})!==JSON.stringify(cur.vat||{}))changes.push('VAT changed');
@@ -22117,7 +22170,7 @@ function allAddresses(){
 function refreshClientNamesDatalist(){fillDatalist('clients',allCompanyNames())}
 async function loadClients(){
   const r=await fetch('/api/index').then(r=>r.json());
-  CLIENTS=r.companies||[];PROJECTS=r.projects||[];ATTNS=r.attns||[];ADDRESSES=r.addresses||[];
+  CLIENTS=r.companies||[];PROJECTS=r.projects||[];ATTNS=r.attns||[];ADDRESSES=r.addresses||[];LOCATIONS=r.locations||{};
   refreshClientNamesDatalist();
   fillDatalist('projects',PROJECTS);
   return r}

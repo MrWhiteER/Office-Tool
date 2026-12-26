@@ -925,6 +925,39 @@ def _clean_notes(v):
     return "\n".join(ln for ln in lines if ln.strip())
 
 
+def _plain_words(v):
+    return " ".join(_html.unescape(re.sub(r"<[^>]*>", " ", str(v or ""))).split())
+
+
+def item_locations(it):
+    """The location names of a line item, blanks and repeats dropped."""
+    out = []
+    for name in it.get("locations") or []:
+        name = _plain_words(name)
+        if name and name.lower() not in {n.lower() for n in out}:
+            out.append(name)
+    return out
+
+
+def group_same_items(items):
+    """Quotation with locations on: the same light (description, type, unit,
+    price) prints as one line, with the total quantity and every location."""
+    out, seen = [], {}
+    for it in items:
+        it = {**it, "locations": item_locations(it)}
+        desc = _plain_words(it.get("description")).lower()
+        key = (desc, _plain_words(it.get("type")).lower(), str(it.get("unit") or "PCS").lower(), _f(it.get("price")))
+        first = seen.get(key) if desc else None
+        if first is None:
+            seen[key] = it
+            out.append(it)
+            continue
+        first["locations"] = item_locations({"locations": first["locations"] + it["locations"]})
+        first["qty"] = _f(first.get("qty")) + _f(it.get("qty"))
+        first["photo"] = first.get("photo") or it.get("photo")
+    return out
+
+
 def render_quotation_pdf(data, out_path, brand=None):
     """data keys: number, rev, date, project, area, company(customer name),
     customer_attn, customer_address, status, items[{type,description,unit,
@@ -932,6 +965,9 @@ def render_quotation_pdf(data, out_path, brand=None):
     terms{delivery,payment,warranty}"""
     cur = doc_currency(data)
     items_in = data.get("items", []) or []
+    show_locs = bool(data.get("show_locations"))
+    if show_locs:
+        items_in = group_same_items(items_in)
     totals = compute_totals(items_in, data.get("discount"), data.get("vat"))
     vat_pct = totals["vat_pct"]
 
@@ -942,6 +978,7 @@ def render_quotation_pdf(data, out_path, brand=None):
         amount = qty * price
         row_vat = amount * vat_pct / 100 if (totals["vat_enabled"] and vat_pct is not None) else None
         rows.append({
+            "locations": [_html.escape(n) for n in it["locations"]] if show_locs else [],
             "no": str(i + 1).zfill(2),
             "type": it.get("type", ""),
             "desc": it.get("description", ""),
@@ -977,6 +1014,7 @@ def render_quotation_pdf(data, out_path, brand=None):
         "items": rows,
         "vat_col_visible": totals["vat_enabled"] and vat_pct is not None,
         "vat_col_label": f"VAT {vat_pct:g}%" if vat_pct is not None else "VAT",
+        "show_locations": show_locs,
         "subtotal": money(totals["subtotal"]),
         "discount_visible": totals["discount_enabled"],
         "discount_amount": money(totals["discount_amount"]),

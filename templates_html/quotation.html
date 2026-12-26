@@ -78,6 +78,7 @@
       <tr style="background:{{ theme.thead }};color:#fff;font-family:'Archivo',sans-serif;">
         <th style="padding:8px 6px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:26px;">No</th>
         <th style="padding:8px 5px;text-align:left;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:46px;">Type</th>
+        {% if show_locations %}<th style="padding:8px 5px;text-align:left;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:78px;">Location</th>{% endif %}
         <th style="padding:8px 4px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:58px;">Photo</th>
         <th style="padding:8px 8px;text-align:left;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;">Item Description</th>
         <th style="padding:8px 4px;text-align:center;font-weight:600;font-size:8.5px;letter-spacing:.6px;text-transform:uppercase;width:32px;">Unit</th>
@@ -92,6 +93,7 @@
       <tr style="{{ row.rowStyle }}">
         <td style="padding:7px 6px;text-align:center;color:#8a919b;border-bottom:1px solid #e5e9ee;">{{ row.no }}</td>
         <td style="padding:7px 6px;text-align:left;color:#6b7280;font-size:9px;border-bottom:1px solid #e5e9ee;">{{ row.type }}</td>
+        {% if show_locations %}<td style="padding:7px 5px;text-align:left;color:#1f2328;font-size:9px;line-height:1.5;overflow-wrap:anywhere;border-bottom:1px solid #e5e9ee;">{% for n in row.locations %}<div>{{ n }}</div>{% endfor %}</td>{% endif %}
         <td style="padding:7px 6px;border-bottom:1px solid #e5e9ee;">
           {% if row.photoUrl %}
           <img src="{{ row.photoUrl }}" style="width:48.4px;height:48.4px;margin:0 auto;display:block;box-sizing:border-box;padding:2.4px;background:#ffffff;object-fit:contain;border:1px solid #d6dbe1;border-radius:3px;">

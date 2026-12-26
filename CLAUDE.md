@@ -3710,3 +3710,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
   printed catalogue, `catalog_builder.group_and_order`). Indoor / Outdoor adds its "inside / outside buildings" badge to them.
 - Class 3 is not added to a strip or neon on mains voltage (`catIsMains`), but one already on the datasheet stays.
 - Older data with `product_type: "Striplight"` opens with neither button lit and keeps its W/m and Class 3.
+
+## Quotation: locations (2026-12-26)
+
+- Edy: where the client wants each light. A **Locations** tick in the Line items header (QTN2 only, `#loc-on`, saved as `show_locations`)
+  gives every item one or more location names, `items[].locations = [names]`. Unticking only hides them. Edy picked a Location column
+  before Photo with names only (no quantity per location).
+- With it on, the same light (description, type, unit, price) prints as one line: total quantity, every location
+  (`html_engine.group_same_items`). The form and the saved data keep the lines as typed, so a DO or invoice made from it does too.
+- The drop-down offers this quotation's locations, then the project's, then other projects'. It is read from the saved quotations
+  (`locations` in `/api/index`), no list of its own. Quotations without the tick print as before.
