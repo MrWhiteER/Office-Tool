@@ -15447,7 +15447,7 @@ function syncCatPowerUnit(){
 const CAT_STRIP_LUMEN={
   white:['2700K (lm/m)','3000K (lm/m)','4000K (lm/m)','6000K (lm/m)'],
   color:['Color','Red (lm/m)','Green (lm/m)','Blue (lm/m)','White (lm/m)','Other (lm/m)'],
-  tunable:['CCT Range','Warm (lm/m)','Cool (lm/m)','Warm + Cool (lm/m)','RGB (lm/m)']};
+  tunable:['2700K (lm/m)','6500K (lm/m)','Mixed (lm/m)','RGB (lm/m)']};   // color temperatures as numbers, no CCT Range (Edy)
 const CAT_STRIP_KIND_NAME={white:'White',color:'Color / RGB',tunable:'Tunable'};
 const CAT_STRIP_SPECS=['LED Type','CRI','Beam Angle','Input Voltage','Dimming','Roll Length'];
 let CAT_STRIP='';            // '' = the standard table, else the kind of strip
@@ -17674,13 +17674,14 @@ function recomputeOrderingCodeExample(){
     .filter(Boolean).concat(catStripCodeTail()).join('-');
   $('cat-ordcode').value=code}
 // A strip's color temperature is a lumen column, not a CCT value, so the code
-// takes the first one filled in ("27"), then the IP rating of the first row.
+// takes the first one filled in ("27"; a tunable strip has both, "27/65"),
+// then the IP rating of the first row.
 function catStripCodeTail(){
   if(!CAT_STRIP)return [];
   const first=c=>String((c&&c.values&&c.values[0])||'').trim();
-  const k=CAT_ORD_COLS.find(c=>/^\d{4}K \(lm\/m\)$/.test(c.label||'')&&/\d/.test(first(c)));
+  const k=CAT_ORD_COLS.filter(c=>/^\d{4}K \(lm\/m\)$/.test(c.label||'')&&/\d/.test(first(c)));
   const ip=first(CAT_ORD_COLS.find(c=>normSpecLabel(c.label)==='iprating')).match(/\d{2}H?/);
-  return [k?k.label.slice(0,2):'',ip?'IP'+ip[0]:''].filter(Boolean)}
+  return [k.slice(0,CAT_STRIP==='tunable'?2:1).map(c=>c.label.slice(0,2)).join('/'),ip?'IP'+ip[0]:''].filter(Boolean)}
 // "Finish Options" and "Lumen" are computed columns, not typed — matched by
 // exact column label, so renaming either column away from these names just
 // turns it back into a normal free-text column (an accepted trade-off, not
