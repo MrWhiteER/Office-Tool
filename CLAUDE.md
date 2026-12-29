@@ -3751,3 +3751,10 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - A category's group is its section in the category list, else the datasheet's Product Type, else "Other".
 - The page preview shows when pointing at a picture, not at the whole row. Row numbers count the whole list, also with a category picked.
 - `--adtop` (`allDocsStickyTop`) keeps this menu, the panel and the Drafts menu under the top bar while scrolling.
+
+## Edit mode: Cancel edit (2026-12-29)
+
+- Edy: a button next to Generate to leave an edit without changing anything (pick B of 3). `#rib-cancel` in the ribbon, shown only in
+  Edit mode, for every document type. It replaced the small "Close ✕" at the top right.
+- `cancelEdit()` leaves at once when nothing was changed, otherwise asks. `leaveEdit()` also deletes the draft autosave made during that
+  edit, but not one the user made with Save as Draft (`EDIT_KEEP_DRAFT`).

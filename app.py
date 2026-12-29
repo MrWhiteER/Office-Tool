@@ -8698,6 +8698,9 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .stbtn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--seg-bg);color:var(--ink);font-weight:700;font-size:13px;border-radius:20px;padding:7px 14px;cursor:pointer;white-space:nowrap;font-family:inherit}
 .stbtn .d{width:8px;height:8px;border-radius:50%;background:var(--stc,var(--muted))}
 .stbtn .car{font-size:10px;opacity:.6}
+.ribcancel{background:var(--card-bg);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:9px 17px;margin-right:9px;font-weight:700;font-size:13.5px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.ribcancel.hide{display:none}
+.ribcancel:hover{background:var(--canvas)}
 .ribgen{background:var(--ink);color:var(--card-bg);border:none;border-radius:8px;padding:10px 18px;font-weight:700;font-size:13.5px;cursor:pointer;white-space:nowrap;font-family:inherit}
 .ribpop{position:fixed;z-index:246;background:var(--card-bg);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.18);width:440px;max-width:calc(100vw - 16px);max-height:calc(100vh - 170px);overflow:auto;display:none;transform-origin:top center}
 .ribpop.open{display:block;animation:ribpopIn .16s cubic-bezier(.23,1,.32,1)}
@@ -9903,7 +9906,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
     <div class=rg id=rib-review-g><div class=ri>
       <button type=button class=rb id=rib-spell onclick="spTogglePanel(this)" title="Spelling check: every mistake in this document, with fixes"><span class=sp-ribicon>abc<b class=sp-ribn id=rib-spell-n></b></span><span>Spelling</span></button>
     </div><div class=rl>Review</div></div>
-    <div class="rg rggen"><div class=ri><button type=button class=ribgen id=rib-gen onclick=onGenerateClick()>Generate PDF</button></div><div class=rl>&nbsp;</div></div>
+    <div class="rg rggen"><div class=ri><button type=button class="ribcancel hide" id=rib-cancel onclick=cancelEdit()>Cancel edit</button><button type=button class=ribgen id=rib-gen onclick=onGenerateClick()>Generate PDF</button></div><div class=rl>&nbsp;</div></div>
    </div>
    <div class=doctabstrip id=doctabstrip></div>
    <div class=wrap id=buildwrap>
@@ -11563,7 +11566,7 @@ label.pplchk{text-transform:none;letter-spacing:0;color:var(--ink)}
   <div class=csframewrap><img class=csframe id=csframe></div>
 </div>
 <div class="editmodal hide" id=editmodal>
-  <div class=editmodalbar><b id=editmodaltitle>Editing document</b><button class=btn onclick=exitEditMode()>Close ✕</button></div>
+  <div class=editmodalbar><b id=editmodaltitle>Editing document</b></div>
   <div class=editwarnbanner id=editwarnbanner>⚠️ You're editing a document that was already created — nothing is saved until you press Generate, and you'll be asked to confirm before it overwrites anything.</div>
   <div class=editmodalbody id=editmodalbody></div>
 </div>
@@ -14055,6 +14058,7 @@ function ribSyncNow(){
   const fh=opts.map(o=>'<button type=button class="'+(o[1]?'on':'')+'"'+(o[1]||!o[2]?'':' onclick="'+o[2]+'"')+'>'+escHtml(o[0])+'</button>').join('');
   if(f.dataset.h!==fh){f.innerHTML=fh;f.dataset.h=fh}
   $('rib-new').classList.toggle('hide',EDIT_MODE);
+  $('rib-cancel').classList.toggle('hide',!EDIT_MODE);
   $('rib-drafts').classList.toggle('hide',EDIT_MODE);
   $('rib-import').classList.toggle('hide',t!=='CAT'||EDIT_MODE);
   const ql=isQtnLike(t);
@@ -21079,7 +21083,7 @@ async function saveDraftFromForm(){
   const body={id:EDITING_DRAFT,doc_type:TYPE,data},form=FORM_SEQ;
   const r=await fetch('/api/drafts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
   if(r.error){alert(r.error);return}
-  if(r.draft&&form===FORM_SEQ)EDITING_DRAFT=r.draft.id;
+  if(r.draft&&form===FORM_SEQ){EDITING_DRAFT=r.draft.id;EDIT_KEEP_DRAFT=EDIT_MODE}
   closeDraftsPicker();
   toast('Draft saved — reopen it anytime from the Drafts button')}
 async function openDraftsPicker(ev){
@@ -21666,9 +21670,10 @@ async function loadDraft(id){
 // restores whatever view (All Docs, Build, etc.) was showing underneath.
 let EDIT_MODE=false;
 let EDIT_SNAPSHOT=null;
+let EDIT_KEEP_DRAFT=false;  // the user pressed Save as Draft in this edit: leaving must not delete it
 function enterDocEditMode(label){
   hideGenDone();setFromQtn(null);
-  EDIT_MODE=true;
+  EDIT_MODE=true;EDIT_KEEP_DRAFT=false;
   $('editmodaltitle').textContent=label;
   $('editwarnbanner').textContent=EDIT_BANNER_DEFAULT;
   $('editmodalbody').appendChild($('ribbon'));
@@ -21685,6 +21690,24 @@ function enterDocEditMode(label){
   // would silently drift to match every edit as it happens.
   EDIT_SNAPSHOT=JSON.parse(JSON.stringify(collectDocData()));
   CLEAN_SIG=docSig(EDIT_SNAPSHOT)}
+// Cancel edit (Edy, 2026-12-29): leave without changing the document. Asks only
+// when something was changed, and takes along the draft autosave made meanwhile.
+function cancelEdit(){
+  if(GENERATING){toast('Still saving, one moment…');return}
+  if(formIsClean(collectDocData())){leaveEdit();return}
+  $('saveconfirmtitle').textContent='Cancel this edit?';
+  $('saveconfirmbody').innerHTML=
+    '<p style="font-size:13px;margin:0 0 16px">Your changes will be lost. The saved document stays as it was.</p>'+
+    '<div style="display:flex;gap:8px">'+
+      '<button class=btn style="flex:1" onclick=closeSaveConfirm()>Keep editing</button>'+
+      '<button class=btn style="flex:1;background:var(--danger);color:#fff;border-color:var(--danger)" onclick=leaveEdit()>Close without saving</button>'+
+    '</div>';
+  $('saveconfirmmodal').classList.remove('hide')}
+function leaveEdit(){
+  closeSaveConfirm();
+  const draft=EDIT_KEEP_DRAFT?null:EDITING_DRAFT;
+  exitEditMode();
+  if(draft)deleteDraft(draft,true)}
 function exitEditMode(){
   EDIT_MODE=false;
   EDIT_SNAPSHOT=null;
