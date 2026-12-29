@@ -5163,6 +5163,7 @@ def api_index():
     recs = []
     attns, addresses = set(), set()
     locations = {}   # project -> the locations its quotations used
+    cat_docs = set()   # every datasheet, whoever made it (All Docs total)
     for folder in folders:
         if not os.path.isdir(folder):
             continue
@@ -5250,6 +5251,8 @@ def api_index():
             # invoice's "Signed DO" button, not listed as a document of its own.
             if "SIGNED-DO" in os.path.basename(r["path"]).upper() and os.path.basename(os.path.normpath(folder)).upper() == "SCANNED_DO":
                 continue
+            if (r.get("type") or "").upper() == "CAT":
+                cat_docs.add(_rev_group_key(r) or r["rel"])
             if not own_doc_ok(_folder_category(folder), r["path"]):
                 continue
             r.pop("path", None)
@@ -5298,7 +5301,8 @@ def api_index():
         traceback.print_exc()
     recs = _collapse_revisions(recs)
     return jsonify({"records": recs, "companies": companies, "projects": projects,
-                     "attns": sorted(attns), "addresses": sorted(addresses), "locations": locations, "brand": brand})
+                     "attns": sorted(attns), "addresses": sorted(addresses), "locations": locations, "brand": brand,
+                     "cat_total": len(cat_docs)})
 
 def _api_doc_from_pdf(rel, path, meta):
     """Edit for a document that only exists as a PDF (no xlsx twin) — either
@@ -8635,6 +8639,12 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .listribbon .filterbar{border:none;background:transparent;padding:0;box-shadow:none;flex-wrap:nowrap}
 .listribbon .fsw{flex-wrap:wrap}
 .listribbon .filterbar,.listribbon .seg{margin:0!important}
+/* All Docs > Sololuce Datasheet: total of every user, top right (beside the search when the window is narrow) */
+#cat-total{order:1;margin:0 12px 0 auto;align-self:flex-start;display:flex;align-items:center;gap:9px;padding:8px 14px;border:1px solid var(--amber);border-radius:10px;background:var(--tint);color:var(--amber2);font-size:14px;font-weight:700;white-space:nowrap}
+#cat-total b{background:var(--amber);color:#fff;border-radius:7px;padding:2px 9px;font-size:15px;font-variant-numeric:tabular-nums}
+#cat-total.hide{display:none}
+#ribbon-all>.rg:nth-child(2){order:2;border-right:none}
+@media(max-width:1620px){#cat-total{order:3}}
 @media(max-width:980px){.ribbon .rl{display:none}}
 /* Per explicit request: hover/open/close all animated. Hover is a plain
    CSS transition (lift + shadow, listed alongside the existing background/
@@ -13940,6 +13950,7 @@ function ribInitLists(){
       g.appendChild(ri);g.appendChild(rl);r.appendChild(g)});
     v.parentNode.insertBefore(r,v)};
   mk('ribbon-all','v-all',[['Show',[$('alldocstypeseg')],1],['Find',[document.querySelector('#v-all>.filterbar')]]]);
+  if(!$('cat-total')){const c=document.createElement('div');c.id='cat-total';c.className='hide';c.title='All datasheets, made by every user';$('ribbon-all').appendChild(c)}
   const cf=document.querySelector('#v-clients>.filterbar');
   mk('ribbon-clients','v-clients',[['Group by',[$('clientgroupseg')],1],['Clients',[cf]]])}
 function ribShowList(v){
@@ -22239,7 +22250,7 @@ async function loadIndex(){
   // Restored, not reset — see persistFilter/restoreFilter's own comment.
   restoreFilter('search','');
   fillAllDocsSort();
-  JOB_CACHE={};const r=await loadClients();INDEX=r.records||[];
+  JOB_CACHE={};const r=await loadClients();INDEX=r.records||[];CAT_TOTAL=r.cat_total||0;
   const cl=r.companies||[...new Set(INDEX.map(x=>x.company_label))];
   const curCo=$('fcompany').value;
   $('fcompany').innerHTML='<option value=all>All companies</option>'+cl.map(c=>'<option'+(c===curCo?' selected':'')+'>'+c+'</option>').join('');
@@ -24649,7 +24660,14 @@ function openFollowup(num){
   view('all');setAllDocsType('QTN2');SEND_FILTER='followup';
   $('search').value=num||'';renderList()}
 
+// Total datasheets of every user: not changed by the search or the filters.
+let CAT_TOTAL=0;
+function showCatTotal(){
+  const c=$('cat-total');if(!c)return;
+  c.innerHTML='Total datasheets <b>'+CAT_TOTAL+'</b>';
+  c.classList.toggle('hide',ALLDOCS_TYPE!=='CAT')}
 function renderList(){
+  showCatTotal();
   if($('sendfilters'))$('sendfilters').innerHTML=sendFiltersHtml();
   if(ALLDOCS_TYPE==='DRAFTS')return renderDraftRows();
   if(ALLDOCS_TYPE==='SOA')return renderStatementRows();

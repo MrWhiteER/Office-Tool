@@ -3735,3 +3735,9 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Categories without an Indoor / Outdoor tag are always offered. A new one typed in gets the tag of the lit button.
 - Changing Product Type by hand never clears the chosen category (Strip Lights or Downlights can be sold for outdoor). Opening a saved
   datasheet changes neither.
+
+## All Docs: total datasheets (2026-12-29)
+
+- Edy: an orange label at the top right of the Sololuce Datasheet tab (`#cat-total`, pick B of 3) shows how many datasheets there are.
+- `cat_total` in `/api/index` is counted before the "own documents only" filter, so everyone sees the total of all users. One per
+  datasheet (revisions count once), drafts not counted. Search and filters don't change it.
