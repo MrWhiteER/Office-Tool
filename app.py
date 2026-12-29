@@ -4624,7 +4624,13 @@ def api_drafts():
     return jsonify({"drafts": _draft_rows(current_brand())})
 
 # The datasheet's three standard pictures, as the Drafts list shows them.
-_DRAFT_PICS = ("main_photo", "lifestyle_photo", "dimension_diagram")
+# The drawing may sit in the Dimension Diagram box or in the bottom right one
+# (the usual place once the bottom row is merged): either counts as attached.
+_DRAFT_PICS = (("main_photo",), ("lifestyle_photo",), ("dimension_diagram", "extra_photo_3"))
+
+def _draft_pic(data, keys):
+    v = next((data[k] for k in keys if data.get(k)), "")
+    return v.replace(drafts_store.REF, "") if str(v).startswith(drafts_store.REF) else bool(v)
 
 def _draft_row(d):
     """What the lists need. The form itself (_draft_visible drafts only) comes
@@ -4634,8 +4640,7 @@ def _draft_row(d):
     row = {k: d.get(k) for k in ("id", "doc_type", "company", "label", "updated")}
     if d.get("doc_type") == "CAT":
         row["category"] = _plain_if_html(data.get("series") or "").strip()
-        row["pics"] = [(data.get(k) or "").replace(drafts_store.REF, "") if str(data.get(k) or "").startswith(drafts_store.REF)
-                       else bool(data.get(k)) for k in _DRAFT_PICS]
+        row["pics"] = [_draft_pic(data, keys) for keys in _DRAFT_PICS]
     return row
 
 def _draft_rows(brand):
