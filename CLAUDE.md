@@ -3741,3 +3741,13 @@ app.py). A range typed into the ± box prints the same way. Old values such as
 - Edy: an orange label at the top right of the Sololuce Datasheet tab (`#cat-total`, pick B of 3) shows how many datasheets there are.
 - `cat_total` in `/api/index` is counted before the "own documents only" filter, so everyone sees the total of all users. One per
   datasheet (revisions count once), drafts not counted. Search and filters don't change it.
+
+## All Docs > Sololuce Datasheet: menu, pictures, side panel (2026-12-29)
+
+- Edy picked C of 3: categories on the left (Indoor / Outdoor are clickable too), products with picture, colors, power and IP in the
+  middle, the clicked product on the right with its details and all the buttons. Only the product picture, no application or drawing.
+- `renderDatasheetRows` draws this tab only; the All tab keeps the normal rows. The facts come from `sheet` in `/api/index`
+  (`_sheet_facts`), pictures from `/api/sheet-photo` (cached per save, small and big made together).
+- A category's group is its section in the category list, else the datasheet's Product Type, else "Other".
+- The page preview shows when pointing at a picture, not at the whole row. Row numbers count the whole list, also with a category picked.
+- `--adtop` (`allDocsStickyTop`) keeps this menu, the panel and the Drafts menu under the top bar while scrolling.

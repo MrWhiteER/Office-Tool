@@ -5146,6 +5146,63 @@ def _doc_amount_aed(rtype, sc):
         return None
     return round(value * _fx_to_aed(html_engine.doc_currency(sc)), 2)
 
+def _sheet_facts(sc, path):
+    """What All Docs > Sololuce Datasheet shows of a datasheet (Edy, 2026-12-29)."""
+    sc = html_engine.per_metre_power(sc)
+    specs = {}
+    for x in html_engine.tidy_unit_specs(sc.get("specs")):
+        vals = [html_engine._plain_words(v) for v in str(x.get("value") or "").split("\n")]
+        vals = [v for v in vals if v and not html_engine.is_na(v)]
+        if vals:
+            specs.setdefault(_norm_label_key(x.get("label")), ", ".join(vals))
+    beam = next((c.get("values") or [] for c in html_engine.tidy_unit_columns(sc.get("ordering_columns"))
+                 if _norm_label_key(c.get("label")) == "beamangle"), [])
+    beam = [b for b in (html_engine._plain_words(v) for v in beam) if b and b != "—" and not html_engine.is_na(b)]
+    photo = ""
+    if str(sc.get("main_photo") or "").startswith("data:image"):
+        try:
+            photo = str(int(os.path.getmtime(engine.sidecar_path(path)) * 1000))
+        except OSError:
+            pass
+    return {"name": html_engine._plain_words(sc.get("product_name")), "photo": photo, "power": specs.get("power", ""), "lamp": specs.get("lamp", ""),
+            "ip": specs.get("iprating", ""), "beam": ", ".join(dict.fromkeys(beam)),
+            "type": sc.get("product_type") or "",
+            "finish": [{"label": str(c.get("label") or ""), "hex": str(c.get("hex") or "")}
+                       for c in sc.get("finish_colors") or [] if isinstance(c, dict)]}
+
+@app.get("/api/sheet-photo")
+def api_sheet_photo():
+    """Product picture of a saved datasheet, small (list) or big (side panel).
+    ?v= is the save time, so the browser may keep it for good."""
+    _folder, path = resolve_rel(request.args.get("f", ""))
+    if not path or not path.lower().endswith(".pdf"):
+        return "", 404
+    size = 640 if request.args.get("big") else 192
+    try:
+        stamp = os.stat(engine.sidecar_path(path)).st_mtime_ns
+    except OSError:
+        return "", 404
+    key = hashlib.sha1(f"{os.path.abspath(path)}|{stamp}".encode("utf-8")).hexdigest()
+    cached = os.path.join(CS_CACHE, f"sheet_{key}_{size}.png")
+    if not os.path.exists(cached):
+        try:
+            from PIL import Image, ImageOps
+            raw = base64.b64decode(engine.read_sidecar(path)["main_photo"].split(",", 1)[1])
+            im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGBA")
+            os.makedirs(CS_CACHE, exist_ok=True)
+            # both sizes at once: opening the datasheet's big file is the slow part
+            for px in (640, 192):
+                im.thumbnail((px, px))
+                out = os.path.join(CS_CACHE, f"sheet_{key}_{px}.png")
+                tmp = out + f".{uuid.uuid4().hex}.tmp"
+                im.save(tmp, "PNG")
+                os.replace(tmp, out)
+        except Exception:
+            return "", 404
+    resp = send_file(cached, mimetype="image/png")
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+    return resp
+
 @app.get("/api/index")
 def api_index():
     """Every file actually found across the QTN/INV/DO folders (recursive),
@@ -5218,6 +5275,8 @@ def api_index():
                 # category the datasheet had when it was last generated.
                 if r.get("type", "").upper() == "CAT" and (sc.get("series") or "").strip():
                     r["project_label"] = sc["series"].strip()
+                if r.get("type", "").upper() == "CAT":
+                    r["sheet"] = _sheet_facts(sc, r["path"])
                 if (sc.get("family") or "").strip():
                     r["family"] = sc["family"].strip()
             # Who generated/scanned this, and its download history — see
@@ -8383,7 +8442,7 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .acitem:hover,.acitem.hi{background:var(--tint)}
 /* Drafts list (Edy picked the side menu, 2026-12-26) */
 .dfsplit{display:grid;grid-template-columns:238px minmax(0,1fr);gap:18px;align-items:start}
-.dfside{background:var(--card-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-sm);padding:8px;position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+.dfside{background:var(--card-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-sm);padding:8px;position:sticky;top:var(--adtop,12px);max-height:calc(100vh - var(--adtop,12px) - 12px);overflow:auto}
 .dfside button{display:flex;justify-content:space-between;gap:8px;width:100%;border:none;background:transparent;color:var(--ink);font-family:inherit;font-size:13px;font-weight:600;line-height:1.3;text-align:left;padding:8px 10px;border-radius:var(--r-sm);cursor:pointer}
 .dfside button span{color:var(--muted);font-variant-numeric:tabular-nums}
 .dfside button:hover{background:var(--surface-2)}
@@ -8403,6 +8462,30 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--amber);b
 .dfgroup{font-size:11.5px;font-weight:700;color:var(--muted);padding:10px 8px 3px}
 #resumedrafts-list{max-height:52vh}
 @media(max-width:900px){.dfsplit{grid-template-columns:1fr}.dfside{position:static;max-height:none}}
+/* Sololuce Datasheet tab: menu, list, side panel (Edy's pick C, 2026-12-29) */
+#v-all.dswide{max-width:1500px!important}
+.dssplit{display:grid;grid-template-columns:238px minmax(0,1fr) 360px;gap:18px;align-items:start}
+.dfside button.dssec{font-size:11.5px;font-weight:700;color:var(--muted);margin-top:6px;padding:7px 10px 5px}
+.dfside button.dssec.on{color:var(--amber2)}
+.dspic{background:#e6e6e6;color:#74716a;border-radius:8px;overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:10px;text-align:center;width:74px;height:62px}
+.dspic img{width:100%;height:100%;object-fit:contain;display:block}
+.dsno{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;width:22px;flex-shrink:0;text-align:right}
+.dsdots{display:flex;flex-shrink:0;align-items:center;font-size:11px;color:var(--muted)}
+.dsdot{width:13px;height:13px;border-radius:50%;border:1px solid rgba(0,0,0,.25);margin-left:4px;flex-shrink:0;display:inline-block}
+:root[data-theme="dark"] .dsdot{border-color:rgba(255,255,255,.4)}
+.dstag{font-size:12px;font-weight:600;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:3px 8px;white-space:nowrap;max-width:130px;overflow:hidden;text-overflow:ellipsis}
+.list .row.dssel,.list .row.dssel:hover{background:var(--tint);box-shadow:inset 3px 0 0 var(--amber)}
+.dspanel{background:var(--card-bg);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-sm);padding:16px;position:sticky;top:var(--adtop,12px);scroll-margin-top:var(--adtop,12px);max-height:calc(100vh - var(--adtop,12px) - 12px);overflow:auto}
+.dspanel .dspic{width:100%;height:260px;font-size:13px}
+.dspanel h3{margin:14px 0 2px;font-size:19px;overflow-wrap:anywhere}
+.dspanel dl{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px 10px;margin:14px 0 16px;font-size:13px}
+.dspanel dt{color:var(--muted)}.dspanel dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.dspanel dd .dsdot{margin:0 5px 0 0;vertical-align:-2px}.dspanel .dsfin{display:inline-block;margin-right:10px}
+.dsbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.dsbtns .rbtn{display:flex;align-items:center;justify-content:center;gap:5px;height:36px;font-size:12.5px}
+.dsbtns .rbtn.cs{grid-column:1/-1}
+@media(max-width:1300px){.dssplit{grid-template-columns:200px minmax(0,1fr) 290px;gap:12px}.dssplit .dsdots{display:none}}
+@media(max-width:1000px){.dssplit{grid-template-columns:1fr}.dspanel,.dssplit .dfside{position:static;max-height:none}.dspanel{order:-1}}
 .finisheddrafts{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px;line-height:1.35;padding:8px 10px;margin:0 0 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg,#f7f7f8)}
 .finisheddrafts.hide{display:none}
 .finisheddrafts .btn{flex-shrink:0;padding:5px 10px;font-size:12px}
@@ -24628,7 +24711,7 @@ function renderSendPanel(){
   p.innerHTML=h}
 function openSendMenuFromPanel(ev){
   const rel=SEND_REL;closeSendPanel();
-  setTimeout(()=>{const row=document.querySelector('.row[data-rel="'+CSS.escape(rel)+'"] .sendbtn');
+  setTimeout(()=>{const row=document.querySelector('.row[data-rel="'+CSS.escape(rel)+'"] .sendbtn,.dspanel[data-rel="'+CSS.escape(rel)+'"] .sendbtn');
     if(row){row.scrollIntoView({block:'center'});row.click()}
     else openSendMenu(rel,{stopPropagation(){},clientX:window.innerWidth-40,clientY:80,currentTarget:null})},60)}
 async function saveFollowUp(date){
@@ -24671,9 +24754,16 @@ function showCatTotal(){
   const c=$('cat-total');if(!c)return;
   c.innerHTML='Total datasheets <b>'+CAT_TOTAL+'</b>';
   c.classList.toggle('hide',ALLDOCS_TYPE!=='CAT')}
+// The bar at the top stays while scrolling: the side menu and panel stop under it.
+function allDocsStickyTop(){
+  const b=$('ribbon-all'),h=b?b.getBoundingClientRect().bottom:0;
+  if(h>0)$('v-all').style.setProperty('--adtop',Math.round(h+12)+'px')}
+window.addEventListener('resize',allDocsStickyTop);
 function renderList(){
+  allDocsStickyTop();
   showCatTotal();
   if($('sendfilters'))$('sendfilters').innerHTML=sendFiltersHtml();
+  $('v-all').classList.toggle('dswide',ALLDOCS_TYPE==='CAT');
   if(ALLDOCS_TYPE==='DRAFTS')return renderDraftRows();
   if(ALLDOCS_TYPE==='SOA')return renderStatementRows();
   const q=($('search').value||'').toLowerCase(),ft=ALLDOCS_TYPE,fc=$('fcompany').value,
@@ -24687,6 +24777,7 @@ function renderList(){
   let rows=INDEX.filter(r=>(ft=='all'||r.type==ft||(ft==='QTN2'&&r.type==='QTN')||(ft==='SAMPLES'&&r.type==='DO'&&r.sample))&&(fc=='all'||r.company_label==fc)
     &&(!q||(r.company_label||'').toLowerCase().includes(q)||(r.number||'').includes(q)||(r.project_label||'').toLowerCase().includes(q))
     &&(!from||r.date>=from)&&(!to||r.date<=to)&&(!SEND_FILTER||SEND_FILTERS[SEND_FILTER].test(r)));
+  if(ft==='CAT'&&rows.length)return renderDatasheetRows(rows);
   if(!rows.length){$('listbox').innerHTML=emptyStateHtml(EMPTY_ICON_DOCS,'No Documents Found','No documents match the selected filters. Try expanding the date range or clearing the search.');return}
   // Paste here needs the client headings, so cut documents bring them back.
   const mode=ALLDOCS_CUT.length?'client':$('fsort').value||'latest',byClient=mode==='client'||mode==='clientrecent',
@@ -24815,6 +24906,80 @@ function renderList(){
   if(groupOpen)html+='</div>';
   if(rows.length<allCount)html+='<div class=more onclick="ALLDOCS_SHOWN+=ALLDOCS_PAGE;renderList()">+'+(allCount-rows.length)+' more — click to show the next '+Math.min(ALLDOCS_PAGE,allCount-rows.length)+'</div>';
   $('listbox').innerHTML=html}
+// Sololuce Datasheet tab (Edy's pick C, 2026-12-29): categories on the left,
+// products with their picture in the middle, the clicked one on the right.
+let DS_SEC='',DS_CAT='',DS_SEL='';
+function dsCat(r){return allDocsGroupKey(r)||'No category yet'}
+function dsSection(r){
+  const g=CAT_SERIES_SECTIONS[dsCat(r)],t=(r.sheet||{}).type;
+  return g==='Indoor'||g==='Outdoor'?g:g==='Striplight'?'Indoor':t==='Indoor'||t==='Outdoor'?t:'Other'}
+function dsName(r){return (r.sheet||{}).name||allDocsRowLabel(r)||''}
+function dsPick(b){
+  if(b.dataset.cat!==undefined){DS_CAT=DS_CAT===b.dataset.cat?'':b.dataset.cat;DS_SEC=''}
+  else{DS_SEC=DS_SEC===b.dataset.sec?'':b.dataset.sec;DS_CAT=''}
+  ALLDOCS_SHOWN=ALLDOCS_PAGE;renderList()}
+function dsPicHtml(r,big){
+  const v=(r.sheet||{}).photo;
+  return '<span class=dspic onmouseenter="showPrev(event,this.closest(\'[data-rel]\').dataset.rel,true)" onmousemove=movePrev(event) onmouseleave=hidePrev()>'+
+    (v?'<img '+(big?'':'loading=lazy ')+'src="/api/sheet-photo?f='+encodeURIComponent(r.rel)+(big?'&big=1':'')+'&v='+v+'" alt="" onerror="this.replaceWith(\'No picture\')">':'No picture')+'</span>'}
+function dsDot(c){return '<i class=dsdot style="background:'+(/^#[0-9a-f]{3,8}$/i.test(c.hex)?c.hex:'#fff')+'" title="'+escHtml(c.label)+'"></i>'}
+function dsRel(el,ext){const r=el.closest('[data-rel]').dataset.rel;return ext?revStem(r)+ext:r}
+function dsRowHtml(r,no){
+  const s=r.sheet||{},fin=s.finish||[],rel=escHtml(r.rel),pw=s.power||s.lamp;
+  return '<div class="row'+(r.rel===DS_SEL?' dssel':'')+(ALLDOCS_SELECTED.has(r.rel)?' selected':'')+'" data-rel="'+rel+'" data-type=CAT onclick="dsSelect(this)" oncontextmenu="dsCtx(this,event)">'+
+    '<input type=checkbox class=adsel onclick="event.stopPropagation()" onchange="toggleAllDocsSelect(dsRel(this),this.checked)"'+(ALLDOCS_SELECTED.has(r.rel)?' checked':'')+'>'+
+    '<span class=dsno title="File number '+escHtml(r.number||'—')+'">'+String(no).padStart(2,'0')+'</span>'+dsPicHtml(r)+
+    '<span class=dfname><b title="'+escHtml(dsName(r))+'">'+escHtml(dsName(r))+'</b><span>'+(r.generated_by?'by '+escHtml(r.generated_by)+' · ':'')+escHtml(r.date||'')+'</span></span>'+
+    sentChipHtml(r)+
+    (fin.length?'<span class=dsdots>'+fin.slice(0,5).map(dsDot).join('')+(fin.length>5?' +'+(fin.length-5):'')+'</span>':'')+
+    (pw?'<span class=dstag title="'+escHtml(pw)+'">'+escHtml(pw)+'</span>':'')+(s.ip?'<span class=dstag title="'+escHtml(s.ip)+'">'+escHtml(s.ip)+'</span>':'')+'</div>'}
+function dsCtx(el,ev){const r=INDEX.find(x=>x.rel===el.dataset.rel);if(r)openAllDocsCtxMenu(r.rel,r.folder_company||'',allDocsRowLabel(r)||'',ev)}
+function dsSelect(el){
+  const r=INDEX.find(x=>x.rel===el.dataset.rel);if(!r)return;
+  DS_SEL=r.rel;hidePrev();
+  document.querySelectorAll('#listbox .row.dssel').forEach(x=>x.classList.remove('dssel'));
+  el.classList.add('dssel');
+  document.querySelector('.dspanel').outerHTML=dsPanelHtml(r);
+  if(innerWidth<=1000)document.querySelector('.dspanel').scrollIntoView()}
+function dsPanelHtml(r){
+  if(!r)return '<div class=dspanel><p class=muted style="margin:0">Click a product to see it here.</p></div>';
+  const s=r.sheet||{},fin=s.finish||[],full=!r.access||r.access==='full',pdf=(r.formats||[]).includes('pdf'),
+    revN=(r.revisions||[]).length,line=(k,v)=>v?'<dt>'+k+'</dt><dd>'+v+'</dd>':'',dl=r.downloads||[];
+  return '<div class=dspanel data-rel="'+escHtml(r.rel)+'">'+dsPicHtml(r,true)+
+    '<h3>'+escHtml(dsName(r))+'</h3><div class=muted style="font-size:13px">'+escHtml(dsCat(r))+'</div><dl>'+
+    line('Power',escHtml(s.power))+line('Lamp',escHtml(s.lamp))+line('IP rating',escHtml(s.ip))+line('Beam angle',escHtml(s.beam))+
+    line('Finish',fin.map(c=>'<span class=dsfin>'+dsDot(c)+escHtml(c.label)+'</span>').join(''))+
+    line('Made by',escHtml([r.generated_by,r.date].filter(Boolean).join(', ')))+
+    line('Downloaded',dl.length?'<span title="'+escHtml(dl.map(d=>(d.username||'?')+' on '+(d.at||'').slice(0,10)).join('; '))+'">'+dl.length+(dl.length===1?' time':' times')+'</span>':'')+'</dl><div class=dsbtns>'+
+    (full&&pdf?'<button class="rbtn cs" onclick="openDoc(dsRel(this,\'.pdf\'))">Edit</button>':'<button class="rbtn cs" onclick="openCS(dsRel(this))">View</button>')+
+    (pdf?'<button class=rbtn onclick="printDocFromAllDocs(dsRel(this,\'.pdf\'),this)">🖶 Print</button>':'')+
+    '<button class=rbtn onclick="openOpenWithMenu(dsRel(this),event)">Open with ▾</button>'+sendBtnHtml(r)+
+    '<button class=rbtn onclick="openDlMenu(dsRel(this),event)">Download ▾</button>'+
+    '<button class="rbtn revbtn" onclick="openRevMenu(dsRel(this),event)" title="Every revision of this datasheet">Revisions'+(revN>1?' <span class=revcount>'+revN+'</span>':'')+' ▾</button>'+
+    (r.family?'<button class="rbtn fambtn" onclick="openFamMenu(dsRel(this),event)" title="Every product in the '+escHtml(r.family)+' family">Family <span class=revcount>'+(famMembers(r).length+1)+'</span> ▾</button>':'')+
+    '</div></div>'}
+function renderDatasheetRows(rows){
+  const {head}=allDocsSortRows(rows,$('fsort').value||'client'),secs={},no=new Map(rows.map((r,i)=>[r,i+1]));
+  rows.forEach(r=>{const c=secs[dsSection(r)]||(secs[dsSection(r)]={});c[dsCat(r)]=(c[dsCat(r)]||0)+1});
+  // picked, but nothing left of it in this search: show everything again
+  if((DS_CAT&&!rows.some(r=>dsCat(r)===DS_CAT))||(DS_SEC&&!secs[DS_SEC])){DS_CAT='';DS_SEC=''}
+  const found=rows.filter(r=>(!DS_CAT||dsCat(r)===DS_CAT)&&(!DS_SEC||dsSection(r)===DS_SEC)),shown=found.slice(0,ALLDOCS_SHOWN),
+    totals={};found.forEach(r=>{const g=head(r);totals[g]=(totals[g]||0)+1});
+  if(!found.some(r=>r.rel===DS_SEL))DS_SEL=found[0].rel;
+  const btn=(attr,on,name,n,cls)=>'<button type=button '+attr+' class="'+(cls||'')+(on?' on" aria-pressed=true':'"')+' onclick="dsPick(this)">'+escHtml(name)+'<span>'+n+'</span></button>';
+  const menu=btn('data-sec=""',!DS_CAT&&!DS_SEC,'All datasheets',rows.length)+['Indoor','Outdoor','Other'].filter(k=>secs[k]).map(k=>
+    btn('data-sec='+k,DS_SEC===k,k,Object.values(secs[k]).reduce((a,b)=>a+b,0),'dssec')+
+    Object.keys(secs[k]).sort((a,b)=>a.localeCompare(b)).map(c=>btn('data-cat="'+escHtml(c)+'"',c===DS_CAT,c,secs[k][c])).join('')).join('');
+  let list='',last=null;
+  shown.forEach(r=>{
+    const g=head(r);
+    if(g!==last){list+=(last===null?'':'</div>')+(g?'<div class=dfhead>'+escHtml(g)+'<span>'+totals[g]+(totals[g]===1?' datasheet':' datasheets')+'</span></div>':'')+'<div class=rowgroup>';last=g}
+    list+=dsRowHtml(r,no.get(r))});
+  list+='</div>';
+  if(shown.length<found.length)list+='<div class=more onclick="ALLDOCS_SHOWN+=ALLDOCS_PAGE;renderList()">+'+(found.length-shown.length)+' more, click to show</div>';
+  const scroll=(document.querySelector('.dfside')||{}).scrollTop||0;
+  $('listbox').innerHTML='<div class=dssplit><div class=dfside>'+menu+'</div><div>'+list+'</div>'+dsPanelHtml(INDEX.find(r=>r.rel===DS_SEL))+'</div>';
+  document.querySelector('.dfside').scrollTop=scroll}
 // Side menu on the left (Edy's pick, 2026-12-26): pictures and category work
 // together, clicking the picked category again shows all of them.
 let DRAFT_PIC='all',DRAFT_CAT='';
